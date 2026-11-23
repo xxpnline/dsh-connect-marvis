@@ -28,9 +28,11 @@ const CLIENT_EXTERNALS = [
   '@deepseek-ai/dsh-client-ui-primitives',
 ]
 
-// Default to the disposable build dir so `pnpm build` and `pnpm verify:entries`
-// are self-consistent without requiring callers to set MARVIS_BUILD_OUT.
-const OUT = process.env.MARVIS_BUILD_OUT || '.v0-out'
+// Post-cutover: the default build target is the real lib/ directory (the TypeScript
+// sources in src/ are now the single source of truth). Wave builds still override
+// this via MARVIS_BUILD_OUT. The guard below refuses to let clean:true wipe lib/
+// unless the FULL runtime set is present in the migration map.
+const OUT = process.env.MARVIS_BUILD_OUT || 'lib'
 
 // Wave build (docs/V1-HYBRID-BUILD.md): compile ONLY the ported modules into the
 // wave dir; scripts/stage-legacy.mjs then copies the still-pending lib/*.js into
@@ -47,12 +49,16 @@ for (const e of MAP.entries) {
   nodeEntries[name] = e.to
 }
 
-// Cutover guard: never let a partial entry set clean the frozen lib/ directory.
+// Cutover guard: never let a partial entry set clean the real lib/ directory.
+// Runtime set = 30 node modules + 1 client wildcard = 31. Every entry must be
+// ported; a partial map or any pending/deferred entry must refuse before clean:true.
 const OUT_ABS = resolve(process.cwd(), OUT)
 const LIB_ABS = resolve(process.cwd(), 'lib')
 if (OUT_ABS === LIB_ABS) {
-  const count = Object.keys(nodeEntries).length
-  if (MAP.runtimeTotal !== 31 || count !== 31) {
+  const nodeCount = Object.keys(nodeEntries).length
+  const clientCount = MAP.entries.filter((e) => e.to.includes('*')).length
+  const allPorted = MAP.entries.every((e) => e.status === 'ported')
+  if (MAP.runtimeTotal !== 31 || nodeCount + clientCount !== 31 || !allPorted) {
     throw new Error('REFUSE_CLEAN_LIB_PARTIAL_ENTRY')
   }
 }

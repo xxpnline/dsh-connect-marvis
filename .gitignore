@@ -11,4 +11,7 @@ Thumbs.db
 .v2-*/
 .v2-test/
 
+# 默认 build 现在输出到 lib/；生成的 d.ts 随 build 产出，不入源码库
+lib/*.d.ts
+
 # 审计证据里的 .log / artifacts 是要提交的，故不忽略 *.log
