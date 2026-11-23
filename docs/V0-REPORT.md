@@ -48,7 +48,7 @@ C 独立复跑给出 4 项裁决（见 `docs/V0-REVIEW.md`），lead 逐项实�
 | R1 | `pnpm verify:entries` 单独跑 exit 1（默认扫 `lib`） | 属实：`verify-entry-artifacts.mjs:7` 默认 `lib` | `verify-entry-artifacts.mjs` 与 `tsdown.config.ts` 默认输出目录统一改为 `.v0-out`，去掉调用方 env 依赖 | `$A/13`：standalone `R1_EXIT=0`、`SCANNED_NODE_FILES 5` |
 | R2 | `MarvisError` 迁移后多出 `retryAfterMs` own property | 属实（亲跑 `Object.keys` 对照：lib 8 键 vs out 9 键） | `src/errors.ts` 全部字段改 `declare`（tsc 不生成运行时类字段）+ 新增 U34 形状守卫测试 | `$A/13`：`KEYS_EQUAL=true`、`IN_EQUAL=true`；pilot 20/20 |
 | R3 | `package.json` test 脚本漏 `--test-reporter=tap` | 属实：仍是 `node --test lib/*.test.mjs` | `test` 与 `test:v0` 脚本均加 `--test-reporter=tap` | `$A/13`：R3 输出 `node --test --test-reporter=tap lib/*.test.mjs` |
-| R4 | desktop `agent-default-model` 期望 `opencode-go`，实际 `workbuddy-global/hy4flash-free` | **不属实为 V0 缺陷**：E8 判据只要求"desktop 语义 hash 前后相同"（已 PASS）；`opencode-go` 期望在全部 v2 判据文档 0 命中；文件 mtime 21:33 早于 V0 提交 22:18 | 书面裁定为**过期预设**，非 V0 返工项，不改 desktop（见 `docs/R4-ADJUDICATION.md`） | `docs/R4-ADJUDICATION.md` |
+| R4 | desktop `agent-default-model` 期望 `opencode-go`，实际 `workbuddy-global/hy4flash-free` | **不属实为 V0 缺陷**：E8 判据只要求"desktop 语义 hash 前后相同"（已 PASS）；`opencode-go` 期望在全部 v2 计划/判据文件 0 命中（V0-REVIEW-R2 补正：本报告该行自引用 1 处，不计为判据出处）；文件 mtime 21:33 早于 V0 提交 22:18 | 书面裁定为**过期预设**，非 V0 返工项，不改 desktop（见 `docs/R4-ADJUDICATION.md`） | `docs/R4-ADJUDICATION.md` |
 
 修复后重跑：baseline 222/221/0/1、pilot 20/20/0、typecheck 0、standalone verify:entries 0，证据落在 `$A/13-rework1-rerun.txt`（canonical 与 mirror 一致）。
 

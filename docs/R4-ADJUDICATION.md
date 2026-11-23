@@ -16,7 +16,7 @@
 | desktop 实际值 | `sed -n '31,36p' desktop/cordis.patch.yml` | `provider: workbuddy-global` / `model: hy4flash-free`（属实） |
 | 文件时间线 | `stat -c %y` vs `git log 48ef740` | patch mtime `21:33:00` **早于** V0 提交 `22:18:13` → V0 未触碰 |
 | E8 语义哈希 | `PROFILE_SEMANTIC_HASH` 前后 | `e2d5845c…9d85b` 前后一致 → V0 未改 desktop（C 自己也承认） |
-| "opencode-go 期望"出处 | `grep -rn "opencode-go" PLAN-MARVIS-V2{,-FINAL}.md .plan-review/ docs/GATE0-V2.md docs/PLAN-V0.md docs/V0-REPORT.md` | **0 命中**——全部 v2 判据/计划/报告中从未把 `opencode-go` 写成期望值 |
+| "opencode-go 期望"出处 | `grep -rn "opencode-go" PLAN-MARVIS-V2{,-FINAL}.md .plan-review/ docs/GATE0-V2.md docs/PLAN-V0.md` | **0 命中**——全部 v2 计划/判据文件中从未把 `opencode-go` 写成期望值（C 复审补正：此前把 `docs/V0-REPORT.md` 也纳入 grep 范围时得 1 命中，但那是 R4 行自身的自引用，不计为判据出处） |
 | E8 判据原文 | `docs/GATE0-V2.md:58` | 只要求"desktop 语义 hash 相同"，**没有**任何 provider 取值要求 |
 
 ## 3. 裁定
