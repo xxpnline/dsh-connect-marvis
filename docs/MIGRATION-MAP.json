@@ -27,7 +27,7 @@
     {
       "from": "lib/activity.js",
       "to": "src/activity.ts",
-      "status": "pending"
+      "status": "ported"
     },
     {
       "from": "lib/adapter.js",
@@ -52,7 +52,7 @@
     {
       "from": "lib/cdp.js",
       "to": "src/cdp.ts",
-      "status": "pending"
+      "status": "ported"
     },
     {
       "from": "lib/daily.js",
@@ -67,7 +67,7 @@
     {
       "from": "lib/gateway.js",
       "to": "src/gateway.ts",
-      "status": "pending"
+      "status": "ported"
     },
     {
       "from": "lib/i18n.js",
@@ -77,7 +77,7 @@
     {
       "from": "lib/identity.js",
       "to": "src/identity.ts",
-      "status": "pending"
+      "status": "ported"
     },
     {
       "from": "lib/index.js",
@@ -97,7 +97,7 @@
     {
       "from": "lib/pool.js",
       "to": "src/pool.ts",
-      "status": "pending"
+      "status": "ported"
     },
     {
       "from": "lib/snapshots.js",
@@ -107,12 +107,12 @@
     {
       "from": "lib/state-store.js",
       "to": "src/state-store.ts",
-      "status": "pending"
+      "status": "ported"
     },
     {
       "from": "lib/stream-map.js",
       "to": "src/stream-map.ts",
-      "status": "pending"
+      "status": "ported"
     },
     {
       "from": "lib/tokens.js",
@@ -142,7 +142,7 @@
     {
       "from": "lib/web-routes-util.js",
       "to": "src/web-routes-util.ts",
-      "status": "pending"
+      "status": "ported"
     },
     {
       "from": "lib/web-routes-views.js",
