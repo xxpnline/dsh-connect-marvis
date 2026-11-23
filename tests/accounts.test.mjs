@@ -11,12 +11,12 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { AUTH_BENCH_MS, AccountStore } from './accounts.js'
-import { MarvisAdapter, resetConversationCache } from './adapter.js'
-import { normalizeConfig } from './config.js'
-import { CODES, MarvisError } from './errors.js'
-import { flatten } from './flatten.js'
-import { createStreamMapper } from './stream-map.js'
+import { AUTH_BENCH_MS, AccountStore } from '../.v2-test/targets/accounts.js'
+import { MarvisAdapter, resetConversationCache } from '../.v2-test/targets/adapter.js'
+import { normalizeConfig } from '../.v2-test/targets/config.js'
+import { CODES, MarvisError } from '../.v2-test/targets/errors.js'
+import { flatten } from '../.v2-test/targets/flatten.js'
+import { createStreamMapper } from '../.v2-test/targets/stream-map.js'
 
 const GOOD_TOKEN = 'mock-token-accounts-0001'
 const BAD_TOKEN = 'mock-token-accounts-bad1'
@@ -320,7 +320,7 @@ test('A09 QUOTA at preflight rotates to the next account and benches the empty o
   assert.ok(benched.benchedUntil - before >= 29 * 60 * 1000, 'broke is benched for the quota window')
 
   // The rotation must be visible in the console feed, with labels and a code — never a token.
-  const feed = await import('./activity.js').then((m) => m.readActivity(dir, { limit: 5 }))
+  const feed = await import('../.v2-test/targets/activity.js').then((m) => m.readActivity(dir, { limit: 5 }))
   const entry = feed.items.find((item) => item.kind === 'switch')
   assert.ok(entry, 'rotation is recorded in activity.jsonl')
   assert.equal(entry.reason, CODES.QUOTA)

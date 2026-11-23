@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Config, DEFAULTS, normalizeConfig } from './config.js'
+import { Config, DEFAULTS, normalizeConfig } from '../.v2-test/targets/config.js'
 
 test('U25 defaults are valid and match the frozen Gate 0 numbers', () => {
   const config = normalizeConfig()

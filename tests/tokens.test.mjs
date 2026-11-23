@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CODES } from './errors.js'
-import { cachePath, maskToken, readCache, resolveToken, writeCache } from './tokens.js'
+import { CODES } from '../.v2-test/targets/errors.js'
+import { cachePath, maskToken, readCache, resolveToken, writeCache } from '../.v2-test/targets/tokens.js'
 
 // Synthetic 36-char fixture (not a real credential, deliberately not UUID-shaped).
 const TOKEN = 'fb18396d' + 'x'.repeat(28)

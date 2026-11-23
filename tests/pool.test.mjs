@@ -11,7 +11,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import { CODES } from './errors.js'
+import { CODES } from '../.v2-test/targets/errors.js'
 import {
   DEFAULT_POLICY,
   POLICY_SCHEMA,
@@ -22,7 +22,7 @@ import {
   readPolicy,
   switchableOn,
   writePolicy,
-} from './pool.js'
+} from '../.v2-test/targets/pool.js'
 
 function tempDir() {
   return mkdtempSync(join(tmpdir(), 'marvis-pool-'))

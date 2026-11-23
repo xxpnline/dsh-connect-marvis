@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { LOCALES, localeFromIntl, localeFromSettings, resolveLocale, t } from './i18n.js'
+import { LOCALES, localeFromIntl, localeFromSettings, resolveLocale, t } from '../.v2-test/targets/i18n.js'
 
 test('U22 dictionaries cover both locales and unknown keys fail closed', () => {
   assert.deepEqual(LOCALES, ['zh-CN', 'en'])

@@ -28,8 +28,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
-import { readState, stateDir, updateState, withStateLock, writeState } from './state-store.js'
-import { CODES } from './errors.js'
+import { readState, stateDir, updateState, withStateLock, writeState } from '../.v2-test/targets/state-store.js'
+import { CODES } from '../.v2-test/targets/errors.js'
 
 const execFileAsync = promisify(execFile)
 const here = dirname(fileURLToPath(import.meta.url))

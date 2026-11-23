@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CODES } from './errors.js'
-import { assertQuota, getWallet, normalizeWallet, resetWalletCache } from './wallet.js'
+import { CODES } from '../.v2-test/targets/errors.js'
+import { assertQuota, getWallet, normalizeWallet, resetWalletCache } from '../.v2-test/targets/wallet.js'
 
 /** Fake gateway: one wallet ack, echoable requestId. */
 class FakeGateway {

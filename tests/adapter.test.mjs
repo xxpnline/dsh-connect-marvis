@@ -3,11 +3,11 @@ import assert from 'node:assert/strict'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { MarvisAdapter, resetConversationCache } from './adapter.js'
-import { normalizeConfig } from './config.js'
-import { CODES, MarvisError } from './errors.js'
-import { flatten } from './flatten.js'
-import { createStreamMapper } from './stream-map.js'
+import { MarvisAdapter, resetConversationCache } from '../.v2-test/targets/adapter.js'
+import { normalizeConfig } from '../.v2-test/targets/config.js'
+import { CODES, MarvisError } from '../.v2-test/targets/errors.js'
+import { flatten } from '../.v2-test/targets/flatten.js'
+import { createStreamMapper } from '../.v2-test/targets/stream-map.js'
 
 // Every adapter test run gets an isolated limiter/usage state dir; sharing one would let
 // accumulated minute counts turn later turns into RATE_LIMITED and make the suite flaky.

@@ -7,5 +7,8 @@ Thumbs.db
 
 # V2 构建产物（pnpm build 可再生，不入源码库；C 复跑时先 build 再 test）
 .v0-out/
+.v2-out/
+.v2-*/
+.v2-test/
 
 # 审计证据里的 .log / artifacts 是要提交的，故不忽略 *.log

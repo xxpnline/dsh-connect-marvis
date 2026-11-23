@@ -46,9 +46,11 @@
   },
   "scripts": {
     "build": "tsdown && node scripts/verify-entry-artifacts.mjs",
+    "build:wave": "node scripts/assert-wave-out.mjs && tsdown && node scripts/stage-legacy.mjs && node scripts/verify-entry-artifacts.mjs --wave",
     "verify:entries": "node scripts/verify-entry-artifacts.mjs",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.client.json --noEmit",
-    "test": "node --test --test-reporter=tap lib/*.test.mjs",
+    "pretest": "node scripts/build-test-shadow.mjs --from-env",
+    "test": "node --test --test-reporter=tap tests/*.test.mjs",
     "test:v0": "node --test --test-reporter=tap tests/v0/*.test.mjs",
     "check": "pnpm build && pnpm typecheck && pnpm test"
   },

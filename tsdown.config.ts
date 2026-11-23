@@ -1,4 +1,6 @@
 import { defineConfig } from 'tsdown'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 
 const HOST_PEERS = [
   '@deepseek-ai/schemastery',
@@ -30,17 +32,35 @@ const CLIENT_EXTERNALS = [
 // are self-consistent without requiring callers to set MARVIS_BUILD_OUT.
 const OUT = process.env.MARVIS_BUILD_OUT || '.v0-out'
 
+// Wave build (docs/V1-HYBRID-BUILD.md): compile ONLY the ported modules into the
+// wave dir; scripts/stage-legacy.mjs then copies the still-pending lib/*.js into
+// the same directory verbatim. One directory therefore holds exactly one copy of
+// every runtime module, so `import './errors.js'` always resolves to the same
+// file whether the caller is ported or pending.
+const MAP = JSON.parse(readFileSync(resolve(process.cwd(), 'docs/MIGRATION-MAP.json'), 'utf8'))
+
+const nodeEntries = {}
+for (const e of MAP.entries) {
+  if (e.to.includes('*')) continue // client wildcard is the separate browser entry
+  if (e.status !== 'ported') continue
+  const name = e.to.split('/').pop().replace(/\.tsx?$/, '')
+  nodeEntries[name] = e.to
+}
+
+// Cutover guard: never let a partial entry set clean the frozen lib/ directory.
+const OUT_ABS = resolve(process.cwd(), OUT)
+const LIB_ABS = resolve(process.cwd(), 'lib')
+if (OUT_ABS === LIB_ABS) {
+  const count = Object.keys(nodeEntries).length
+  if (MAP.runtimeTotal !== 31 || count !== 31) {
+    throw new Error('REFUSE_CLEAN_LIB_PARTIAL_ENTRY')
+  }
+}
+
 export default defineConfig([
   {
     // Explicit entry list so every module keeps ALL its exports (no tree-shaking).
-    // V0 ports 3 pilots; V1 expands this to all 31 runtime modules.
-    entry: {
-      index: 'src/index.ts',
-      bin: 'src/bin.ts',
-      errors: 'src/errors.ts',
-      protocol: 'src/protocol.ts',
-      config: 'src/config.ts',
-    },
+    entry: nodeEntries,
     outDir: OUT,
     format: 'esm',
     platform: 'node',
@@ -49,7 +69,11 @@ export default defineConfig([
     clean: true,
     dts: true,
     unbundle: true,
-    root: 'src',
+    root: '.',
+    // Pending entries live under lib/, which would otherwise emit as
+    // <out>/lib/<name>.js. Force every entry to its flat entry name so the wave
+    // dir holds exactly one file per runtime module.
+    outputOptions: { entryFileNames: '[name].js' },
     define: { __MARVIS_VERSION__: JSON.stringify('0.6.0') },
     deps: { neverBundle: HOST_PEERS },
   },
