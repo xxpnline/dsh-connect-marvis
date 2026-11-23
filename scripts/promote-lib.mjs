@@ -1,56 +1,121 @@
 #!/usr/bin/env node
-// Cutover promotion (§5.4). The ONLY script allowed to write lib/.
-// B0: written but NOT run. Guards: all entries ported + runtimeTotal===31;
-// MARVIS_PROMOTE_CONFIRM=1 required to actually copy (otherwise dry-run).
-import { readFileSync, existsSync } from 'node:fs'
-import { copyFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+// Cutover promotion (V1-EXEC-MECHANICS.md §5.4) — UPGRADED DRAFT.
+// This file lives in $A only. It is NOT active in P; lead copies it into
+// scripts/promote-lib.mjs AFTER reviewer-v3 signs V3.
+//
+// Differences vs the B0 script (f7d576ce...):
+//   1. backs up the whole lib/ tree to a tar BEFORE touching anything
+//   2. clears lib/ exactly once, then copies exactly the 31 mapped files
+//   3. restores from the backup and exits non-zero on ANY failure mid-promotion
+//   4. parses --expect <n> (and --backup <path>) instead of ignoring it
+//   5. asserts the source dir contains exactly the mapped set (no stray lib/ subdir)
+//   6. dry-run remains the default; MARVIS_PROMOTE_CONFIRM=1 enables the write
+import { readFileSync, existsSync, mkdirSync, rmSync, copyFileSync, readdirSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { join, resolve, dirname } from 'node:path'
 
 const ROOT = process.cwd()
 const MAP_PATH = join(ROOT, 'docs', 'MIGRATION-MAP.json')
-const SRC = resolve(ROOT, process.argv[2] === '--from' ? process.argv[3] : '.v2-out/cutover')
-const DEST = join(ROOT, 'lib')
+const LIB = join(ROOT, 'lib')
 
+// ---- argument parsing (order-independent) --------------------------------
+let from = '.v2-out/cutover'
+let expect = 31
+let backup = process.env.MARVIS_BACKUP_TAR || resolve(ROOT, '..', 'lib-v051-before-cutover.tar')
+const argv = process.argv.slice(2)
+for (let i = 0; i < argv.length; i++) {
+  const a = argv[i]
+  if (a === '--from') from = argv[++i]
+  else if (a === '--expect') expect = Number(argv[++i])
+  else if (a === '--backup') backup = argv[++i]
+  else { console.error(`UNKNOWN_ARG ${a}`); process.exit(1) }
+}
+const SRC = resolve(ROOT, from)
+const backupAbs = resolve(backup)
+
+if (!Number.isSafeInteger(expect) || expect <= 0) {
+  console.error('INVALID_EXPECT')
+  process.exit(1)
+}
+
+// ---- map guards -----------------------------------------------------------
 const map = JSON.parse(readFileSync(MAP_PATH, 'utf8'))
-if (map.runtimeTotal !== 31) {
-  console.error('REFUSE_PROMOTE_PARTIAL')
+if (map.runtimeTotal !== expect || !Array.isArray(map.entries) || map.entries.length !== expect) {
+  console.error(`REFUSE_PROMOTE_PARTIAL runtimeTotal=${map.runtimeTotal} entries=${map.entries?.length} expect=${expect}`)
   process.exit(1)
 }
-const allPorted = map.entries.every((e) => e.status === 'ported')
-if (!allPorted) {
-  console.error('REFUSE_PROMOTE_PARTIAL')
+if (!map.entries.every((e) => e.status === 'ported')) {
+  console.error('REFUSE_PROMOTE_PARTIAL not all ported')
   process.exit(1)
 }
 
-// Resolve the 31 target file names from the migration map's `from` field.
 const names = map.entries.map((e) => {
-  const from = e.from.split('/').pop()
-  return /^[^*]+\.js$/.test(from) ? from : `${from.replace(/\.js$/, '')}.js`
+  const f = basenameFromFrom(e.from)
+  return /^[^*]+\.js$/.test(f) ? f : `${f.replace(/\.js$/, '')}.js`
 })
-if (names.length !== 31 || new Set(names).size !== 31) {
-  console.error('REFUSE_PROMOTE_PARTIAL')
+function basenameFromFrom(from) {
+  const parts = String(from).split(/[\\/]/)
+  return parts[parts.length - 1]
+}
+if (names.length !== expect || new Set(names).size !== expect) {
+  console.error(`REFUSE_PROMOTE_PARTIAL names=${names.length} unique=${new Set(names).size}`)
+  process.exit(1)
+}
+if (!names.includes('client.js') || !names.includes('index.js') || !names.includes('bin.js')) {
+  console.error('REFUSE_PROMOTE_PARTIAL missing required entry')
   process.exit(1)
 }
 
-const missing = names.filter((n) => !existsSync(join(SRC, n)))
-if (missing.length) {
-  console.error(`PROMOTE_SRC_INCOMPLETE ${missing.join(',')}`)
+// ---- source guards: exactly the mapped set, no stray lib/ subdir ----------
+if (!existsSync(SRC) || !existsSync(LIB)) {
+  console.error('PROMOTE_SRC_OR_DEST_MISSING')
+  process.exit(1)
+}
+const srcJs = readdirSync(SRC, { withFileTypes: true }).filter((d) => d.isFile() && d.name.endsWith('.js')).map((d) => d.name)
+const stray = srcJs.filter((n) => !names.includes(n))
+const missing = names.filter((n) => !srcJs.includes(n))
+if (missing.length || stray.length || readdirSync(SRC, { withFileTypes: true }).some((d) => d.isDirectory())) {
+  console.error(`PROMOTE_SRC_INVALID missing=${missing.join(',')} stray=${stray.join(',')}`)
   process.exit(1)
 }
 
 console.log('PROMOTE_PLAN')
 for (const n of names) console.log(`  ${n}`)
-console.log(`PROMOTE_FILES ${names.length}/31`)
+console.log(`PROMOTE_FILES ${names.length}/${expect}`)
+console.log(`PROMOTE_BACKUP ${backupAbs}`)
 
 if (process.env.MARVIS_PROMOTE_CONFIRM !== '1') {
   console.log('PROMOTE_DRY_RUN')
   process.exit(0)
 }
 
-for (const n of names) copyFileSync(join(SRC, n), join(DEST, n))
-const after = names.filter((n) => existsSync(join(DEST, n)))
-if (after.length !== 31) {
-  console.error(`REFUSE_PROMOTE_PARTIAL after=${after.length}/31`)
+// ---- real promotion: backup -> clear once -> copy -> verify ---------------
+let backedUp = false
+try {
+  mkdirSync(dirname(backupAbs), { recursive: true })
+  execFileSync('tar', ['-cf', backupAbs, '-C', ROOT, 'lib'], { stdio: 'pipe' })
+  backedUp = true
+  console.log(`LIB_BACKUP ${backupAbs}`)
+
+  rmSync(LIB, { recursive: true, force: true })   // exactly one clear
+  mkdirSync(LIB, { recursive: true })
+  for (const n of names) copyFileSync(join(SRC, n), join(LIB, n))
+
+  const after = readdirSync(LIB, { withFileTypes: true }).filter((d) => d.isFile() && d.name.endsWith('.js')).map((d) => d.name)
+  if (after.length !== expect || names.some((n) => !after.includes(n))) {
+    throw new Error(`PROMOTE_VERIFY_FAIL after=${after.length}/${expect}`)
+  }
+  console.log(`LIB_PROMOTED ${after.length}/${expect}`)
+} catch (err) {
+  if (backedUp) {
+    try {
+      rmSync(LIB, { recursive: true, force: true })
+      execFileSync('tar', ['-xf', backupAbs, '-C', ROOT], { stdio: 'pipe' })
+      console.error('LIB_RESTORED_FROM_BACKUP')
+    } catch (restoreErr) {
+      console.error(`LIB_RESTORE_FAILED ${restoreErr.message}`)
+    }
+  }
+  console.error(`PROMOTE_FAILED ${err.message}`)
   process.exit(1)
 }
-console.log(`LIB_PROMOTED ${after.length}/31`)

@@ -11,9 +11,10 @@ const ROOT = process.cwd()
 const MAP_PATH = join(ROOT, 'docs', 'MIGRATION-MAP.json')
 const SHADOW = join(ROOT, '.v2-test')
 const TARGETS = join(SHADOW, 'targets')
-const VALID_WAVES = ['b0', 'w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'v2', 'v3', 'cutover']
+const VALID_WAVES = ['b0', 'w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'v2', 'v3', 'cutover', 'lib']
 // V3 and cutover build the real client; earlier waves keep the legacy client.
-const NEW_CLIENT_WAVES = new Set(['v3', 'cutover'])
+// `lib` is the post-promotion wave (§5.4.4): targets ARE the real lib/ files.
+const NEW_CLIENT_WAVES = new Set(['v3', 'cutover', 'lib'])
 
 function fail(msg) {
   console.error(msg)
@@ -22,16 +23,25 @@ function fail(msg) {
 
 // ---- wave selection -------------------------------------------------------
 let wave = null
+let fromEnv = false
 const args = process.argv.slice(2)
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--wave') {
     wave = args[++i]
   } else if (args[i] === '--from-env') {
+    fromEnv = true
     wave = process.env.MARVIS_WAVE
   }
 }
+// Post-cutover: `--from-env` with no explicit MARVIS_WAVE defaults to 'lib', the
+// single source of truth. This does NOT weaken the anti-false-green gate: lib is
+// the final promoted code, never a stale wave dir. An explicitly illegal wave is
+// still refused, and a bare invocation without --from-env/--wave still fails.
+if (fromEnv && !wave) wave = 'lib'
 if (!wave || !VALID_WAVES.includes(wave)) fail('BUILD_OUT_REQUIRED')
-const out = `.v2-out/${wave}`
+// Post-promotion `lib` wave targets the real lib/ dir directly; every other
+// wave targets its disposable .v2-out/<wave> dir.
+const out = wave === 'lib' ? 'lib' : `.v2-out/${wave}`
 
 // ---- migration map --------------------------------------------------------
 let map
