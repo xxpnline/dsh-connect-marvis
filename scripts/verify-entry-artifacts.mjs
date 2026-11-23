@@ -9,9 +9,9 @@ const WAVE_MODE = args.includes('--wave')
 const norm = (s) => s.replace(/\s+/g, '')
 
 // In --wave mode OUT comes from MARVIS_BUILD_OUT (already validated by
-// assert-wave-out.mjs). Without --wave, V0 behavior is unchanged (.v0-out).
+// assert-wave-out.mjs). Without --wave, post-cutover default target is real lib/.
 const wave = WAVE_MODE ? (args[args.indexOf('--wave') + 1] ?? process.env.MARVIS_WAVE ?? '') : null
-const OUT = resolve(process.env.MARVIS_BUILD_OUT || '.v0-out')
+const OUT = resolve(process.env.MARVIS_BUILD_OUT || 'lib')
 const problems = []
 
 for (const name of ['index.js', 'bin.js', 'client.js']) {
