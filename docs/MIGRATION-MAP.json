@@ -37,7 +37,7 @@
     {
       "from": "lib/bin.js",
       "to": "src/bin.ts",
-      "status": "pending"
+      "status": "ported"
     },
     {
       "from": "lib/budget.js",
@@ -82,7 +82,7 @@
     {
       "from": "lib/index.js",
       "to": "src/index.ts",
-      "status": "pending"
+      "status": "ported"
     },
     {
       "from": "lib/limiter.js",
@@ -132,12 +132,12 @@
     {
       "from": "lib/web-routes-actions.js",
       "to": "src/web-routes-actions.ts",
-      "status": "pending"
+      "status": "ported"
     },
     {
       "from": "lib/web-routes-console.js",
       "to": "src/web-routes-console.ts",
-      "status": "pending"
+      "status": "ported"
     },
     {
       "from": "lib/web-routes-util.js",
@@ -147,12 +147,12 @@
     {
       "from": "lib/web-routes-views.js",
       "to": "src/web-routes-views.ts",
-      "status": "pending"
+      "status": "ported"
     },
     {
       "from": "lib/web-routes.js",
       "to": "src/web-routes.ts",
-      "status": "pending"
+      "status": "ported"
     },
     {
       "from": "lib/client.js",
