@@ -7,7 +7,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { apply, name, inject } from './index.js'
+import { apply, name, inject } from '../.v2-test/targets/index.js'
 
 /** A cordis-like stub: `effect(cb)` runs cb now and records the returned disposer. */
 function makeCtx({ withEffect = true } = {}) {

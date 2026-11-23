@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { normalizeConfig } from './config.js'
+import { normalizeConfig } from '../.v2-test/targets/config.js'
 import {
   ACTION_COUNT,
   ACTION_META,
@@ -22,8 +22,8 @@ import {
   assertCoverage,
   lanes,
   riskBreakdown,
-} from './capabilities.js'
-import { ABSENT_CAPABILITIES, SNAPSHOT_STALE_MS, buildChecks, capabilitiesPayload, diagnosticsPayload, summarizeChecks } from './web-routes-console.js'
+} from '../.v2-test/targets/capabilities.js'
+import { ABSENT_CAPABILITIES, SNAPSHOT_STALE_MS, buildChecks, capabilitiesPayload, diagnosticsPayload, summarizeChecks } from '../.v2-test/targets/web-routes-console.js'
 
 const NOW = Date.parse('2026-11-23T06:00:00.000Z')
 const SENSITIVE = 'sk-LEAKCANARY-0123456789abcdef'

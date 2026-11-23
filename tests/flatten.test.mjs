@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { blocksToText, flatten, truncate } from './flatten.js'
+import { blocksToText, flatten, truncate } from '../.v2-test/targets/flatten.js'
 
 test('U15 a single user turn without system prompt stays verbatim', () => {
   assert.equal(flatten({ messages: [{ role: 'user', content: [{ type: 'text', text: '只回答两个字：你好' }] }] }), '只回答两个字：你好')

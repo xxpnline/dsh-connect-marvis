@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createStreamMapper } from './stream-map.js'
-import { CODES } from './errors.js'
+import { createStreamMapper } from '../.v2-test/targets/stream-map.js'
+import { CODES } from '../.v2-test/targets/errors.js'
 
 /** Build one ag_ui_event frame. */
 function frame(type, extra = {}) {

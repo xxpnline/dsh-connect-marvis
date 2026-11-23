@@ -13,7 +13,7 @@ import {
   sameTurn,
   textDelta,
   toTokenUsage,
-} from './protocol.js'
+} from '../.v2-test/targets/protocol.js'
 
 test('U09 gateway URL is exactly ws://127.0.0.1:10123/?token=t', () => {
   assert.equal(gatewayUrl({ token: 't' }), 'ws://127.0.0.1:10123/?token=t')

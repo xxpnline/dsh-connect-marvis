@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import vm from 'node:vm'
 
-const CLIENT_PATH = join(import.meta.dirname, 'client.js')
+const CLIENT_PATH = join(import.meta.dirname, '..', '.v2-test', 'client.js')
 
 const ReactStub = {
   createElement: (type, props, ...children) => ({ type, props, children }),

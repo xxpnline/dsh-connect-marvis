@@ -9,8 +9,8 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Gateway } from './gateway.js'
-import { CODES, MarvisError } from './errors.js'
+import { Gateway } from '../.v2-test/targets/gateway.js'
+import { CODES, MarvisError } from '../.v2-test/targets/errors.js'
 
 class FakeSocket {
   static instances = []

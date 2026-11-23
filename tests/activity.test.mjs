@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { ACTIVITY_FILE, MAX_BYTES, activityPath, appendActivity, readActivity, scrubText } from './activity.js'
+import { ACTIVITY_FILE, MAX_BYTES, activityPath, appendActivity, readActivity, scrubText } from '../.v2-test/targets/activity.js'
 
 function tempHome() {
   return mkdtempSync(join(tmpdir(), 'dcm-activity-'))

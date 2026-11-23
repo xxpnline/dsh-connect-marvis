@@ -7,11 +7,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { normalizeConfig } from './config.js'
-import { CODES, MarvisError } from './errors.js'
-import { Limiter, accountEntry, recordFailure, recordSuccess } from './limiter.js'
-import { readSnapshotPoints, recordSnapshot } from './snapshots.js'
-import { createWebRoutes, registerWebRoutes, WEB_ROUTE_PREFIX } from './web-routes.js'
+import { normalizeConfig } from '../.v2-test/targets/config.js'
+import { CODES, MarvisError } from '../.v2-test/targets/errors.js'
+import { Limiter, accountEntry, recordFailure, recordSuccess } from '../.v2-test/targets/limiter.js'
+import { readSnapshotPoints, recordSnapshot } from '../.v2-test/targets/snapshots.js'
+import { createWebRoutes, registerWebRoutes, WEB_ROUTE_PREFIX } from '../.v2-test/targets/web-routes.js'
 
 const NOW = Date.parse('2026-11-23T06:00:00.000Z')
 const TOKEN = 'mock-token-u1-0000000000000000'
@@ -81,7 +81,7 @@ function makeDeps(overrides = {}) {
 }
 
 test('T01 exact routes exported under /marvis (8 reads + 9 actions)', async () => {
-  const mod = await import('./web-routes.js')
+  const mod = await import('../.v2-test/targets/web-routes.js')
   assert.deepEqual(Object.keys(mod).sort(), ['ROUTE_PATHS', 'WEB_ROUTE_PREFIX', 'createWebRoutes', 'registerWebRoutes', 'resetSummaryInflight'])
   assert.equal(WEB_ROUTE_PREFIX, '/marvis')
   const routes = createWebRoutes({ config: makeConfig(tempDir()), deps: makeDeps() })
@@ -699,7 +699,7 @@ test('T31 action failure text never leaks a gateway message', async () => {
 const POOL_INDEX = { batch: 10, export: 11, import: 12, redetect: 13, activity: 14 }
 
 async function realStore(dir) {
-  const { AccountStore } = await import('./accounts.js')
+  const { AccountStore } = await import('../.v2-test/targets/accounts.js')
   const store = new AccountStore({ home: dir, env: {} })
   await store.add({ label: 'good', host: '127.0.0.1', port: 10123, token: 'tok-good-0000000000000000' })
   await store.add({ label: 'bad', host: '127.0.0.1', port: 10123, token: 'tok-bad-00000000000000000' })
@@ -734,7 +734,7 @@ test('T45 batch test probes every selected account and reports pass/fail per row
 
 test('T46 batch test with no accounts is a domain refusal, not a 500', async () => {
   const dir = tempDir()
-  const { AccountStore } = await import('./accounts.js')
+  const { AccountStore } = await import('../.v2-test/targets/accounts.js')
   const empty = new AccountStore({ home: dir, env: {} })
   const routes = createWebRoutes({ home: dir, config: makeConfig(dir), deps: makeDeps({ accountStore: empty }) })
   const { status, json } = await post(routes, POOL_INDEX.batch, '/marvis/accounts-test-batch', { refs: [] })
@@ -787,8 +787,8 @@ test('T49 import replace clears the pool first, then adds', async () => {
 
 test('T50 redetect adopts the machine login and is idempotent on a second call', async () => {
   const dir = tempDir()
-  const { AccountStore } = await import('./accounts.js')
-  const { detectMachineAccount } = await import('./web-routes-actions.js')
+  const { AccountStore } = await import('../.v2-test/targets/accounts.js')
+  const { detectMachineAccount } = await import('../.v2-test/targets/web-routes-actions.js')
   const store = new AccountStore({ home: dir, env: {} })
   // The real gateway token rotates with the Marvis session, so the test injects the two
   // boundaries (token resolution and the renderer cookie) and still exercises the store work.

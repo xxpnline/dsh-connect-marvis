@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { CODES, MarvisError, codeForStatus, fromGatewayError, messageFor, toFailure } from './errors.js'
+import { CODES, MarvisError, codeForStatus, fromGatewayError, messageFor, toFailure } from '../.v2-test/targets/errors.js'
 
 test('U29 every code has both languages and a stable prefix', () => {
   for (const code of Object.values(CODES)) {

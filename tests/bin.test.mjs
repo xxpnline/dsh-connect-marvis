@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CODES } from './errors.js'
-import { main, parseArgs } from './bin.js'
+import { CODES } from '../.v2-test/targets/errors.js'
+import { main, parseArgs } from '../.v2-test/targets/bin.js'
 
 test('U55 argument parsing supports --json/--lang and rejects unknown flags', () => {
   const parsed = parseArgs(['doctor', '--json'])

@@ -20,10 +20,10 @@ import {
   recordTurnUsage,
   summarizeUsage,
   usagePath,
-} from './usage.js'
-import { writeDailySnapshot } from './daily.js'
-import { normalizeConfig } from './config.js'
-import { CODES } from './errors.js'
+} from '../.v2-test/targets/usage.js'
+import { writeDailySnapshot } from '../.v2-test/targets/daily.js'
+import { normalizeConfig } from '../.v2-test/targets/config.js'
+import { CODES } from '../.v2-test/targets/errors.js'
 
 const FIXTURE = JSON.parse(readFileSync(new URL('../scripts/fixtures/usage-logs.json', import.meta.url), 'utf8'))
 const NOW = Date.parse('2026-11-23T04:00:00.000Z')

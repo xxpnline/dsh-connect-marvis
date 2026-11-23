@@ -9,11 +9,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { normalizeConfig } from './config.js'
-import { CODES } from './errors.js'
-import { admit, backoffFor, commitAdmission, Limiter, recordFailure, recordSuccess } from './limiter.js'
-import { checkBudget } from './budget.js'
-import { readState, withStateLock } from './state-store.js'
+import { normalizeConfig } from '../.v2-test/targets/config.js'
+import { CODES } from '../.v2-test/targets/errors.js'
+import { admit, backoffFor, commitAdmission, Limiter, recordFailure, recordSuccess } from '../.v2-test/targets/limiter.js'
+import { checkBudget } from '../.v2-test/targets/budget.js'
+import { readState, withStateLock } from '../.v2-test/targets/state-store.js'
 
 function config(overrides = {}) {
   return normalizeConfig({

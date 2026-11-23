@@ -10,8 +10,8 @@ import {
   rememberIdentity,
   resolveToken,
   writeCache,
-} from './tokens.js'
-import { decodeNickname, loginTypeName, maskValue, parseCookie, summarizeIdentity, tokenTtlSec } from './identity.js'
+} from '../.v2-test/targets/tokens.js'
+import { decodeNickname, loginTypeName, maskValue, parseCookie, summarizeIdentity, tokenTtlSec } from '../.v2-test/targets/identity.js'
 
 /** A cookie jar shaped like the one Marvis' own page carries. */
 function jar(overrides = {}) {
