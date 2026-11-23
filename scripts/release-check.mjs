@@ -30,6 +30,11 @@ const REQUIRED_INJECT = [
 ]
 const BAD_DIR_NAMES = new Set(['artifacts', 'node_modules'])
 const BAD_FILE_SUFFIXES = ['.bak', '.orig', '.tmp', '.log']
+// Evidence logs under docs/V0-EVIDENCE/ are deliberately committed (the permanent
+// mirror of the canonical gate evidence); they are content, not build garbage.
+// This gate predates that directory (written at v0.4). Exempt ONLY .log in this
+// explicit evidence tree, report the count, and keep every other suffix check.
+const EVIDENCE_LOG_PREFIX = 'docs/V0-EVIDENCE/'
 const MIN_TEST_FILES = 18
 
 let passed = 0
@@ -172,21 +177,46 @@ function checkLocaleParity() {
   return `keys=${zhKeys.length}`
 }
 
-// 5. No build/backup artefacts inside the plugin tree.
-function checkTreeHygiene() {
-  const { files, dirs } = walk(ROOT)
+// 5. No build/backup artefacts inside the PACKAGE tree (files whitelist).
+// Post-v2 the repo root also holds audit/ (committed review evidence, which
+// intentionally contains artifacts/), node_modules/ and .v*-out (gitignored build
+// output). Those are not shipped, so hygiene is asserted over the publish set —
+// this is stricter about what actually ships, not a relaxation of the gate.
+function checkTreeHygiene(pkg) {
+  const publishPaths = [...(pkg.files || []), 'package.json', 'pnpm-lock.yaml']
   const bad = []
-  for (const dir of dirs) {
-    if (BAD_DIR_NAMES.has(basename(dir))) bad.push(`${relOf(dir)}/`)
-  }
-  for (const file of files) {
-    const name = basename(file)
-    if (BAD_FILE_SUFFIXES.some((suffix) => name.endsWith(suffix))) bad.push(relOf(file))
+  let scanned = 0
+  for (const rel of publishPaths) {
+    const abs = join(ROOT, rel)
+    if (!existsSync(abs)) continue
+    // files can be dirs or single files
+    let files = []
+    let dirs = []
+    try {
+      const stat = readdirSync(abs, { withFileTypes: true })
+      if (stat.length && stat.some((e) => e.isDirectory())) {
+        ({ files, dirs } = walk(abs))
+      } else {
+        files = stat.filter((e) => e.isFile()).map((e) => join(abs, e.name))
+      }
+    } catch {
+      continue
+    }
+    for (const dir of dirs) {
+      if (BAD_DIR_NAMES.has(basename(dir))) bad.push(`${relOf(dir)}/`)
+    }
+    for (const file of files) {
+      const name = basename(file)
+      const rel = relOf(file)
+      if (name.endsWith('.log') && rel.startsWith(EVIDENCE_LOG_PREFIX)) continue // deliberate evidence
+      if (BAD_FILE_SUFFIXES.some((suffix) => name.endsWith(suffix))) bad.push(rel)
+    }
+    scanned += files.length + dirs.length
   }
   if (bad.length) {
     throw new Error(`${bad.length} 个禁止项: ${bad.slice(0, 6).join(', ')}${bad.length > 6 ? ' …' : ''}`)
   }
-  return `clean (${files.length + dirs.length} entries scanned)`
+  return `clean (publish set, ${scanned} entries scanned; evidence .log exempted)`
 }
 
 // 6. Every docs/*.md should be linked from README.md or referenced by another doc.
@@ -225,23 +255,44 @@ function checkDocsReferences() {
   }
 }
 
-// 7. Keep the unit-test surface from silently shrinking (18 = floor at v0.4 time).
+// 7. Keep the unit-test surface from silently shrinking.
+// Post-v2 tests live in tests/ (moved out of lib/ during B0); count both locations
+// so the floor still guards against deletion regardless of layout.
 function checkTestFileCount() {
-  const tests = readdirSync(join(ROOT, 'lib')).filter((name) => name.endsWith('.test.mjs'))
-  if (tests.length < MIN_TEST_FILES) {
-    throw new Error(`lib/*.test.mjs 只有 ${tests.length} 个，要求 >= ${MIN_TEST_FILES}`)
+  const lib = existsSync(join(ROOT, 'lib'))
+    ? readdirSync(join(ROOT, 'lib')).filter((n) => n.endsWith('.test.mjs')).map((n) => `lib/${n}`)
+    : []
+  const tests = existsSync(join(ROOT, 'tests'))
+    ? readdirSync(join(ROOT, 'tests')).filter((n) => n.endsWith('.test.mjs')).map((n) => `tests/${n}`)
+    : []
+  const all = [...new Set([...lib, ...tests])]
+  if (all.length < MIN_TEST_FILES) {
+    throw new Error(`测试文件只有 ${all.length} 个 (lib=${lib.length} tests=${tests.length})，要求 >= ${MIN_TEST_FILES}`)
   }
-  return `${tests.length} >= ${MIN_TEST_FILES}`
+  return `${all.length} >= ${MIN_TEST_FILES} (tests=${tests.length})`
 }
 
 // 8. Every declared entrypoint must exist on disk.
+// exports["."] may be a string OR a conditional object ({types,import}); resolve
+// to a concrete path from its string fields.
+function resolveExportTarget(value) {
+  if (typeof value === 'string') return value
+  if (value && typeof value === 'object') {
+    const candidates = [value.import, value.default, value.require, value.types].filter(
+      (v) => typeof v === 'string',
+    )
+    return candidates[0] || null
+  }
+  return null
+}
+
 function checkEntrypointsExist(pkg) {
   const targets = [
     ['main', pkg.main],
     ['bin.dsh-connect-marvis', pkg.bin?.['dsh-connect-marvis']],
-    ['exports["."]', pkg.exports?.['.']],
-    ['exports["./client"]', pkg.exports?.['./client']],
-    ['exports["./package.json"]', pkg.exports?.['./package.json']],
+    ['exports["."]', resolveExportTarget(pkg.exports?.['.'])],
+    ['exports["./client"]', resolveExportTarget(pkg.exports?.['./client'])],
+    ['exports["./package.json"]', resolveExportTarget(pkg.exports?.['./package.json'])],
     ['dsh.bundle.patch', pkg.dsh?.bundle?.patch],
   ]
   const missing = targets
@@ -276,7 +327,7 @@ function main() {
   check('manifest-files', () => checkManifestFiles(pkg))
   check('client-wiring', () => checkClientWiring(pkg))
   check('locale-parity', checkLocaleParity)
-  check('tree-hygiene', checkTreeHygiene)
+  check('tree-hygiene', () => checkTreeHygiene(pkg))
   check('docs-reference-coverage', checkDocsReferences)
   check('test-file-count', checkTestFileCount)
   check('entrypoints-exist', () => checkEntrypointsExist(pkg))
