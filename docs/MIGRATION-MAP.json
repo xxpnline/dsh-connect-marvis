@@ -157,7 +157,7 @@
     {
       "from": "lib/client.js",
       "to": "src/client/*.tsx",
-      "status": "deferred"
+      "status": "ported"
     }
   ]
 }

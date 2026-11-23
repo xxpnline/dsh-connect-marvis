@@ -1,24 +1,122 @@
-/**
- * V0 pilot client entry — verifies CJS wrapper + React externals only.
- * No slot registration, no visible UI (that is V3). Factory must be side-effect free.
- */
-import * as React from 'react'
-import { createPortal } from 'react-dom'
+// V3 client index.tsx — lead 独占草稿（机械迁移 lib/client.js:13-26, 27-56, 1856-1996）
+// 三席交付后 cp 到 P/src/client/index.tsx。具名导出（spike GO，禁止 export default factory）。
+import { PACKAGE_ID, SECTION_SLOT, ICON_SLOT, SECTION_ORDER, PILL_SLOT, LABEL_SLOT, PILL_ORDER, REFRESH_MS, MODEL_LABEL_OFF, SUMMARY_PATH, MODELS_PATH, CAPABILITIES_PATH, DIAGNOSTICS_PATH } from './types.js'
+import { COPY, copy, copyKeys, copyValue, readLocaleService, setHostLocale } from './locale.js'
+import { formatBalance, formatPercent, formatDays, formatCompact, formatFull, connectionText, relativeTime, usageDays, shortDate } from './format.js'
+import { createPoller } from './data.js'
+import { recordModelSelection, activeSelection, liveSelection, shouldShowPill, providerIdOf, subscribeSelection, labelText, modelCardHint, modelLabelTitle, resetSelection } from './selection.js'
+import { CSS, STYLE_ID, installStyles } from './styles.js'
+import { TabBar, Card, Row, Section, ActionResult } from './ui.js'
+import { UsageTrend, ProgressBar, Sparkline } from './charts.js'
+import { TABS, SettingsPage } from './shell.js'
+import { Pill, PillPanel, ModelLabel, SectionIcon, neighbourOrder, pillText, pillTitle } from './capsule.js'
+import { OverviewTab } from './panels/overview.js'
+import { AccountsTab } from './panels/accounts.js'
+import { ModelsTab } from './panels/models.js'
+import { CapabilitiesTab } from './panels/capabilities.js'
+import { DiagnosticsTab } from './panels/diagnostics.js'
 
-interface ClientModule {
-  inject: string[]
-  apply: (ctx: unknown) => void
+export const inject = ['slots']
+
+interface SlotSpecLike {
+  name: string
+  id: string
+  order?: number
+  priority?: number
+  label?: () => string
+  inject?: () => Record<string, unknown>
+}
+interface SlotDisposer {
+  dispose?: () => void
+}
+type Disposer = (() => void) | SlotDisposer
+interface ClientCtx {
+  slots: {
+    inject(name: string, factory: () => unknown): (() => void) | undefined
+    register(spec: SlotSpecLike, component: unknown): () => void
+  }
+  effect?: (fn: () => () => void) => unknown
+  get?: (name: string) => unknown
+}
+interface StyleParent {
+  removeChild?: (node: unknown) => void
+}
+interface StyleLike {
+  parentNode?: StyleParent
 }
 
-function factory(_require: (id: string) => unknown): ClientModule {
-  void React // prove external require("react") survives bundling
-  void createPortal // prove external require("react-dom") survives bundling
-  return {
-    inject: ['slots'],
-    apply(_ctx: unknown): void {
-      // V0: no slots registered. V3 adds settings.section / capsule / model.label.
+export function apply(ctx: ClientCtx): void {
+  setHostLocale(readLocaleService(ctx))
+  const disposers: Disposer[] = []
+  const styleNode = installStyles()
+
+  function disposeAll(): void {
+    while (disposers.length) {
+      const dispose = disposers.pop()
+      try {
+        if (typeof dispose === 'function') dispose()
+        else if (dispose && typeof dispose.dispose === 'function') dispose.dispose()
+      } catch (_error) {
+        /* best effort */
+      }
+    }
+    try {
+      const node = styleNode as StyleLike | null
+      if (node && node.parentNode && typeof node.parentNode.removeChild === 'function') {
+        node.parentNode.removeChild(styleNode)
+      }
+    } catch (_error) {
+      /* best effort */
+    }
+  }
+
+  function registerSlot(slotName: string, spec: SlotSpecLike, component: unknown): void {
+    try {
+      const dispose = ctx.slots.inject(slotName, () => ctx.slots.register(spec, component))
+      if (dispose) disposers.push(dispose)
+    } catch (error) {
+      try {
+        if (typeof console !== 'undefined' && console.warn) console.warn('[' + PACKAGE_ID + '] ' + slotName + ' registration failed:', error)
+      } catch (_ignored) {
+        /* nothing to do */
+      }
+    }
+  }
+
+  registerSlot(
+    SECTION_SLOT,
+    {
+      name: SECTION_SLOT,
+      id: PACKAGE_ID,
+      order: neighbourOrder(SECTION_ORDER),
+      label: () => copy().nav,
+      inject: () => ({ copy: copy(), surface: 'settings' }),
     },
+    SettingsPage,
+  )
+  registerSlot(ICON_SLOT, { name: ICON_SLOT, id: PACKAGE_ID }, SectionIcon)
+  registerSlot(PILL_SLOT, { name: PILL_SLOT, id: PACKAGE_ID + '-pill', order: PILL_ORDER }, Pill)
+  // priority -1 shadows the host's priority-0 cell on this single slot (lowest renders).
+  if (!MODEL_LABEL_OFF) registerSlot(LABEL_SLOT, { name: LABEL_SLOT, id: PACKAGE_ID + '-model-label', priority: -1 }, ModelLabel)
+
+  if (typeof ctx.effect === 'function') {
+    ctx.effect(() => disposeAll)
   }
 }
 
-export default factory
+// __test：54 键逐字对应 lib/client.js:1928-1993（契约 §2）
+export const __test = {
+  formatBalance, formatPercent, formatDays,
+  copyKeys, copyValue, connectionText, COPY,
+  SUMMARY_PATH, MODELS_PATH, CAPABILITIES_PATH, DIAGNOSTICS_PATH,
+  TABS, SECTION_SLOT, ICON_SLOT, CSS, STYLE_ID,
+  modelCardHint, modelLabelTitle, refreshMs: REFRESH_MS,
+  PILL_SLOT, LABEL_SLOT, pillText, pillTitle,
+  formatFull, formatCompact, shouldShowPill, recordModelSelection,
+  activeSelection, liveSelection, subscribeSelection, resetSelection,
+  labelText, providerIdOf, createPoller,
+  TabBar, Card, Row, Section, OverviewTab, AccountsTab, ModelsTab,
+  CapabilitiesTab, DiagnosticsTab, SettingsPage, UsageTrend, ProgressBar,
+  Sparkline, ActionResult, Pill, PillPanel, ModelLabel,
+  relativeTime, usageDays, shortDate,
+}
