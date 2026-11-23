@@ -90,15 +90,15 @@ NO_STATIC_HOST_IMPORTS
 采用**带影子目标的单一测试树**，不采用“旧测试 + 新测试”双份，也不采用“每波只测新模块”的局部测试。
 
 - 在 B0/W1 一次性把 `lib/*.test.mjs` 23 个文件移到 `tests/*.test.mjs`；测试内容、断言、fixture 不变，只改 import 目标。
-- 测试不再直接 import `./x.js`，而是 import `../.v2-test/targets/<module>.js`。`tests/.v2-test/` 由 `scripts/build-test-shadow.mjs` 按当前波次生成：
+- 测试不再直接 import `./x.js`，而是 import `../.v2-test/targets/<module>.js`。影子目录位于**仓库根 `<P>/.v2-test/`**（不是 `tests/.v2-test/`）：从 `tests/*.test.mjs` 出发，`..` 即仓库根，故 `../.v2-test` 正好解析到 `<P>/.v2-test/`。该目录由 `scripts/build-test-shadow.mjs` 按当前波次生成：
   - 已迁移模块 → 指向 `.v2-out/<wave>/<module>.js`；
   - 未迁移模块 → 指向 `lib/<module>.js`；
-  - client 测试 → `tests/.v2-test/client.js`，V1 期间是 `lib/client.js` 的复制，V3 起是 `.v2-out/v3/client.js` 的复制。
+  - client 测试 → `<P>/.v2-test/client.js`，V1 期间是 `lib/client.js` 的复制，V3 起是 `.v2-out/v3/client.js` 的复制。
 - 这样 23 个测试文件只有一份，222 条断言只有一份；每波切换的是“目标映射”，不是“测试副本”。C 看到的 `# tests 222` 始终是同一批测试。
 
 ### 2.2 影子目录与 manifest
 
-`tests/.v2-test/manifest.json`（生成物，不提交）固定形状：
+`<P>/.v2-test/manifest.json`（生成物，不提交）固定形状：
 
 ```json
 {
@@ -116,19 +116,19 @@ NO_STATIC_HOST_IMPORTS
 
 `modules` 必须覆盖 `MIGRATION-MAP.json` 的全部 31 个 runtime 模块；缺一个即 `MANIFEST_INCOMPLETE`。`status` 只能是 `ported|pending|legacy`；`wave=cutover` 时不允许 `pending|legacy`。
 
-`tests/.v2-test/targets/<module>.js` 是生成 shim，内容只允许：
+`<P>/.v2-test/targets/<module>.js` 是生成 shim，内容只允许（`targets/` 在仓库根，上溯 2 层回到仓库根）：
 
 ```js
-export * from '../../../.v2-out/w1/flatten.js'
+export * from '../../.v2-out/w1/flatten.js'
 ```
 
 对有 default export 的模块（`accounts.js:330` 的 `export default AccountStore`）追加一行：
 
 ```js
-export { default } from '../../../lib/accounts.js'
+export { default } from '../../lib/accounts.js'
 ```
 
-相对路径由生成器计算，不手写；shim 只做转发，不含逻辑。`tests/.v2-test/client.js` 是目标 client 文件的字节复制，供现有 `client.test.mjs` 的 `CLIENT_PATH` 改为 `join(import.meta.dirname,'..','.v2-test','client.js')` 后读取。
+相对路径由生成器计算，不手写；shim 只做转发，不含逻辑。`<P>/.v2-test/client.js` 是目标 client 文件的字节复制，供现有 `client.test.mjs` 的 `CLIENT_PATH` 改为 `join(import.meta.dirname,'..','.v2-test','client.js')` 后读取。
 
 ### 2.3 生成与测试命令
 
@@ -165,7 +165,7 @@ MARVIS_WAVE="w1" pnpm test
 
 ### 2.4 防止“222 全绿但测的是旧代码”的四道闸
 
-1. **manifest 闸**：`tests/.v2-test/manifest.json` 只由生成器写；生成器读 `MIGRATION-MAP.json`，已 `ported` 的模块必须指向 `.v2-out/<wave>`，指向 `lib` 直接退出 1 `TARGET_STALE`。
+1. **manifest 闸**：`<P>/.v2-test/manifest.json` 只由生成器写；生成器读 `MIGRATION-MAP.json`，已 `ported` 的模块必须指向 `.v2-out/<wave>`，指向 `lib` 直接退出 1 `TARGET_STALE`。
 2. **import 闸**：新增 `tests/_checks/target-integrity.test.mjs`（放在 `_checks/` 子目录，不被 `tests/*.test.mjs` 的 222 计数；单独运行）扫描 23 个测试文件，断言不存在直接相对 import 运行时代码：
    ```bash
    grep -nE "from ['\"]\./[^'\"]+\.js['\"]|import\(['\"]\./[^'\"]+\.js['\"]\)" tests/*.test.mjs
@@ -224,7 +224,7 @@ TARGETS wave=cutover migrated=31 legacy=0 total=31
 | `docs/MIGRATION-MAP.json` | lead | 仅 lead | 状态 `pending→ported→cutover` 只能由 lead 在波次验收后写 |
 | `package.json` | lead | 仅 lead | scripts/devDeps/exports 只由 lead 改；席位不得加依赖 |
 | `tsconfig.node.json` / `tsconfig.client.json` | lead | 仅 lead | 保持 strict；不允许席位放宽 |
-| `tests/.v2-test/**` | lead（生成器） | 仅 `scripts/build-test-shadow.mjs` 自动生成 | 不提交、不手改；席位不得写 manifest |
+| `<P>/.v2-test/**`（仓库根） | lead（生成器） | 仅 `scripts/build-test-shadow.mjs` 自动生成 | 不提交、不手改；席位不得写 manifest |
 | `scripts/**` | lead / B0 工具席位 | B0 完成后冻结；仅 lead | V1 开始后不得由普通席位修改；发现缺陷交 lead |
 | `docs/V1-EXEC-MECHANICS.md`、`GATE0-V2`、`CONTRACTS-V2` | lead | 仅 lead | 席位只读 |
 | `src/index.ts`、`src/bin.ts`、`src/web-routes/router.ts` | lead | 仅 lead | 跨模块编排文件 |
@@ -258,7 +258,7 @@ OWNS（只允许改这些）:
 DEPENDS_ON: <已 ported 模块列表；未 ported 的不得直接 import>
 MUST_NOT_TOUCH:
   - tsdown.config.ts, package.json, tsconfig.*, docs/MIGRATION-MAP.json
-  - lib/**, scripts/**, tests/.v2-test/**
+  - lib/**, scripts/**, .v2-test/**
   - 其它席位的 src/*.ts / tests/*.test.mjs
   - desktop profile、已批准文档
 COMMANDS（逐条执行并留输出）:
@@ -463,7 +463,7 @@ const OUT = process.env.MARVIS_BUILD_OUT || 'lib'
 |---|---|---|
 | 每波构建 | `$P/.v2-out/<wave>/` | 产物存在；`verify-entry-artifacts` 输出 `NODE_MODULES_OK n/n`、`RUNTIME_TOTAL m/31` |
 | 每波测试 | `$A/w<wave>-test.tap` | 222/221/1/0 |
-| 影子 manifest | `$P/tests/.v2-test/manifest.json` | 31 模块、status 与 map 一致 |
+| 影子 manifest | `$P/.v2-test/manifest.json` | 31 模块、status 与 map 一致 |
 | 目标审计 | `$A/targets-<wave>.json` | `migrated+legacy=31`、无 stale |
 | lib 未变 | `$A/lib-before-<wave>.sha256` | `sha256sum -c` 31 行 OK |
 | cutover | `$A/cutover-test.tap`、`$A/cutover-build.log` | 222/221/1/0；`NODE_MODULES_OK 30/30`、`RUNTIME_TOTAL 31/31` |
@@ -473,4 +473,4 @@ const OUT = process.env.MARVIS_BUILD_OUT || 'lib'
 
 本附录自生效起，任何波次不得以“先写 lib 再修”或“只跑新测试”替代上述流程；违反即按 `GATE0-V2` 的返工条款处理，不以工期为由降级。
 
-V1_MECHANICS_OK 25198
+V1_MECHANICS_OK 25417
