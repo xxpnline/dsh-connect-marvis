@@ -4,6 +4,8 @@
 适用：`H:/DeepSeek Harness/.study/marvis-v051` 的 V1–V3 全量 TS 迁移；V0 已完成，C 已给 `V0-APPROVED`，`CONTRACTS-V2.md` 已收口。  
 本文件只解决**执行机制**，不改已批准的 `GATE0-V2`、`CONTRACTS-V2`、`V0-REPORT`，也不写产品实现代码。
 
+> **覆盖声明（B0 后新增，必读）**：本文件 §1.2 表格与 §2.5 波次对照里的"node entry 数"（b0=5、w1=6…）是**旧机制口径**，已被 `docs/V1-HYBRID-BUILD.md` 裁决覆盖。现行口径：**每波产物目录恒含 30 个 node 模块 + 1 个 client = 31**（`RUNTIME_TOTAL 31/31`、`NODE_MODULES_OK 30/30`）；其中只有 `ported` 模块由 tsdown 从 `src/*.ts` 编译，其余 `pending` 由 `stage-legacy.mjs` 原样拷贝。**如果本文件某处的数字与 `V1-HYBRID-BUILD.md` 冲突，一律以后者为准。** 另：环境前缀里的 `SHIM` 已修正为 `marvis-v0-shim`（旧的 `marvis-gate0/pnpm-shim` 在本机不存在）。
+
 ## 0 环境前缀（每条命令先执行）
 
 ```bash
@@ -12,7 +14,7 @@ DSH="H:/deepseek/DeepSeek Harness.exe"
 BIN="H:/deepseek/resources/app.asar/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js"
 P="H:/DeepSeek Harness/.study/marvis-v051"
 A="$P/artifacts/v1"
-SHIM="H:/DeepSeek Harness/.dsh-tmp/marvis-gate0/pnpm-shim"
+SHIM="H:/DeepSeek Harness/.dsh-tmp/marvis-v0-shim"
 export PATH="$SHIM:$PATH"
 cd "$P"
 ```
@@ -55,8 +57,8 @@ MARVIS_BUILD_OUT=".v2-out/w1" MARVIS_WAVE="w1" pnpm build:wave
 
 ```text
 BUILD_OUT .v2-out/w1
-WAVE w1 ENTRIES 6
-NODE_MODULES_OK 6/6
+WAVE w1 ENTRIES 30
+NODE_MODULES_OK 30/30
 ENTRIES_OK 3/3
 CLIENT_WRAPPER_OK
 NO_STATIC_HOST_IMPORTS
@@ -263,7 +265,7 @@ MUST_NOT_TOUCH:
   - desktop profile、已批准文档
 COMMANDS（逐条执行并留输出）:
   cd "H:/DeepSeek Harness/.study/marvis-v051"
-  export PATH="H:/DeepSeek Harness/.dsh-tmp/marvis-gate0/pnpm-shim:$PATH"
+  export PATH="H:/DeepSeek Harness/.dsh-tmp/marvis-v0-shim:$PATH"
   MARVIS_BUILD_OUT=".v2-out/<wave>" MARVIS_WAVE="<wave>" pnpm build:wave
   MARVIS_WAVE="<wave>" pnpm test
   pnpm typecheck
@@ -302,15 +304,15 @@ DEPENDS_ON: 无（三个都是 L0 真叶子）
 MUST_NOT_TOUCH: §4.1 全部；另不得改 errors/protocol/config（V0 已迁）
 COMMANDS:
   cd "H:/DeepSeek Harness/.study/marvis-v051"
-  export PATH="H:/DeepSeek Harness/.dsh-tmp/marvis-gate0/pnpm-shim:$PATH"
+  export PATH="H:/DeepSeek Harness/.dsh-tmp/marvis-v0-shim:$PATH"
   MARVIS_BUILD_OUT=".v2-out/w1" MARVIS_WAVE="w1" pnpm build:wave
   MARVIS_WAVE="w1" pnpm test
   pnpm typecheck
   node --test --test-reporter=tap tests/flatten.test.mjs tests/i18n.test.mjs tests/capabilities.test.mjs
 EXPECTED:
   BUILD_OUT .v2-out/w1
-  WAVE w1 ENTRIES 6
-  NODE_MODULES_OK 6/6
+  WAVE w1 ENTRIES 30
+  NODE_MODULES_OK 30/30
   ENTRIES_OK 3/3
   CLIENT_WRAPPER_OK
   NO_STATIC_HOST_IMPORTS
@@ -473,4 +475,4 @@ const OUT = process.env.MARVIS_BUILD_OUT || 'lib'
 
 本附录自生效起，任何波次不得以“先写 lib 再修”或“只跑新测试”替代上述流程；违反即按 `GATE0-V2` 的返工条款处理，不以工期为由降级。
 
-V1_MECHANICS_OK 25417
+V1_MECHANICS_OK 26077
