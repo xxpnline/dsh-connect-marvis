@@ -1,0 +1,5 @@
+# Register the Marvis provider as a DSH bundle layer.
+# `dsh plugin add <this dir>` copies/appends this patch into the target profile.
+- insert:
+    - id: dsh-connect-marvis
+      name: dsh-connect-marvis

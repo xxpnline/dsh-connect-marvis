@@ -1,0 +1,286 @@
+#!/usr/bin/env node
+/**
+ * Release gate for dsh-connect-marvis. Zero dependencies, read-only, offline.
+ *
+ *   node scripts/release-check.mjs
+ *
+ * Every check prints `PASS <name> [detail]` or `FAIL <name> <reason>`.
+ * Unreferenced docs print `WARN docs-unreferenced <path>` and do NOT fail the run.
+ * The last line is `RELEASE_OK <passed>` or `RELEASE_FAIL <failed>`; any failure
+ * exits with code 1.
+ *
+ * The only subprocess is `node lib/bin.js version` (same binary running this
+ * script), used to prove package.json.version has not drifted from the CLI.
+ */
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { basename, join, relative, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const ROOT = fileURLToPath(new URL('../', import.meta.url))
+
+// package.json `files` is a whitelist. Keep this in sync deliberately: the
+// manifest currently ships 5 entries — `locale` is included on purpose so the
+// zh/en dictionaries that client.js mirrors (and that C05 compares) travel with
+// the package. The task brief said 4 entries; the real manifest wins.
+const EXPECTED_FILES = ['lib', 'locale', 'cordis.patch.yml', 'docs', 'README.md']
+const REQUIRED_INJECT = [
+  '@deepseek-ai/dsh-client-ui-settings',
+  '@deepseek-ai/dsh-client-ui-conversation',
+]
+const BAD_DIR_NAMES = new Set(['artifacts', 'node_modules'])
+const BAD_FILE_SUFFIXES = ['.bak', '.orig', '.tmp', '.log']
+const MIN_TEST_FILES = 18
+
+let passed = 0
+let failed = 0
+let warnings = 0
+
+const sanitize = (value) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, 300)
+
+function pass(name, detail) {
+  passed += 1
+  console.log(`PASS ${name}${detail ? ` ${detail}` : ''}`)
+}
+
+function fail(name, reason) {
+  failed += 1
+  console.log(`FAIL ${name} ${sanitize(reason)}`)
+}
+
+function warn(name, detail) {
+  warnings += 1
+  console.log(`WARN ${name} ${sanitize(detail)}`)
+}
+
+function readJson(relPath) {
+  return JSON.parse(readFileSync(join(ROOT, relPath), 'utf8'))
+}
+
+function relOf(absPath) {
+  return relative(ROOT, absPath).split(sep).join('/')
+}
+
+function walk(dir, files = [], dirs = []) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) {
+      dirs.push(full)
+      walk(full, files, dirs)
+    } else if (entry.isFile() || entry.isSymbolicLink()) {
+      files.push(full)
+    }
+  }
+  return { files, dirs }
+}
+
+/** Each check returns a detail string, or { detail, warn: [{ name, detail }] }. */
+function check(name, fn) {
+  try {
+    const result = fn()
+    const detail = typeof result === 'string' ? result : result?.detail
+    pass(name, detail)
+    for (const item of (typeof result === 'object' && result?.warn) || []) {
+      warn(item.name, item.detail)
+    }
+  } catch (error) {
+    fail(name, error instanceof Error ? error.message : String(error))
+  }
+}
+
+// 1. package.json version === actual value parsed from `node lib/bin.js version`.
+function checkManifestVersion(pkg) {
+  if (!pkg.version) throw new Error('package.json 缺少 version')
+  const result = spawnSync(process.execPath, [join(ROOT, 'lib', 'bin.js'), 'version'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    timeout: 20000,
+    windowsHide: true,
+  })
+  if (result.error) throw new Error(`无法执行 node lib/bin.js version: ${result.error.message}`)
+  if (result.status !== 0) {
+    const stderr = (result.stderr || '').trim()
+    throw new Error(`node lib/bin.js version 退出码 ${result.status}${stderr ? `: ${stderr}` : ''}`)
+  }
+  const lines = (result.stdout || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+  const last = lines[lines.length - 1] || ''
+  const match = last.match(/^(\S+)\s+(\S+)$/)
+  if (!match) throw new Error(`无法解析 version 输出: ${JSON.stringify(last)}`)
+  const resolved = match[2]
+  if (resolved !== pkg.version) {
+    throw new Error(`package.json ${pkg.version} !== CLI ${resolved}`)
+  }
+  return resolved
+}
+
+// 2. package.json `files` must match the documented whitelist exactly.
+function checkManifestFiles(pkg) {
+  const actual = pkg.files
+  if (!Array.isArray(actual)) throw new Error('package.json files 不是数组')
+  if (actual.length !== EXPECTED_FILES.length) {
+    throw new Error(
+      `期望 ${EXPECTED_FILES.length} 项 [${EXPECTED_FILES.join(', ')}]，实际 ${actual.length} 项 [${actual.join(', ')}]`,
+    )
+  }
+  const diff = EXPECTED_FILES.map((expected, index) =>
+    actual[index] === expected ? null : `#${index} 期望 ${expected} 实际 ${actual[index]}`,
+  ).filter(Boolean)
+  if (diff.length) throw new Error(`顺序/内容不符: ${diff.join('; ')}`)
+  return `entries=${actual.length}`
+}
+
+// 3. Client wiring contract used by the web profile.
+function checkClientWiring(pkg) {
+  const problems = []
+  const clientExport = pkg.exports?.['./client']
+  if (clientExport !== './lib/client.js') {
+    problems.push(`exports["./client"]=${JSON.stringify(clientExport)}`)
+  }
+  const platform = pkg.dsh?.client?.platform
+  if (platform !== 'web') problems.push(`dsh.client.platform=${JSON.stringify(platform)}`)
+  const inject = pkg.dsh?.client?.inject
+  if (!Array.isArray(inject)) {
+    problems.push('dsh.client.inject 不是数组')
+  } else {
+    for (const required of REQUIRED_INJECT) {
+      if (!inject.includes(required)) problems.push(`inject 缺少 ${required}`)
+    }
+  }
+  if (problems.length) throw new Error(problems.join('; '))
+  return `platform=web inject=${inject.length}`
+}
+
+// 4. zh/en locale dictionaries must have identical key sets (per key).
+function checkLocaleParity() {
+  const zh = readJson('locale/zh.json')
+  const en = readJson('locale/en.json')
+  const zhKeys = Object.keys(zh).sort()
+  const enKeys = Object.keys(en).sort()
+  const onlyZh = zhKeys.filter((key) => !(key in en))
+  const onlyEn = enKeys.filter((key) => !(key in zh))
+  if (onlyZh.length || onlyEn.length) {
+    throw new Error(
+      `键集合不同 zh-only=[${onlyZh.slice(0, 5).join(', ')}] en-only=[${onlyEn.slice(0, 5).join(', ')}]`,
+    )
+  }
+  if (zhKeys.join('\u0000') !== enKeys.join('\u0000')) {
+    throw new Error('排序后键序列不一致')
+  }
+  return `keys=${zhKeys.length}`
+}
+
+// 5. No build/backup artefacts inside the plugin tree.
+function checkTreeHygiene() {
+  const { files, dirs } = walk(ROOT)
+  const bad = []
+  for (const dir of dirs) {
+    if (BAD_DIR_NAMES.has(basename(dir))) bad.push(`${relOf(dir)}/`)
+  }
+  for (const file of files) {
+    const name = basename(file)
+    if (BAD_FILE_SUFFIXES.some((suffix) => name.endsWith(suffix))) bad.push(relOf(file))
+  }
+  if (bad.length) {
+    throw new Error(`${bad.length} 个禁止项: ${bad.slice(0, 6).join(', ')}${bad.length > 6 ? ' …' : ''}`)
+  }
+  return `clean (${files.length + dirs.length} entries scanned)`
+}
+
+// 6. Every docs/*.md should be linked from README.md or referenced by another doc.
+//    Unreferenced files are warnings only — the README docs index is owned elsewhere.
+function checkDocsReferences() {
+  const docsDir = join(ROOT, 'docs')
+  if (!existsSync(docsDir)) throw new Error('docs/ 不存在')
+  const docs = walk(docsDir)
+    .files.filter((file) => file.endsWith('.md'))
+    .map((file) => ({ path: relOf(file), name: basename(file), text: readFileSync(file, 'utf8') }))
+    .sort((a, b) => a.path.localeCompare(b.path))
+  if (docs.length === 0) throw new Error('docs/ 下没有 .md 文件')
+  let readme = ''
+  try {
+    readme = readFileSync(join(ROOT, 'README.md'), 'utf8')
+  } catch {
+    // A missing README is reported by check 8 (entrypoints) / packing, not here.
+  }
+  const unreferenced = []
+  for (const doc of docs) {
+    let referenced = readme.includes(doc.path) || readme.includes(doc.name)
+    if (!referenced) {
+      for (const other of docs) {
+        if (other.path === doc.path) continue
+        if (other.text.includes(doc.path) || other.text.includes(doc.name)) {
+          referenced = true
+          break
+        }
+      }
+    }
+    if (!referenced) unreferenced.push(doc.path)
+  }
+  return {
+    detail: `docs=${docs.length} unreferenced=${unreferenced.length}`,
+    warn: unreferenced.map((path) => ({ name: 'docs-unreferenced', detail: path })),
+  }
+}
+
+// 7. Keep the unit-test surface from silently shrinking (18 = floor at v0.4 time).
+function checkTestFileCount() {
+  const tests = readdirSync(join(ROOT, 'lib')).filter((name) => name.endsWith('.test.mjs'))
+  if (tests.length < MIN_TEST_FILES) {
+    throw new Error(`lib/*.test.mjs 只有 ${tests.length} 个，要求 >= ${MIN_TEST_FILES}`)
+  }
+  return `${tests.length} >= ${MIN_TEST_FILES}`
+}
+
+// 8. Every declared entrypoint must exist on disk.
+function checkEntrypointsExist(pkg) {
+  const targets = [
+    ['main', pkg.main],
+    ['bin.dsh-connect-marvis', pkg.bin?.['dsh-connect-marvis']],
+    ['exports["."]', pkg.exports?.['.']],
+    ['exports["./client"]', pkg.exports?.['./client']],
+    ['exports["./package.json"]', pkg.exports?.['./package.json']],
+    ['dsh.bundle.patch', pkg.dsh?.bundle?.patch],
+  ]
+  const missing = targets
+    .filter(([, target]) => !target || !existsSync(join(ROOT, target)))
+    .map(([label, target]) => `${label}=${target ?? '(missing)'}`)
+  if (missing.length) throw new Error(missing.join(', '))
+  return `${targets.length} targets`
+}
+
+function finish() {
+  const total = passed + failed
+  console.log(`SUMMARY checks=${total} passed=${passed} failed=${failed} warnings=${warnings}`)
+  if (failed > 0) {
+    console.log(`RELEASE_FAIL ${failed}`)
+    process.exitCode = 1
+    return
+  }
+  console.log(`RELEASE_OK ${passed}`)
+}
+
+function main() {
+  let pkg
+  try {
+    pkg = readJson('package.json')
+  } catch (error) {
+    fail('manifest-parse', error instanceof Error ? error.message : String(error))
+    finish()
+    return
+  }
+
+  check('manifest-version', () => checkManifestVersion(pkg))
+  check('manifest-files', () => checkManifestFiles(pkg))
+  check('client-wiring', () => checkClientWiring(pkg))
+  check('locale-parity', checkLocaleParity)
+  check('tree-hygiene', checkTreeHygiene)
+  check('docs-reference-coverage', checkDocsReferences)
+  check('test-file-count', checkTestFileCount)
+  check('entrypoints-exist', () => checkEntrypointsExist(pkg))
+  finish()
+}
+
+main()

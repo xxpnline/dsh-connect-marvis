@@ -1,0 +1,8 @@
+# 本机运行时状态：绝不入库（这些是插件跑起来后生成的文件，不是源代码/证据）
+marvis-token.json
+*.token
+node_modules/
+.DS_Store
+Thumbs.db
+
+# 审计证据里的 .log / artifacts 是要提交的，故不忽略 *.log

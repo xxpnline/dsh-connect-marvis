@@ -1,0 +1,203 @@
+# CONSOLE · Marvis 设置页控制台（v0.4）
+
+这份文档回答三件事：五个 tab 各展示什么、数据来自哪条路由；八个写动作的语义、请求体与状态码；以及为什么这里没有签到和积分。
+
+给两种人看：照着用的人，和照着审的人。每条断言都能在下面五个文件里 grep 到。
+
+| 事实来源 | 本文引用的部分 |
+| --- | --- |
+| `lib/web-routes.js` | `ROUTE_PATHS`、`guard()`、信封与状态码政策 |
+| `lib/web-routes-actions.js` | 八个写动作、`readBody()`、`maskAccount()` |
+| `lib/web-routes-console.js` | models / capabilities / diagnostics payload、`ABSENT_CAPABILITIES` |
+| `lib/capabilities.js` | 7 条 lane、31 + 2 条 action 的 tier 与 risk |
+| `lib/client.js` | 五个 tab 的取数与渲染、活动记录 |
+
+行号核对于 2026-11-23 19:05。`web-routes.js` 与 `web-routes-actions.js` 已稳定，`client.js` 仍在被并行改动，行号漂了就按函数名 grep。
+
+## 1. 五个 tab：看到什么，来自哪里
+
+tab 列表是 `client.js` 的 `TABS`（当前 :1471），中文标题在 `COPY`（:57）。取数**全局一次**：`readAll()`（:407）用 `Promise.allSettled` 同时打七个 GET，任一条失败只让对应 tab 空着：
+
+```
+/marvis/summary?fresh=0   /marvis/snapshots?days=7   /marvis/usage-days?days=7
+/marvis/models            /marvis/capabilities      /marvis/diagnostics
+/marvis/activity?limit=20
+```
+
+轮询周期 `REFRESH_MS = 5 * 60 * 1000`（:47），失败时保留上一份数据（`useMarvisData`，:634），顶部刷新按钮立即重取。
+
+| tab | 标题 | 展示 | 数据 |
+| --- | --- | --- | --- |
+| `overview` | 总览 | 7 张卡：`account`/`balance`/`today`/`days`/`accounts`/`rate`/`model`，下方用量趋势与快照 | summary、usage-days、snapshots |
+| `accounts` | 账号池 | 账号池（勾选/批量测试/重新探测）+ 导入导出 + 活动记录 | summary、activity、8 个 POST |
+| `models` | 模型 | 模型列表、上下文与输出上限、推理强度缺失说明 | models |
+| `capabilities` | 能力 | 7 条 lane 的分组与 action 名，末尾 `absent` 清单 | capabilities |
+| `diagnostics` | 诊断 | `report` 五段：连接、状态、限流、预算、错误 | diagnostics |
+
+- **overview**（`OverviewTab`，:957）：`balance` 显示 `wallet.avail` 与 `remainingPct` 进度条；`today` 是 `budget.usedTokens`，提示里给 `remainingTokens` 与 `over`；`days` 是 `estimatedDaysLeft`，`observedDays < 2` 时 hint 只显示"观测不足 (n/2)"；`rate` 是 `limiter.today429`；`model` 显示 `selection.model`。
+- **accounts**（`AccountsTab`，:1088）分三段。账号池：每行 checkbox、label、active/benched 徽章、`lastOkAt` 相对时间、余额进度条、`tokenMasked`、`lastError.code`，按钮是切换（仅非 active）/测试/刷新额度/移除；顶部有全选、全不选、批量测试（`{refs}`）、重新探测。导入导出：默认导出的按钮（`includeTokens:false`）、红色"含 token"按钮、merge/replace 下拉、文件选择后 `FileReader` 读 JSON 并 POST。活动记录：`activity.items` 每条渲染 `kind`、时间、`label`/`passed/tested`/`+added`/`code`/`reason`。空池时只显示 `addViaCli` 的 CLI 命令与"重新探测"。
+- **models**（`ModelsTab`，:1344）：`models[]` 的 name、默认徽章、id、最大上下文、最大输出，附"上限是保护值，不是实测窗口"，以及"推理强度：Marvis 未提供"。
+- **capabilities**（`CapabilitiesTab`，:1371）：`gateway.lanes` 每条一个 Section，标题 `${lane.lane} · ${lane.actions.length}`；末尾 `absent` 只渲染 `id` 与 `note`。
+- **diagnostics**（`DiagnosticsTab`，:1403）：只读 `payload.report`：`gateway` 的 host/port/reachable/agentReady/authSource/maskedToken、`version`/`stateDir`/`models.length`、`limiter`、`budget`、`errors[]` 与 `checkedAt`。
+
+## 2. 十六条路由
+
+前缀 `WEB_ROUTE_PREFIX = '/marvis'`（`web-routes.js:51`），路由表 `ROUTE_PATHS`（:60）。v0.4 收口时从 12 条扩到 16 条：新加的 4 个 `accounts-*` 与 `activity` 都是追加在表尾，表头注释说明"只能追加，T44 断言索引"。
+
+| # | 方法 | 路径 | 用途 |
+| --- | --- | --- | --- |
+| 1 | GET | `/marvis/summary` | 身份、钱包、预算、限流、选型、连接 |
+| 2 | GET | `/marvis/snapshots` | 历史额度点 |
+| 3 | GET | `/marvis/usage-days` | 近 N 天用量 |
+| 4 | GET | `/marvis/models` | 模型与上下文上限 |
+| 5 | GET | `/marvis/capabilities` | lane、coverage、absent |
+| 6 | GET | `/marvis/diagnostics` | report + checks + summary |
+| 7 | POST | `/marvis/account-use` | 切换 active |
+| 8 | POST | `/marvis/account-remove` | 移除条目 |
+| 9 | POST | `/marvis/account-test` | 单账号健康检查 |
+| 10 | POST | `/marvis/account-refresh` | 强制刷新额度 |
+| 11 | POST | `/marvis/accounts-test-batch` | 批量健康检查 |
+| 12 | POST | `/marvis/accounts-export` | 导出账号池 JSON |
+| 13 | POST | `/marvis/accounts-import` | 导入账号池 JSON |
+| 14 | POST | `/marvis/accounts-redetect` | 重新识别本机登录 |
+| 15 | GET | `/marvis/activity` | 本地活动日志 |
+| 16 | GET | `/marvis/routes` | 路由自描述 |
+
+第 17 个 handler 是前缀兜底 `notFoundEndpoint()`（`web-routes.js:520`，在 :535 追加）：`/marvis` 下其余路径统一 404，**只看 loopback、不看 method**——`POST /marvis/nope` 也是 404 而不是 405。
+
+只读路由都走 `readEndpoint`（:481），`?days` 统一经 `parseDays`（`web-routes-util.js:95`）校验为 1–90 的整数，默认 7，否则 400；`/summary` 的 `fresh=1` 绕过钱包 60 秒缓存，`fresh=0` 参与 single-flight（`walletOnce`，:102-113）：同一 token 的并发轮询只开一个网关连接。`/activity` 的 `limit` 默认 50、上限 200（`activityPayload`，:389）。`/routes` 只返回静态元数据，不读依赖、不碰网络。
+
+## 3. 八个写动作
+
+共同点（`runAction`，`web-routes-actions.js:148`）：body 必须是 JSON 对象，上限 `MAX_BODY = 256 * 1024`（:79）；`ref`/`refs` 经 `sanitizeParam` 只留 `[A-Za-z0-9._:-]` 且 ≤64 字符；成功一律 200 并带 `action`。所有返回的账号都过 `maskAccount()`。除 `account-refresh` 外，每个动作都会向 `<stateDir>/activity.jsonl` 追加一条活动（`appendActivity`）。
+
+| 动作 | 请求体 | 返回 |
+| --- | --- | --- |
+| `account-use` | `{"ref"}` 必填 | `{ok,action,accounts[],activeId}` |
+| `account-remove` | `{"ref","force"?}`，`ref` 必填 | 同上 |
+| `account-test` | `{"ref"?}`，缺省 active | `{ok,action,account,agentReady,wallet{avail,total,used}}` |
+| `account-refresh` | `{"ref"?}` | 同上（无 `agentReady`） |
+| `accounts-test-batch` | `{"refs"?: string[]}`，空则测全部 | `{ok,action,tested,passed,failed,results[],accounts[]}` |
+| `accounts-export` | `{"includeTokens"?: boolean}` | `{ok,action,includeTokens,payload}` |
+| `accounts-import` | `{"payload": object, "mode"?: merge 或 replace}` | `{ok,action,mode,added,skipped,failed[],accounts[],activeId}` |
+| `accounts-redetect` | `{}` | `{...detected, ok, action, accounts[], activeId}` |
+
+细节：
+
+- `account-use`/`account-remove` 的 `ref` 为空直接 `CODES.CONFIG`，所以是 400；ref 找不到是 200 `MARVIS_NO_ACCOUNT`。`force` 只原样传给 `store.remove(ref, { force: body.force === true })`。
+- `account-test` 成功时 `store.markOk`、失败时 `store.markError`，然后仍返 200：失败形状是 `{ok:false,error,action,account,agentReady:false}`——失败是数据，不是 HTTP 错误。
+- `accounts-test-batch` 的 `ok` 是 `passed > 0`：一条通过就 `ok:true`，全部失败才 `ok:false`，但 HTTP 仍是 200。
+- `accounts-export` 的 `payload` 形如 `{format:"dsh-connect-marvis/accounts", version:1, exportedAt, activeLabel, accounts:[{label,host,port,tokenSource,lastOkAt,lastError,wallet, tokenMasked}]}`；`includeTokens:true` 时把 `tokenMasked` 换成明文 `token`。这个开关只应给用户自己导出备份。
+- `accounts-import` 缺 `payload`，或 `payload.accounts` 为空，都是 400 `MARVIS_CONFIG`（`accounts.js` 的 `importAll` 会抛 CONFIG）；`mode` 非 merge/replace 也 400。
+- `accounts-redetect` 不接收字段，直接调用 `detectMachineAccount`，返回 `found`/`created`/`label`/`accountId`/`identity`，`ok` 等于 `found === true`。
+
+**状态码**（`web-routes-actions.js:322` 的 catch 与 `web-routes.js:403` 的 `sendFailure`）：
+
+| 状态 | 条件 | 例子 |
+| --- | --- | --- |
+| 200 | 成功，**以及 domain 失败** | `MARVIS_NO_ACCOUNT`、`MARVIS_AGENT_NOT_READY`、`MARVIS_QUOTA` |
+| 400 | 请求形状错（`CODES.CONFIG`） | 缺 `ref`/`payload`、坏 JSON、超过 256 KiB |
+| 403 | 非 loopback，先于方法判断 | `MARVIS_FORBIDDEN` |
+| 404 | `/marvis` 内不存在的路径 | `MARVIS_NOT_FOUND` |
+| 405 | 方法不对，带 `Allow` 头 | `MARVIS_METHOD_NOT_ALLOWED` |
+| 500 | 非 MarvisError 的异常 | 只可能是 bug |
+
+动作模块发的是老式 `{ok:false,error:'forbidden'}`；`actionEndpoint`（`web-routes.js:506`）在 `runAction` 之前装 `withEnvelopeShim`（:441），它包住 `res.end`，把 `ok:false` 且 `error` 不是对象的 body 改写成 `{ok:false,error:{code,message}}` 并保留顶层 `message`。副作用是：`ok:false` 且**根本没有** `error` 字段的响应（批量测试全挂、`redetect` 未找到）会被补上 `LEGACY_TRANSPORT` 落到的 internal 码，读起来像 bug，实际是"没找到/全没通过"。
+
+## 4. 守卫顺序：先 loopback，再 method，最后读体
+
+`guard()`（`web-routes.js:418-430`）的原文：
+
+```js
+function guard(req, res, spec) {
+  const allowed = spec.methods.join(', ')
+  if (!isLoopback(req)) {
+    sendJson(res, 403, failure(TRANSPORT_CODES.FORBIDDEN, 'Requests must come from loopback.'), { Allow: allowed })
+    return false
+  }
+  const method = String(req?.method ?? 'GET').toUpperCase()
+  if (!spec.methods.includes(method)) {
+    sendJson(res, 405, failure(TRANSPORT_CODES.METHOD_NOT_ALLOWED, `This route only accepts ${allowed}.`), { Allow: allowed })
+    return false
+  }
+  return true
+}
+```
+
+`runAction()`（`web-routes-actions.js:150-154`）在自己这层**再查一遍**同样两件事，然后才 `await readBody(req)`；`actionEndpoint`（`web-routes.js:508-512`）也是先 `guard`、再装 shim、再 `runAction`，注释说明"即使动作模块变了，状态码政策归这个文件所有"。
+
+为什么是这个顺序：
+
+1. **loopback 是部署边界。** `web-routes.js` 的注释写得很直白：远端对端不该知道它的 method 是否被接受。非本机请求永远只看到 403，拿不到 405 和 `Allow` 透露的信息。
+2. **读体有成本，而且会改判。** `readBody`（`web-routes-actions.js:82`）最多吃掉 256 KiB 并 `JSON.parse`，坏体直接 `CODES.CONFIG` → 400。若先读体，一个非 loopback 或方法错的请求能用坏 body 把 403/405 顶成 400，还逼服务端为它读满 256 KiB。
+
+`isLoopback`（`web-routes-util.js:109`）查三处：socket 的 `remoteAddress`、去端口与方括号的 `host` 头、`Origin` 的 hostname；只认 `127.0.0.1`、`::1`、`::ffff:127.0.0.1`、`localhost`。已知路由的 403/405 都带 `Allow`；兜底 404 的 403 不带。
+
+**掩码格式**（`web-routes-actions.js:118`）：`tokenMasked: token ? `${token.slice(0, 8)}****(${token.length})` : null`。`abcdef1234567890` → `abcdef12****(16)`：前 8 位供人工比对，括号里是原长度，中间四个星号。返回字段是 `id, label, host, port, tokenSource, tokenMasked`，明文 token 不出模块。错误文本走 `safeMessage`（`web-routes-util.js:139`）：UUID → `<uuid>`，`token=`/`openid=` → `=<redacted>`，截 200 字。活动日志另有 `scrubText` 与 `DENIED_KEYS`（`activity.js:28`）：`env`/`home`/`deps`/`config`/`store`/`token`/`gateway`/`process` 直接丢弃，字符串再按同样形状清洗。
+
+## 5. 为什么没有签到、积分、账号池
+
+一句话：**Marvis 网关侧的额度账目只有 `token.wallet` 这一本，插件不虚构它没有的动作。**
+
+`ABSENT_CAPABILITIES`（`lib/web-routes-console.js:64-89`）把结论写成可核对的数据：
+
+| id | 结论 | 证据 |
+| --- | --- | --- |
+| `checkin` | 网关与 REST 侧都没有签到/登录奖励 | 31 个 gateway action 无 signin/checkin；`/v3/get_pc_activity` 返回 400、`/v3/marvis_commerce_list_coupons` 返回 403 |
+| `points` | 没有积分体系，额度只有 token 信用额度 | `token.wallet` 只返 avail/total/used/frozen/saved_tokens；gateway 无 `points.*` |
+| `account-pool` | 一台机器一个 Marvis 登录，ACCOUNT 组是本地条目 | `user.login` 不接收账号参数；`accounts.json` 是本插件自己的文件 |
+| `reasoning-effort` | `agent.run` 不携带推理强度 | 该请求体只接受 `conversation_id` 与 `message` |
+
+原始证据在 `.dsh-tmp/marvis-plan/artifacts/v02/usage/gateway-actions.json`：`actionCount` 是 31，`actions` 正好 31 条（`user.get_credentials`、`user.login`、`user.logout` 收尾），`hasCheckin` 是 `false`，三条签到探针 `token.checkin`、`token.signin`、`user.checkin` 全部 `MARVIS_AUTH`。
+
+31 与 33 不矛盾：31 是探针表逐条验过的 verified（`capabilities.js:87`），插件另把自己每轮都在用的 2 条标成 observed（`conversations.create`、`agent.run`，:92），`ACTION_COUNT` 是 33（:96）。`/marvis/capabilities` 的 `gateway.totalActions` 是 33，页面 intro 用的却是 `gateway.actions`，那是 lane 分组数 7。
+
+## 6. 额度与预算
+
+**`token.wallet` 是唯一"积分"来源。** `wallet.js` 归一化后只有 `avail`、`total`、`used`、`frozen`、`saved`、`status`；`walletView`（`web-routes-views.js:49`）再加 `remainingPct`、`estimatedDaysLeft`、`observedDays`、`lowQuota`、`source(cache|live)`、`updatedAt`、`stale`。缓存键 `${host}:${port}:${token.slice(0, 8)}`，ttl 默认 60000ms。
+
+**预算默认值**（`config.js:42-47`）：`budgetEnabled: true`、`budgetDailyTokens: 2000000`、`budgetFailClosed: true`。这是本地日闸门，不是 Marvis 的额度；改它只影响"哪一次调用被拒"。
+
+**超预算发生在触达 Marvis 之前。** `adapter.js:196-201` 的顺序固定为：凭据 → `checkBudgetFile`（fail-closed）→ `limiter.acquire` → 健康检查 → `agentReady` → `quotaGuard.assertQuota` → 组 prompt → gateway；注释明确此时"零 `agent.run` 帧"。判定在 `usage.js:179-195`：当日 `used >= limit` 且 `budgetFailClosed !== false` 就抛 `MARVIS_BUDGET_EXCEEDED`。
+
+**这个错误最终是 QUOTA。** `errors.js:43` 把它映射到 DSH 的 `QUOTA`，中文文案在 `errors.js:123-126`："本地每日 token 预算已用完，调用在触达 Marvis 前被拒绝。可调大 budgetDailyTokens 或关闭 budgetEnabled。"余额不足走另一条：`wallet.js:125` 抛 `CODES.QUOTA`，在健康检查之后、`agent.run` 之前。`/summary` 的 `budget` 来自 `budgetView`（`web-routes-views.js:13`）：`enabled/dailyTokens/usedTokens/remainingTokens/over/failClosed/date/source`。
+
+## 7. 手工验收
+
+`dsh web` 监听 17801；token 每次启动重新生成，只出现在日志首行，重启后旧页面会 401。
+
+```bash
+cd "H:/DeepSeek Harness"
+TOK=$(grep -o 'token=[A-Za-z0-9_-]*' .dsh-tmp/ui-web11.log | head -1 | cut -d= -f2)
+echo "${#TOK}"   # 43；重启就换，旧值立刻失效
+B=http://127.0.0.1:17801
+
+curl -s -m 5 $B/marvis/summary | head -c 400; echo
+curl -s -m 5 $B/marvis/routes | grep -o '"path":"[^"]*"' | wc -l        # 16
+curl -s -m 5 "$B/marvis/activity?limit=3" | head -c 300; echo
+curl -s -m 8 -X POST -H 'Content-Type: application/json' -d '{"includeTokens":false}' $B/marvis/accounts-export | head -c 300; echo
+curl -s -m 10 -X POST -H 'Content-Type: application/json' -d '{"refs":[]}' $B/marvis/accounts-test-batch | head -c 300; echo
+curl -s -m 5 -X POST -H 'Content-Type: application/json' -d '{}' $B/marvis/accounts-import; echo
+curl -s -i -m 5 -X POST $B/marvis/summary | grep -E '^(HTTP|Allow)'
+curl -s -i -m 5 -X GET $B/marvis/account-use | grep -E '^(HTTP|Allow)'
+curl -s -m 5 -H 'Origin: https://evil.example' $B/marvis/summary; echo
+curl -s -m 5 -X POST $B/marvis/nope; echo
+curl -s -o /dev/null -w '%{http_code}\n' -m 5 "$B/?token=deadbeef"                # 401
+```
+
+本机 2026-11-23 19:00 的实测结果：
+
+- `summary` 以 `{"ok":true,"generatedAt":…` 开头，前 400 字节里能看到 `provider` 与 `budget` 的开头，`wallet` 在更后面。
+- `routes` 计数 **16**；`activity` 返回 `{ok,total,limit,items[]}`。
+- `export` 返回 `{"ok":true,"action":"accounts-export","includeTokens":false,"payload":{"format":"dsh-connect-marvis/accounts","version":1,…}}`。
+- `batch` 返回 `{"ok":true,"action":"accounts-test-batch","tested":1,"passed":1,"failed":0,"results":[…],"accounts":[…]}`。
+- `import {}` 是 400：`{"ok":false,"error":{"code":"MARVIS_CONFIG","message":"Marvis provider 配置无效。"},"message":…,"action":"accounts-import"}`。
+- `POST /summary` 是 405 + `Allow: GET`；`GET /account-use` 是 405 + `Allow: POST`；`Origin: evil` 是 403 + `MARVIS_FORBIDDEN`；`POST /nope` 是 404；错 token 开界面是 401。
+- **`/marvis/*` 自身不校验 token**，边界是 loopback 加随机端口；本机无 token 的 `curl` 照样 200。打开界面用日志里那行完整 URL。
+
+## 8. 审的时候会看到的东西
+
+1. `capabilities` 的 `coverage`（verified 31/observed 2/total 33/byRisk）与 `absent[].evidence` 只出现在 payload 里，`CapabilitiesTab` 不渲染；`diagnostics` 的 `checks`（10 条）与 `summary` 计数也不渲染（本次 `{ok:9,warn:1,fail:0}`，随状态变）。
+2. 能力页 intro 显示 7（分组数），不是 33（action 总数）。
+3. `accounts-export` 的 `includeTokens:true` 会把明文 token 写进响应体，并被 `client.js:1528-1538` 的 Blob 存成 `marvis-accounts-<日期>.json`；默认 `false` 只给 `tokenMasked`。
+4. `maskAccount` 保留前 8 位；同一台机器上 8 位已经够区分账号，但足以和日志里的前缀对上号，不是可逆泄露。
