@@ -22,7 +22,7 @@
     {
       "from": "lib/accounts.js",
       "to": "src/accounts.ts",
-      "status": "pending"
+      "status": "ported"
     },
     {
       "from": "lib/activity.js",
@@ -117,17 +117,17 @@
     {
       "from": "lib/tokens.js",
       "to": "src/tokens.ts",
-      "status": "pending"
+      "status": "ported"
     },
     {
       "from": "lib/usage.js",
       "to": "src/usage.ts",
-      "status": "pending"
+      "status": "ported"
     },
     {
       "from": "lib/wallet.js",
       "to": "src/wallet.ts",
-      "status": "pending"
+      "status": "ported"
     },
     {
       "from": "lib/web-routes-actions.js",
