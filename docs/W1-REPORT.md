@@ -17,7 +17,7 @@
 - capabilities：局部 `interface Lane/ActionMeta` + `type Risk`，非空断言均为 type-only（编译擦除）。
 - 三文件均无 `any`/`as any`/`@ts-ignore`/`@ts-expect-error`。
 
-席位自检：tsc 0；约 60 例 transpile 运行时等价（含 surrogate pair 截断、全部 block 类型、i18n 优先级、capabilities 全表/错误文案）；字面量逐字比对 i18n DICT 65/65、LANE_ACTIONS 54/54、ACTION_META 198/198；中文标记 `[历史已截断]`/`[图片]`/`(图片输入开启)` 保留。
+席位自检：tsc 0；约 60 例 transpile 运行时等价（含 surrogate pair 截断、全部 block 类型、i18n 优先级、capabilities 全表/错误文案）；字面量逐字比对采用**递归字符串叶子计数**（i18n DICT 65、LANE_ACTIONS 54、ACTION_META 198 个字符串叶子，非对象条目数——对象条目实际为 DICT zh/en 各 32 键、LANE_ACTIONS 7 条、ACTION_META 33 键），叶子全部 0 差异；对象级深度相等另由 C 的 417 例对拍证明；中文标记 `[历史已截断]`/`[图片]`/`(图片输入开启)` 保留。
 
 ## 2 lead 集成
 
