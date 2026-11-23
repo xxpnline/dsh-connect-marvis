@@ -45,7 +45,13 @@ function checkManifest(manifest, map) {
     }
   }
 
-  const portedCount = entries.filter((e) => e.status === 'ported' && !e.to.includes('*')).length
+  // Node entries exclude the wildcard client entry (`src/client/*.tsx`). The
+  // manifest, however, tracks client as a module too; when V3 ports the real
+  // client bundle it becomes one more 'ported' module. Count it so the
+  // `migrated === portedCount` gate stays correct for v3/cutover.
+  let portedCount = entries.filter((e) => e.status === 'ported' && !e.to.includes('*')).length
+  const clientEntry = entries.find((e) => e.to.includes('*'))
+  if (clientEntry?.status === 'ported') portedCount += 1
   if (Object.keys(modules).length !== map.runtimeTotal) problems.push('MANIFEST_INCOMPLETE')
   return { problems, portedCount }
 }
