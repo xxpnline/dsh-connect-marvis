@@ -4,36 +4,160 @@
   "note": "31 runtime JS modules. V0 ports 3 leaf pilots; client is deferred to V3. VERIFIED by lead 2026-11-23: 31 files, 0 cycles.",
   "runtimeTotal": 31,
   "entries": [
-    { "from": "lib/errors.js", "to": "src/errors.ts", "status": "ported" },
-    { "from": "lib/protocol.js", "to": "src/protocol.ts", "status": "ported" },
-    { "from": "lib/config.js", "to": "src/config.ts", "status": "ported" },
-    { "from": "lib/accounts.js", "to": "src/accounts.ts", "status": "pending" },
-    { "from": "lib/activity.js", "to": "src/activity.ts", "status": "pending" },
-    { "from": "lib/adapter.js", "to": "src/adapter.ts", "status": "pending" },
-    { "from": "lib/bin.js", "to": "src/bin.ts", "status": "pending" },
-    { "from": "lib/budget.js", "to": "src/budget.ts", "status": "pending" },
-    { "from": "lib/capabilities.js", "to": "src/capabilities.ts", "status": "pending" },
-    { "from": "lib/cdp.js", "to": "src/cdp.ts", "status": "pending" },
-    { "from": "lib/daily.js", "to": "src/daily.ts", "status": "pending" },
-    { "from": "lib/flatten.js", "to": "src/flatten.ts", "status": "pending" },
-    { "from": "lib/gateway.js", "to": "src/gateway.ts", "status": "pending" },
-    { "from": "lib/i18n.js", "to": "src/i18n.ts", "status": "pending" },
-    { "from": "lib/identity.js", "to": "src/identity.ts", "status": "pending" },
-    { "from": "lib/index.js", "to": "src/index.ts", "status": "pending" },
-    { "from": "lib/limiter.js", "to": "src/limiter.ts", "status": "pending" },
-    { "from": "lib/models.js", "to": "src/models.ts", "status": "pending" },
-    { "from": "lib/pool.js", "to": "src/pool.ts", "status": "pending" },
-    { "from": "lib/snapshots.js", "to": "src/snapshots.ts", "status": "pending" },
-    { "from": "lib/state-store.js", "to": "src/state-store.ts", "status": "pending" },
-    { "from": "lib/stream-map.js", "to": "src/stream-map.ts", "status": "pending" },
-    { "from": "lib/tokens.js", "to": "src/tokens.ts", "status": "pending" },
-    { "from": "lib/usage.js", "to": "src/usage.ts", "status": "pending" },
-    { "from": "lib/wallet.js", "to": "src/wallet.ts", "status": "pending" },
-    { "from": "lib/web-routes-actions.js", "to": "src/web-routes-actions.ts", "status": "pending" },
-    { "from": "lib/web-routes-console.js", "to": "src/web-routes-console.ts", "status": "pending" },
-    { "from": "lib/web-routes-util.js", "to": "src/web-routes-util.ts", "status": "pending" },
-    { "from": "lib/web-routes-views.js", "to": "src/web-routes-views.ts", "status": "pending" },
-    { "from": "lib/web-routes.js", "to": "src/web-routes.ts", "status": "pending" },
-    { "from": "lib/client.js", "to": "src/client/*.tsx", "status": "deferred" }
+    {
+      "from": "lib/errors.js",
+      "to": "src/errors.ts",
+      "status": "ported"
+    },
+    {
+      "from": "lib/protocol.js",
+      "to": "src/protocol.ts",
+      "status": "ported"
+    },
+    {
+      "from": "lib/config.js",
+      "to": "src/config.ts",
+      "status": "ported"
+    },
+    {
+      "from": "lib/accounts.js",
+      "to": "src/accounts.ts",
+      "status": "pending"
+    },
+    {
+      "from": "lib/activity.js",
+      "to": "src/activity.ts",
+      "status": "pending"
+    },
+    {
+      "from": "lib/adapter.js",
+      "to": "src/adapter.ts",
+      "status": "pending"
+    },
+    {
+      "from": "lib/bin.js",
+      "to": "src/bin.ts",
+      "status": "pending"
+    },
+    {
+      "from": "lib/budget.js",
+      "to": "src/budget.ts",
+      "status": "pending"
+    },
+    {
+      "from": "lib/capabilities.js",
+      "to": "src/capabilities.ts",
+      "status": "ported"
+    },
+    {
+      "from": "lib/cdp.js",
+      "to": "src/cdp.ts",
+      "status": "pending"
+    },
+    {
+      "from": "lib/daily.js",
+      "to": "src/daily.ts",
+      "status": "pending"
+    },
+    {
+      "from": "lib/flatten.js",
+      "to": "src/flatten.ts",
+      "status": "ported"
+    },
+    {
+      "from": "lib/gateway.js",
+      "to": "src/gateway.ts",
+      "status": "pending"
+    },
+    {
+      "from": "lib/i18n.js",
+      "to": "src/i18n.ts",
+      "status": "ported"
+    },
+    {
+      "from": "lib/identity.js",
+      "to": "src/identity.ts",
+      "status": "pending"
+    },
+    {
+      "from": "lib/index.js",
+      "to": "src/index.ts",
+      "status": "pending"
+    },
+    {
+      "from": "lib/limiter.js",
+      "to": "src/limiter.ts",
+      "status": "pending"
+    },
+    {
+      "from": "lib/models.js",
+      "to": "src/models.ts",
+      "status": "pending"
+    },
+    {
+      "from": "lib/pool.js",
+      "to": "src/pool.ts",
+      "status": "pending"
+    },
+    {
+      "from": "lib/snapshots.js",
+      "to": "src/snapshots.ts",
+      "status": "pending"
+    },
+    {
+      "from": "lib/state-store.js",
+      "to": "src/state-store.ts",
+      "status": "pending"
+    },
+    {
+      "from": "lib/stream-map.js",
+      "to": "src/stream-map.ts",
+      "status": "pending"
+    },
+    {
+      "from": "lib/tokens.js",
+      "to": "src/tokens.ts",
+      "status": "pending"
+    },
+    {
+      "from": "lib/usage.js",
+      "to": "src/usage.ts",
+      "status": "pending"
+    },
+    {
+      "from": "lib/wallet.js",
+      "to": "src/wallet.ts",
+      "status": "pending"
+    },
+    {
+      "from": "lib/web-routes-actions.js",
+      "to": "src/web-routes-actions.ts",
+      "status": "pending"
+    },
+    {
+      "from": "lib/web-routes-console.js",
+      "to": "src/web-routes-console.ts",
+      "status": "pending"
+    },
+    {
+      "from": "lib/web-routes-util.js",
+      "to": "src/web-routes-util.ts",
+      "status": "pending"
+    },
+    {
+      "from": "lib/web-routes-views.js",
+      "to": "src/web-routes-views.ts",
+      "status": "pending"
+    },
+    {
+      "from": "lib/web-routes.js",
+      "to": "src/web-routes.ts",
+      "status": "pending"
+    },
+    {
+      "from": "lib/client.js",
+      "to": "src/client/*.tsx",
+      "status": "deferred"
+    }
   ]
 }
