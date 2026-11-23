@@ -162,14 +162,18 @@ export interface MarvisErrorOptions {
 }
 
 export class MarvisError extends Error {
-  readonly code: string
-  readonly detail: string
-  readonly raw: unknown
-  readonly status?: number
-  readonly retryable: boolean
-  readonly retryAfterMs?: number
-  readonly zh: string
-  readonly en: string
+  // `declare` (not a bare field) so tsc emits no runtime class fields: the compiled
+  // constructor must produce exactly the same own-property set & order as lib/errors.js.
+  // A bare `readonly retryAfterMs?: number` becomes `retryAfterMs;` in the JS output,
+  // adding an own property (value undefined) that lib never has — a shape drift.
+  declare readonly code: string
+  declare readonly detail: string
+  declare readonly raw: unknown
+  declare readonly status?: number
+  declare readonly retryable: boolean
+  declare readonly retryAfterMs?: number
+  declare readonly zh: string
+  declare readonly en: string
 
   constructor(code: string, options: MarvisErrorOptions = {}) {
     const detail = options.detail ?? ''

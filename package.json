@@ -48,8 +48,8 @@
     "build": "tsdown && node scripts/verify-entry-artifacts.mjs",
     "verify:entries": "node scripts/verify-entry-artifacts.mjs",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.client.json --noEmit",
-    "test": "node --test lib/*.test.mjs",
-    "test:v0": "node --test tests/v0/*.test.mjs",
+    "test": "node --test --test-reporter=tap lib/*.test.mjs",
+    "test:v0": "node --test --test-reporter=tap tests/v0/*.test.mjs",
     "check": "pnpm build && pnpm typecheck && pnpm test"
   },
   "dependencies": {},

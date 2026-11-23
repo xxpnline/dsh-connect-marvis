@@ -1,124 +1,133 @@
+# E5 pilot tests re-run after V0-REWORK-1 (U34 added) — command & time & executor: lead
+# 2026-11-23T14:30:42Z
+$ node --test --test-reporter=tap tests/v0/*.test.mjs
 TAP version 13
 # Subtest: U25 defaults are valid and match the frozen Gate 0 numbers
 ok 1 - U25 defaults are valid and match the frozen Gate 0 numbers
   ---
-  duration_ms: 0.775
+  duration_ms: 0.8479
   type: 'test'
   ...
 # Subtest: U26 a config without a token or with junk never throws
 ok 2 - U26 a config without a token or with junk never throws
   ---
-  duration_ms: 0.2627
+  duration_ms: 0.4778
   type: 'test'
   ...
 # Subtest: U27 nested quotaGuard merges over flat legacy keys
 ok 3 - U27 nested quotaGuard merges over flat legacy keys
   ---
-  duration_ms: 8.4435
+  duration_ms: 1.4118
   type: 'test'
   ...
 # Subtest: U27b Config is callable (cordis schema resolution) and descriptive
 ok 4 - U27b Config is callable (cordis schema resolution) and descriptive
   ---
-  duration_ms: 0.2125
+  duration_ms: 0.288
   type: 'test'
   ...
 # Subtest: U28 custom models are filtered and coerced
 ok 5 - U28 custom models are filtered and coerced
   ---
-  duration_ms: 0.1658
+  duration_ms: 0.2017
+  type: 'test'
+  ...
+# Subtest: U34 migrated MarvisError own-property shape equals the v0.5.1 baseline
+ok 6 - U34 migrated MarvisError own-property shape equals the v0.5.1 baseline
+  ---
+  duration_ms: 15.4885
   type: 'test'
   ...
 # Subtest: U29 every code has both languages and a stable prefix
-ok 6 - U29 every code has both languages and a stable prefix
+ok 7 - U29 every code has both languages and a stable prefix
   ---
-  duration_ms: 0.7523
+  duration_ms: 0.2891
   type: 'test'
   ...
 # Subtest: U30 status mapping: 401/403 → AUTH, 404 → UNREACHABLE, 402 → QUOTA, 429 → RATE_LIMITED, 5xx → GATEWAY_ERROR
-ok 7 - U30 status mapping: 401/403 → AUTH, 404 → UNREACHABLE, 402 → QUOTA, 429 → RATE_LIMITED, 5xx → GATEWAY_ERROR
+ok 8 - U30 status mapping: 401/403 → AUTH, 404 → UNREACHABLE, 402 → QUOTA, 429 → RATE_LIMITED, 5xx → GATEWAY_ERROR
   ---
-  duration_ms: 0.6549
+  duration_ms: 0.1041
   type: 'test'
   ...
 # Subtest: U31 gateway ok=false payloads fold into quota/context/auth codes
-ok 8 - U31 gateway ok=false payloads fold into quota/context/auth codes
+ok 9 - U31 gateway ok=false payloads fold into quota/context/auth codes
   ---
-  duration_ms: 0.4747
+  duration_ms: 0.4527
   type: 'test'
   ...
 # Subtest: U32 toFailure produces the DSH LlmFailure shape without stack traces
-ok 9 - U32 toFailure produces the DSH LlmFailure shape without stack traces
+ok 10 - U32 toFailure produces the DSH LlmFailure shape without stack traces
   ---
-  duration_ms: 0.172
+  duration_ms: 0.1752
   type: 'test'
   ...
 # Subtest: U33 localized() returns the matching variant and detail is appended
-ok 10 - U33 localized() returns the matching variant and detail is appended
+ok 11 - U33 localized() returns the matching variant and detail is appended
   ---
-  duration_ms: 0.1232
+  duration_ms: 0.1149
   type: 'test'
   ...
 # Subtest: U09 gateway URL is exactly ws://127.0.0.1:10123/?token=t
-ok 11 - U09 gateway URL is exactly ws://127.0.0.1:10123/?token=t
+ok 12 - U09 gateway URL is exactly ws://127.0.0.1:10123/?token=t
   ---
-  duration_ms: 0.5988
+  duration_ms: 0.8182
   type: 'test'
   ...
 # Subtest: U09b health URL keeps the token as the only query parameter
-ok 12 - U09b health URL keeps the token as the only query parameter
+ok 13 - U09b health URL keeps the token as the only query parameter
   ---
-  duration_ms: 0.5897
+  duration_ms: 7.1144
   type: 'test'
   ...
 # Subtest: U10 request frame shape matches the gateway contract
-ok 13 - U10 request frame shape matches the gateway contract
+ok 14 - U10 request frame shape matches the gateway contract
   ---
-  duration_ms: 0.6704
+  duration_ms: 0.7732
   type: 'test'
   ...
 # Subtest: U11 ack helpers: flat agent.run and nested wallet payloads
-ok 14 - U11 ack helpers: flat agent.run and nested wallet payloads
+ok 15 - U11 ack helpers: flat agent.run and nested wallet payloads
   ---
-  duration_ms: 0.1944
+  duration_ms: 0.2023
   type: 'test'
   ...
 # Subtest: U12 event frames are only ag_ui_event with an object data
-ok 15 - U12 event frames are only ag_ui_event with an object data
+ok 16 - U12 event frames are only ag_ui_event with an object data
   ---
-  duration_ms: 0.1073
+  duration_ms: 0.1063
   type: 'test'
   ...
 # Subtest: U13 turn attribution works with conversation_id/response_id only
-ok 16 - U13 turn attribution works with conversation_id/response_id only
+ok 17 - U13 turn attribution works with conversation_id/response_id only
   ---
-  duration_ms: 0.1169
+  duration_ms: 0.1172
   type: 'test'
   ...
 # Subtest: U07 usage maps Marvis numbers to disjoint DSH counts
-ok 17 - U07 usage maps Marvis numbers to disjoint DSH counts
+ok 18 - U07 usage maps Marvis numbers to disjoint DSH counts
   ---
-  duration_ms: 0.1165
+  duration_ms: 0.1159
   type: 'test'
   ...
 # Subtest: U08 reasoning tokens are forwarded only when Marvis reports them
-ok 18 - U08 reasoning tokens are forwarded only when Marvis reports them
+ok 19 - U08 reasoning tokens are forwarded only when Marvis reports them
   ---
-  duration_ms: 0.0928
+  duration_ms: 0.0927
   type: 'test'
   ...
 # Subtest: U14 text deltas and turn equality ignore missing fields safely
-ok 19 - U14 text deltas and turn equality ignore missing fields safely
+ok 20 - U14 text deltas and turn equality ignore missing fields safely
   ---
-  duration_ms: 0.1357
+  duration_ms: 0.1395
   type: 'test'
   ...
-1..19
-# tests 19
+1..20
+# tests 20
 # suites 0
-# pass 19
+# pass 20
 # fail 0
 # cancelled 0
 # skipped 0
 # todo 0
-# duration_ms 145.6642
+# duration_ms 158.6692

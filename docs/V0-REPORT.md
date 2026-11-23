@@ -32,12 +32,25 @@ mkdir -p "$A"
 | E2 | `MARVIS_BUILD_OUT="$V0OUT" pnpm build` + `pnpm verify:entries` | 0 / 0 | `ENTRIES_OK 3/3`、`PILOT_MODULES 3/3`、`CLIENT_WRAPPER_OK`、`NO_STATIC_HOST_IMPORTS`、`SCANNED_NODE_FILES 5` | `$A/03-build.log`、`$A/04-verify-entries.log` |
 | E3 | `pnpm typecheck`（node + client 两个 tsconfig） | 0 | 无 TS 错误 | `$A/05-typecheck.log` |
 | E4 | `node --test --test-reporter=tap lib/*.test.mjs`（基线未改） | 0 | `# tests 222 / # pass 221 / # fail 0 / # skipped 1` | `$A/06-baseline-tests.log` |
-| E5 | `node --test --test-reporter=tap tests/v0/*.test.mjs` | 0 | `# tests 19 / # pass 19 / # fail 0 / # skipped 0` | `$A/07-pilot-tests.log` |
+| E5 | `node --test --test-reporter=tap tests/v0/*.test.mjs` | 0 | 首次 `# tests 19`；V0-REWORK-1 后加 U34 形状守卫 → `# tests 20 / # pass 20 / # fail 0 / # skipped 0` | `$A/07-pilot-tests.log`、`$A/13-rework1-rerun.txt` |
 | E6 | `node scripts/verify-migration-map.mjs` | 0 | `MIGRATION_MAP 31/31 ported=3 pending=27 deferred=1` | `$A/08-migration-map.log` |
 | E7 | `plugin --profile marvis-v0 add` → `--dump-config` → `remove` | 0 / 0 / 0 | `PROFILE_FREE`；add `+ dsh-connect-marvis link:...`、dump 提及 3 次、`PLUGIN_REGISTERED`；remove `- dsh-connect-marvis ...` | `$A/09-plugin-add.log`、`$A/09-dump-config.txt`、`$A/09-plugin-remove.log` |
 | E8 | `git status --porcelain -- lib package.json cordis.patch.yml`（空）；`node scripts/semantic-hash.mjs <desktop>` 前后对比 | 0 | scoped git 输出为空；`PROFILE_SEMANTIC_HASH e2d5845c…9d85b` 前后一致 → `DESKTOP_SEMANTIC_UNCHANGED` | `$A/10-desktop-semantic-before.txt`、`$A/11-desktop-semantic-after.txt`、`$A/12-lib-diff.txt` |
 
 **E0–E8 全部满足；V0 出口成立。**
+
+### V0-REWORK-1 修复记录（C 独立验收 `V0-REWORK 4` 后）
+
+C 独立复跑给出 4 项裁决（见 `docs/V0-REVIEW.md`），lead 逐项实证后处置如下：
+
+| 项 | C 的发现 | lead 实证 | 处置 | 修复后证据 |
+|---|---|---|---|---|
+| R1 | `pnpm verify:entries` 单独跑 exit 1（默认扫 `lib`） | 属实：`verify-entry-artifacts.mjs:7` 默认 `lib` | `verify-entry-artifacts.mjs` 与 `tsdown.config.ts` 默认输出目录统一改为 `.v0-out`，去掉调用方 env 依赖 | `$A/13`：standalone `R1_EXIT=0`、`SCANNED_NODE_FILES 5` |
+| R2 | `MarvisError` 迁移后多出 `retryAfterMs` own property | 属实（亲跑 `Object.keys` 对照：lib 8 键 vs out 9 键） | `src/errors.ts` 全部字段改 `declare`（tsc 不生成运行时类字段）+ 新增 U34 形状守卫测试 | `$A/13`：`KEYS_EQUAL=true`、`IN_EQUAL=true`；pilot 20/20 |
+| R3 | `package.json` test 脚本漏 `--test-reporter=tap` | 属实：仍是 `node --test lib/*.test.mjs` | `test` 与 `test:v0` 脚本均加 `--test-reporter=tap` | `$A/13`：R3 输出 `node --test --test-reporter=tap lib/*.test.mjs` |
+| R4 | desktop `agent-default-model` 期望 `opencode-go`，实际 `workbuddy-global/hy4flash-free` | **不属实为 V0 缺陷**：E8 判据只要求"desktop 语义 hash 前后相同"（已 PASS）；`opencode-go` 期望在全部 v2 判据文档 0 命中；文件 mtime 21:33 早于 V0 提交 22:18 | 书面裁定为**过期预设**，非 V0 返工项，不改 desktop（见 `docs/R4-ADJUDICATION.md`） | `docs/R4-ADJUDICATION.md` |
+
+修复后重跑：baseline 222/221/0/1、pilot 20/20/0、typecheck 0、standalone verify:entries 0，证据落在 `$A/13-rework1-rerun.txt`（canonical 与 mirror 一致）。
 
 ## V0 交付物
 

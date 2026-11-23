@@ -4,7 +4,9 @@
 import { readFileSync, readdirSync, existsSync } from 'node:fs'
 import { resolve, join } from 'node:path'
 
-const OUT = resolve(process.env.MARVIS_BUILD_OUT || 'lib')
+// Keep the default in sync with tsdown.config.ts so `pnpm verify:entries`
+// passes standalone (V0 output lives in .v0-out, not the legacy lib/ tree).
+const OUT = resolve(process.env.MARVIS_BUILD_OUT || '.v0-out')
 const norm = (s) => s.replace(/\s+/g, '')
 
 const problems = []
