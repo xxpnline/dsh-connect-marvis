@@ -1,0 +1,32 @@
+
+> dsh-connect-marvis@0.6.0 build H:\DeepSeek Harness\.study\marvis-v051
+> tsdown && node scripts/verify-entry-artifacts.mjs
+
+ℹ tsdown v0.22.2 powered by rolldown v1.1.8
+ℹ config file: H:\DeepSeek Harness\.study\marvis-v051\tsdown.config.ts 
+ℹ entry: src/index.ts, src/bin.ts, src/errors.ts, src/protocol.ts, src/config.ts
+ℹ target: es2024
+ℹ entry: src/client/index.tsx
+ℹ target: es2022
+ℹ Build start
+ℹ Cleaning 12 files
+ℹ [CJS] .v0-out\client.js  0.57 kB │ gzip: 0.37 kB
+ℹ [CJS] 1 files, total: 0.57 kB
+✔ Build complete in 737ms
+ℹ [ESM] .v0-out\errors.js      8.42 kB │ gzip: 3.54 kB
+ℹ [ESM] .v0-out\config.js      6.96 kB │ gzip: 2.27 kB
+ℹ [ESM] .v0-out\protocol.js    2.94 kB │ gzip: 1.16 kB
+ℹ [ESM] .v0-out\index.js       0.60 kB │ gzip: 0.38 kB
+ℹ [ESM] .v0-out\bin.js         0.48 kB │ gzip: 0.31 kB
+ℹ [ESM] .v0-out\config.d.ts    3.80 kB │ gzip: 1.51 kB
+ℹ [ESM] .v0-out\errors.d.ts    3.34 kB │ gzip: 1.19 kB
+ℹ [ESM] .v0-out\protocol.d.ts  2.82 kB │ gzip: 1.08 kB
+ℹ [ESM] .v0-out\index.d.ts     0.45 kB │ gzip: 0.26 kB
+ℹ [ESM] .v0-out\bin.d.ts       0.01 kB │ gzip: 0.03 kB
+ℹ [ESM] 10 files, total: 29.82 kB
+✔ Build complete in 791ms
+ENTRIES_OK 3/3
+PILOT_MODULES 3/3
+CLIENT_WRAPPER_OK
+NO_STATIC_HOST_IMPORTS
+SCANNED_NODE_FILES 5

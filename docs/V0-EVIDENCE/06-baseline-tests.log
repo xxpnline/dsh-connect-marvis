@@ -1,0 +1,1342 @@
+TAP version 13
+# Subtest: A01 add validates label/host/port and leaves the file unchanged on rejection
+ok 1 - A01 add validates label/host/port and leaves the file unchanged on rejection
+  ---
+  duration_ms: 3.7202
+  type: 'test'
+  ...
+# Subtest: A02 list masks the token (8-char prefix, no plaintext)
+ok 2 - A02 list masks the token (8-char prefix, no plaintext)
+  ---
+  duration_ms: 13.5371
+  type: 'test'
+  ...
+# Subtest: A03 use selects by label and by id
+ok 3 - A03 use selects by label and by id
+  ---
+  duration_ms: 35.2404
+  type: 'test'
+  ...
+# Subtest: A04 removing the active account needs --force; force clears activeId
+ok 4 - A04 removing the active account needs --force; force clears activeId
+  ---
+  duration_ms: 32.1907
+  type: 'test'
+  ...
+# Subtest: A05 a failed probe writes lastError but never overwrites lastOkAt
+ok 5 - A05 a failed probe writes lastError but never overwrites lastOkAt
+  ---
+  duration_ms: 29.9106
+  type: 'test'
+  ...
+# Subtest: A06 AUTH rotates exactly once, benches the bad account and answers
+ok 6 - A06 AUTH rotates exactly once, benches the bad account and answers
+  ---
+  duration_ms: 65.0257
+  type: 'test'
+  ...
+# Subtest: A07 QUOTA does not rotate when failoverOnQuota is false (v0.5 policy can opt out)
+ok 7 - A07 QUOTA does not rotate when failoverOnQuota is false (v0.5 policy can opt out)
+  ---
+  duration_ms: 20.2786
+  type: 'test'
+  ...
+# Subtest: A08 a RATE_LIMITED after the first frame never rotates (preflight-only rule)
+ok 8 - A08 a RATE_LIMITED after the first frame never rotates (preflight-only rule)
+  ---
+  duration_ms: 26.7029
+  type: 'test'
+  ...
+# Subtest: A09 QUOTA at preflight rotates to the next account and benches the empty one
+ok 9 - A09 QUOTA at preflight rotates to the next account and benches the empty one
+  ---
+  duration_ms: 52.2549
+  type: 'test'
+  ...
+# Subtest: A10 a preflight 429 rotates when the policy allows it
+ok 10 - A10 a preflight 429 rotates when the policy allows it
+  ---
+  duration_ms: 50.943
+  type: 'test'
+  ...
+# Subtest: A11 autoSwitch=false restores the v0.2 behaviour: no rotation at all
+ok 11 - A11 autoSwitch=false restores the v0.2 behaviour: no rotation at all
+  ---
+  duration_ms: 20.1657
+  type: 'test'
+  ...
+# Subtest: A12 maxSwitchesPerCall bounds the walk through a broken pool
+ok 12 - A12 maxSwitchesPerCall bounds the walk through a broken pool
+  ---
+  duration_ms: 38.3387
+  type: 'test'
+  ...
+# Subtest: A01 append writes one JSON line with a timestamp and kind
+ok 13 - A01 append writes one JSON line with a timestamp and kind
+  ---
+  duration_ms: 5.8797
+  type: 'test'
+  ...
+# Subtest: A02 read returns newest first and caps the limit
+ok 14 - A02 read returns newest first and caps the limit
+  ---
+  duration_ms: 5.2503
+  type: 'test'
+  ...
+# Subtest: A03 an unknown kind is refused instead of polluting the log
+ok 15 - A03 an unknown kind is refused instead of polluting the log
+  ---
+  duration_ms: 0.772
+  type: 'test'
+  ...
+# Subtest: A04 a torn trailing line is ignored, earlier events survive
+ok 16 - A04 a torn trailing line is ignored, earlier events survive
+  ---
+  duration_ms: 2.5887
+  type: 'test'
+  ...
+# Subtest: A05 credentials are scrubbed before they reach the file
+ok 17 - A05 credentials are scrubbed before they reach the file
+  ---
+  duration_ms: 2.3591
+  type: 'test'
+  ...
+# Subtest: A06 the log is bounded: it is trimmed once past MAX_BYTES
+ok 18 - A06 the log is bounded: it is trimmed once past MAX_BYTES
+  ---
+  duration_ms: 309.1072
+  type: 'test'
+  ...
+# Subtest: A07 a missing file reads as empty rather than throwing
+ok 19 - A07 a missing file reads as empty rather than throwing
+  ---
+  duration_ms: 0.9828
+  type: 'test'
+  ...
+# Subtest: A08 activityPath honours MARVIS_STATE_DIR and scrubText keeps masked labels
+ok 20 - A08 activityPath honours MARVIS_STATE_DIR and scrubText keeps masked labels
+  ---
+  duration_ms: 0.8487
+  type: 'test'
+  ...
+# Subtest: A09 a caller that spreads its whole options object cannot dump the environment
+ok 21 - A09 a caller that spreads its whole options object cannot dump the environment
+  ---
+  duration_ms: 2.6731
+  type: 'test'
+  ...
+# Subtest: U46 a full turn streams text, usage and a stop finish
+ok 22 - U46 a full turn streams text, usage and a stop finish
+  ---
+  duration_ms: 52.2618
+  type: 'test'
+  ...
+# Subtest: U47 quota guard refuses before any socket is opened
+ok 23 - U47 quota guard refuses before any socket is opened
+  ---
+  duration_ms: 1640.6598
+  type: 'test'
+  ...
+# Subtest: U48 auth failures surface as MARVIS_AUTH, never as fabricated text
+ok 24 - U48 auth failures surface as MARVIS_AUTH, never as fabricated text
+  ---
+  duration_ms: 1872.4778
+  type: 'test'
+  ...
+# Subtest: U49 an already-aborted signal finishes aborted without contacting the gateway
+ok 25 - U49 an already-aborted signal finishes aborted without contacting the gateway
+  ---
+  duration_ms: 1.8905
+  type: 'test'
+  ...
+# Subtest: U50 same sessionId reuses one conversation; purpose calls always create a new one
+ok 26 - U50 same sessionId reuses one conversation; purpose calls always create a new one
+  ---
+  duration_ms: 5312.458
+  type: 'test'
+  ...
+# Subtest: U51 prepareCall exposes the exact model metadata DSH validates
+ok 27 - U51 prepareCall exposes the exact model metadata DSH validates
+  ---
+  duration_ms: 1.2037
+  type: 'test'
+  ...
+# Subtest: U52 an oversized prompt is truncated to the flatten cap before it is sent
+ok 28 - U52 an oversized prompt is truncated to the flatten cap before it is sent
+  ---
+  duration_ms: 1775.2163
+  type: 'test'
+  ...
+# Subtest: U53 RUN_ERROR becomes a finish error with the RUN_ERROR code
+ok 29 - U53 RUN_ERROR becomes a finish error with the RUN_ERROR code
+  ---
+  duration_ms: 1900.7854
+  type: 'test'
+  ...
+# Subtest: U54 a silent socket times out instead of hanging forever
+ok 30 - U54 a silent socket times out instead of hanging forever
+  ---
+  duration_ms: 1651.5063
+  type: 'test'
+  ...
+# Subtest: U56 per-model image switch overrides the provider-wide flag
+ok 31 - U56 per-model image switch overrides the provider-wide flag
+  ---
+  duration_ms: 2.9754
+  type: 'test'
+  ...
+# Subtest: U55 argument parsing supports --json/--lang and rejects unknown flags
+ok 32 - U55 argument parsing supports --json/--lang and rejects unknown flags
+  ---
+  duration_ms: 1.8478
+  type: 'test'
+  ...
+# Subtest: U70 version and models work offline and exit 0
+ok 33 - U70 version and models work offline and exit 0
+  ---
+  duration_ms: 14.5226
+  type: 'test'
+  ...
+# Subtest: U71 unknown command exits 1 with a coded, localized error
+ok 34 - U71 unknown command exits 1 with a coded, localized error
+  ---
+  duration_ms: 0.5244
+  type: 'test'
+  ...
+# Subtest: U72 a missing token produces MARVIS_AUTH (not a crash) and exit 1
+ok 35 - U72 a missing token produces MARVIS_AUTH (not a crash) and exit 1
+  ---
+  duration_ms: 19.6595
+  type: 'test'
+  ...
+# Subtest: U73 doctor honours a settings-file locale for its own text
+ok 36 - U73 doctor honours a settings-file locale for its own text
+  ---
+  duration_ms: 4.1603
+  type: 'test'
+  ...
+# Subtest: T01 ACTION_META covers every action in both tiers and nothing else
+ok 37 - T01 ACTION_META covers every action in both tiers and nothing else
+  ---
+  duration_ms: 1.3578
+  type: 'test'
+  ...
+# Subtest: T02 a missing action makes assertCoverage throw and names the action
+ok 38 - T02 a missing action makes assertCoverage throw and names the action
+  ---
+  duration_ms: 0.3857
+  type: 'test'
+  ...
+# Subtest: T03 gateway-actions.json is an EXACT_MATCH with VERIFIED_ACTIONS
+ok 39 - T03 gateway-actions.json is an EXACT_MATCH with VERIFIED_ACTIONS # SKIP ground truth not present at H:/DeepSeek Harness/.dsh-tmp/marvis-plan/artifacts/v02/usage/gateway-actions.json
+  ---
+  duration_ms: 0.1805
+  type: 'test'
+  ...
+# Subtest: T04 risk is only read|write|control, and the control set is exact
+ok 40 - T04 risk is only read|write|control, and the control set is exact
+  ---
+  duration_ms: 0.3082
+  type: 'test'
+  ...
+# Subtest: T05 risk classification samples: mcp.create control, agent.run write, browser.list read
+ok 41 - T05 risk classification samples: mcp.create control, agent.run write, browser.list read
+  ---
+  duration_ms: 0.1486
+  type: 'test'
+  ...
+# Subtest: T06 lanes() carries all 33 actions, every lane is non-empty and counts add up
+ok 42 - T06 lanes() carries all 33 actions, every lane is non-empty and counts add up
+  ---
+  duration_ms: 0.3123
+  type: 'test'
+  ...
+# Subtest: T07 capabilitiesPayload exposes coverage, lane metadata and evidenced negatives
+ok 43 - T07 capabilitiesPayload exposes coverage, lane metadata and evidenced negatives
+  ---
+  duration_ms: 1.7288
+  type: 'test'
+  ...
+# Subtest: T08 diagnosticsPayload returns at least 8 checks, each with the four display fields
+ok 44 - T08 diagnosticsPayload returns at least 8 checks, each with the four display fields
+  ---
+  duration_ms: 34.5071
+  type: 'test'
+  ...
+# Subtest: T09 summary counts match the checks, and every level is exercised
+ok 45 - T09 summary counts match the checks, and every level is exercised
+  ---
+  duration_ms: 4.7592
+  type: 'test'
+  ...
+# Subtest: T10 no plaintext token or openid escapes in the diagnostics payload
+ok 46 - T10 no plaintext token or openid escapes in the diagnostics payload
+  ---
+  duration_ms: 5.4682
+  type: 'test'
+  ...
+# Subtest: T11 state.dir fails on an unwritable path and passes on a writable one
+ok 47 - T11 state.dir fails on an unwritable path and passes on a writable one
+  ---
+  duration_ms: 9.9705
+  type: 'test'
+  ...
+# Subtest: T12 a stale snapshot and an over-budget day are reported as warn and fail
+ok 48 - T12 a stale snapshot and an over-budget day are reported as warn and fail
+  ---
+  duration_ms: 4.842
+  type: 'test'
+  ...
+# Subtest: C01 bundle id is the package name; inject=[slots]; apply exported
+ok 49 - C01 bundle id is the package name; inject=[slots]; apply exported
+  ---
+  duration_ms: 2.9023
+  type: 'test'
+  ...
+# Subtest: C02 apply registers settings slots plus the U3 composer slots
+ok 50 - C02 apply registers settings slots plus the U3 composer slots
+  ---
+  duration_ms: 2.6223
+  type: 'test'
+  ...
+# Subtest: C03 settings spec: id, order 34, label fn, settings surface
+ok 51 - C03 settings spec: id, order 34, label fn, settings surface
+  ---
+  duration_ms: 1.4893
+  type: 'test'
+  ...
+# Subtest: C04 formatBalance formats thousands and never fabricates a zero
+ok 52 - C04 formatBalance formats thousands and never fabricates a zero
+  ---
+  duration_ms: 12.4278
+  type: 'test'
+  ...
+# Subtest: C05 inline copy keys and values equal locale/zh.json and locale/en.json
+ok 53 - C05 inline copy keys and values equal locale/zh.json and locale/en.json
+  ---
+  duration_ms: 1.9375
+  type: 'test'
+  ...
+# Subtest: C06 dispose removes style node and calls every slot disposer
+ok 54 - C06 dispose removes style node and calls every slot disposer
+  ---
+  duration_ms: 1.2198
+  type: 'test'
+  ...
+# Subtest: C07 labelText: marvis brand+model name, other providers keep host model name (never null)
+ok 55 - C07 labelText: marvis brand+model name, other providers keep host model name (never null)
+  ---
+  duration_ms: 1.2441
+  type: 'test'
+  ...
+# Subtest: C08 pillText/formatCompact and visibility gate
+ok 56 - C08 pillText/formatCompact and visibility gate
+  ---
+  duration_ms: 1.5009
+  type: 'test'
+  ...
+# Subtest: C09 U3 slot specs: pill is ordered list entry, model label is a single-slot id
+ok 57 - C09 U3 slot specs: pill is ordered list entry, model label is a single-slot id
+  ---
+  duration_ms: 0.9927
+  type: 'test'
+  ...
+# Subtest: C10 createPoller: five-minute cadence, keeps last good data on failure, stops cleanly
+ok 58 - C10 createPoller: five-minute cadence, keeps last good data on failure, stops cleanly
+  ---
+  duration_ms: 1.3991
+  type: 'test'
+  ...
+# Subtest: C11 marvis model label exposes a tooltip explaining the missing effort level
+ok 59 - C11 marvis model label exposes a tooltip explaining the missing effort level
+  ---
+  duration_ms: 1.0257
+  type: 'test'
+  ...
+# Subtest: C12 settings model card explains the missing Marvis effort level
+ok 60 - C12 settings model card explains the missing Marvis effort level
+  ---
+  duration_ms: 1.2894
+  type: 'test'
+  ...
+# Subtest: C13 all five tab labels come from COPY and exist in zh and en
+ok 61 - C13 all five tab labels come from COPY and exist in zh and en
+  ---
+  duration_ms: 1.5275
+  type: 'test'
+  ...
+# Subtest: C14 OverviewTab draws no polyline when there is only one snapshot point
+ok 62 - C14 OverviewTab draws no polyline when there is only one snapshot point
+  ---
+  duration_ms: 2.1337
+  type: 'test'
+  ...
+# Subtest: C15 OverviewTab renders one bar per usage day (3 days -> 3 usable points)
+ok 63 - C15 OverviewTab renders one bar per usage day (3 days -> 3 usable points)
+  ---
+  duration_ms: 2.6913
+  type: 'test'
+  ...
+# Subtest: C16 progress bar width follows remainingPct and colour follows the thresholds
+ok 64 - C16 progress bar width follows remainingPct and colour follows the thresholds
+  ---
+  duration_ms: 2.2039
+  type: 'test'
+  ...
+# Subtest: C17 AccountsTab result {ok:true}/{ok:false} render in different colours
+ok 65 - C17 AccountsTab result {ok:true}/{ok:false} render in different colours
+  ---
+  duration_ms: 2.3209
+  type: 'test'
+  ...
+# Subtest: C18 TabBar keyboard: ArrowRight/Left/Home/End move the selection
+ok 66 - C18 TabBar keyboard: ArrowRight/Left/Home/End move the selection
+  ---
+  duration_ms: 1.3041
+  type: 'test'
+  ...
+# Subtest: C19 the empty accounts state shows the CLI text and has no fake button
+ok 67 - C19 the empty accounts state shows the CLI text and has no fake button
+  ---
+  duration_ms: 0.9775
+  type: 'test'
+  ...
+# Subtest: C20 every rendered data-dsh-ui marker is non-empty and unique per screen
+ok 68 - C20 every rendered data-dsh-ui marker is non-empty and unique per screen
+  ---
+  duration_ms: 4.5164
+  type: 'test'
+  ...
+# Subtest: C25 the console falls back to the composer's live selection, never invents one
+ok 69 - C25 the console falls back to the composer's live selection, never invents one
+  ---
+  duration_ms: 1.543
+  type: 'test'
+  ...
+# Subtest: C26 the activity feed renders kind, time and detail, newest first
+ok 70 - C26 the activity feed renders kind, time and detail, newest first
+  ---
+  duration_ms: 1.7732
+  type: 'test'
+  ...
+# Subtest: C27 the empty activity state is explicit, not a blank section
+ok 71 - C27 the empty activity state is explicit, not a blank section
+  ---
+  duration_ms: 0.9591
+  type: 'test'
+  ...
+# Subtest: C28 batch testing is disabled until something is picked; redetect is always available
+ok 72 - C28 batch testing is disabled until something is picked; redetect is always available
+  ---
+  duration_ms: 1.0017
+  type: 'test'
+  ...
+# Subtest: C29 export offers a masked and an explicit-token button, both real actions
+ok 73 - C29 export offers a masked and an explicit-token button, both real actions
+  ---
+  duration_ms: 0.9283
+  type: 'test'
+  ...
+# Subtest: C30 the switching policy section renders live stats and posts patches
+ok 74 - C30 the switching policy section renders live stats and posts patches
+  ---
+  duration_ms: 0.9512
+  type: 'test'
+  ...
+# Subtest: C31 the per-reason switches are disabled while auto-switch is off
+ok 75 - C31 the per-reason switches are disabled while auto-switch is off
+  ---
+  duration_ms: 0.8738
+  type: 'test'
+  ...
+# Subtest: C32 without a pool payload the section still renders defaults, not undefined
+ok 76 - C32 without a pool payload the section still renders defaults, not undefined
+  ---
+  duration_ms: 1.1262
+  type: 'test'
+  ...
+# Subtest: U25 defaults are valid and match the frozen Gate 0 numbers
+ok 77 - U25 defaults are valid and match the frozen Gate 0 numbers
+  ---
+  duration_ms: 0.8418
+  type: 'test'
+  ...
+# Subtest: U26 a config without a token or with junk never throws
+ok 78 - U26 a config without a token or with junk never throws
+  ---
+  duration_ms: 0.297
+  type: 'test'
+  ...
+# Subtest: U27 nested quotaGuard merges over flat legacy keys
+ok 79 - U27 nested quotaGuard merges over flat legacy keys
+  ---
+  duration_ms: 1.0947
+  type: 'test'
+  ...
+# Subtest: U27b Config is callable (cordis schema resolution) and descriptive
+ok 80 - U27b Config is callable (cordis schema resolution) and descriptive
+  ---
+  duration_ms: 0.4375
+  type: 'test'
+  ...
+# Subtest: U28 custom models are filtered and coerced
+ok 81 - U28 custom models are filtered and coerced
+  ---
+  duration_ms: 0.2918
+  type: 'test'
+  ...
+# Subtest: U29 every code has both languages and a stable prefix
+ok 82 - U29 every code has both languages and a stable prefix
+  ---
+  duration_ms: 0.949
+  type: 'test'
+  ...
+# Subtest: U30 status mapping: 401/403 → AUTH, 404 → UNREACHABLE, 402 → QUOTA, 429 → RATE_LIMITED, 5xx → GATEWAY_ERROR
+ok 83 - U30 status mapping: 401/403 → AUTH, 404 → UNREACHABLE, 402 → QUOTA, 429 → RATE_LIMITED, 5xx → GATEWAY_ERROR
+  ---
+  duration_ms: 0.6936
+  type: 'test'
+  ...
+# Subtest: U31 gateway ok=false payloads fold into quota/context/auth codes
+ok 84 - U31 gateway ok=false payloads fold into quota/context/auth codes
+  ---
+  duration_ms: 0.4682
+  type: 'test'
+  ...
+# Subtest: U32 toFailure produces the DSH LlmFailure shape without stack traces
+ok 85 - U32 toFailure produces the DSH LlmFailure shape without stack traces
+  ---
+  duration_ms: 0.1792
+  type: 'test'
+  ...
+# Subtest: U33 localized() returns the matching variant and detail is appended
+ok 86 - U33 localized() returns the matching variant and detail is appended
+  ---
+  duration_ms: 0.1265
+  type: 'test'
+  ...
+# Subtest: U15 a single user turn without system prompt stays verbatim
+ok 87 - U15 a single user turn without system prompt stays verbatim
+  ---
+  duration_ms: 0.7636
+  type: 'test'
+  ...
+# Subtest: U16 multi-turn conversations gain role headers and keep system first
+ok 88 - U16 multi-turn conversations gain role headers and keep system first
+  ---
+  duration_ms: 0.1242
+  type: 'test'
+  ...
+# Subtest: U17 tool calls and results degrade to tagged text
+ok 89 - U17 tool calls and results degrade to tagged text
+  ---
+  duration_ms: 0.3379
+  type: 'test'
+  ...
+# Subtest: U18 reasoning blocks never become prompt material
+ok 90 - U18 reasoning blocks never become prompt material
+  ---
+  duration_ms: 0.1067
+  type: 'test'
+  ...
+# Subtest: U19 images become placeholders in both wording modes
+ok 91 - U19 images become placeholders in both wording modes
+  ---
+  duration_ms: 0.0983
+  type: 'test'
+  ...
+# Subtest: U20 truncation keeps the newest tail and marks the cut
+ok 92 - U20 truncation keeps the newest tail and marks the cut
+  ---
+  duration_ms: 0.1723
+  type: 'test'
+  ...
+# Subtest: U20b truncation never splits a surrogate pair
+ok 93 - U20b truncation never splits a surrogate pair
+  ---
+  duration_ms: 0.288
+  type: 'test'
+  ...
+# Subtest: U21 flatten enforces maxBytes end to end
+ok 94 - U21 flatten enforces maxBytes end to end
+  ---
+  duration_ms: 0.1362
+  type: 'test'
+  ...
+# Subtest: U66 close before open with 1005 rejects MARVIS_AUTH
+ok 95 - U66 close before open with 1005 rejects MARVIS_AUTH
+  ---
+  duration_ms: 8.6909
+  type: 'test'
+  ...
+# Subtest: U67 close before open with 1006 rejects MARVIS_TRANSPORT
+ok 96 - U67 close before open with 1006 rejects MARVIS_TRANSPORT
+  ---
+  duration_ms: 0.2093
+  type: 'test'
+  ...
+# Subtest: U68 a pending ack rejects AUTH when the socket closes with 1005
+ok 97 - U68 a pending ack rejects AUTH when the socket closes with 1005
+  ---
+  duration_ms: 0.3342
+  type: 'test'
+  ...
+# Subtest: U69 a pending ack rejects TRANSPORT when the socket closes with 1006
+ok 98 - U69 a pending ack rejects TRANSPORT when the socket closes with 1006
+  ---
+  duration_ms: 0.1647
+  type: 'test'
+  ...
+# Subtest: U22 dictionaries cover both locales and unknown keys fail closed
+ok 99 - U22 dictionaries cover both locales and unknown keys fail closed
+  ---
+  duration_ms: 1.9682
+  type: 'test'
+  ...
+# Subtest: U23 localeFromIntl maps zh-* to zh-CN and everything else to en
+ok 100 - U23 localeFromIntl maps zh-* to zh-CN and everything else to en
+  ---
+  duration_ms: 0.2208
+  type: 'test'
+  ...
+# Subtest: U24 DSH settings locale.preference is honoured, broken files fall through
+ok 101 - U24 DSH settings locale.preference is honoured, broken files fall through
+  ---
+  duration_ms: 3.4483
+  type: 'test'
+  ...
+# Subtest: U24b precedence is --lang > config > settings > Intl
+ok 102 - U24b precedence is --lang > config > settings > Intl
+  ---
+  duration_ms: 2.0464
+  type: 'test'
+  ...
+# Subtest: I01 parseCookie splits a real cookie string and keeps values verbatim
+ok 103 - I01 parseCookie splits a real cookie string and keeps values verbatim
+  ---
+  duration_ms: 1.2272
+  type: 'test'
+  ...
+# Subtest: I02 maskValue never returns the whole secret
+ok 104 - I02 maskValue never returns the whole secret
+  ---
+  duration_ms: 0.1789
+  type: 'test'
+  ...
+# Subtest: I03 loginTypeName accepts both the numeric codes and the literal labels
+ok 105 - I03 loginTypeName accepts both the numeric codes and the literal labels
+  ---
+  duration_ms: 0.2162
+  type: 'test'
+  ...
+# Subtest: I04 decodeNickname survives malformed percent-encoding
+ok 106 - I04 decodeNickname survives malformed percent-encoding
+  ---
+  duration_ms: 0.1438
+  type: 'test'
+  ...
+# Subtest: I05 summarizeIdentity reports who is signed in without leaking secrets
+ok 107 - I05 summarizeIdentity reports who is signed in without leaking secrets
+  ---
+  duration_ms: 1.7175
+  type: 'test'
+  ...
+# Subtest: I06 summarizeIdentity treats a token past its expiry as expired and a missing one as unknown
+ok 108 - I06 summarizeIdentity treats a token past its expiry as expired and a missing one as unknown
+  ---
+  duration_ms: 0.2612
+  type: 'test'
+  ...
+# Subtest: I07 tokenTtlSec counts down and goes negative after expiry
+ok 109 - I07 tokenTtlSec counts down and goes negative after expiry
+  ---
+  duration_ms: 0.1121
+  type: 'test'
+  ...
+# Subtest: I08 accountFingerprint is stable, opaque and refuses empty input
+ok 110 - I08 accountFingerprint is stable, opaque and refuses empty input
+  ---
+  duration_ms: 0.5462
+  type: 'test'
+  ...
+# Subtest: I09 rememberIdentity persists only a hash plus display metadata
+ok 111 - I09 rememberIdentity persists only a hash plus display metadata
+  ---
+  duration_ms: 3.3143
+  type: 'test'
+  ...
+# Subtest: I10 resolveToken follows the local login when the app switched accounts
+ok 112 - I10 resolveToken follows the local login when the app switched accounts
+  ---
+  duration_ms: 5.156
+  type: 'test'
+  ...
+# Subtest: I11 resolveToken keeps the cache when the same account is still signed in
+ok 113 - I11 resolveToken keeps the cache when the same account is still signed in
+  ---
+  duration_ms: 4.6219
+  type: 'test'
+  ...
+# Subtest: I12 resolveToken keeps the cache when CDP is down, so a closed app does not break the plugin
+ok 114 - I12 resolveToken keeps the cache when CDP is down, so a closed app does not break the plugin
+  ---
+  duration_ms: 3.8148
+  type: 'test'
+  ...
+# Subtest: I13 resolveToken honours config/env over the follow-login rule
+ok 115 - I13 resolveToken honours config/env over the follow-login rule
+  ---
+  duration_ms: 3.4406
+  type: 'test'
+  ...
+# Subtest: I14 rememberIdentity is best-effort: an unwritable path returns false instead of throwing
+ok 116 - I14 rememberIdentity is best-effort: an unwritable path returns false instead of throwing
+  ---
+  duration_ms: 2.0585
+  type: 'test'
+  ...
+# Subtest: U57 apply releases all three registrations through ctx.effect
+ok 117 - U57 apply releases all three registrations through ctx.effect
+  ---
+  duration_ms: 15.1783
+  type: 'test'
+  ...
+# Subtest: U58 apply falls back to ctx.on("dispose") when ctx.effect is unavailable
+ok 118 - U58 apply falls back to ctx.on("dispose") when ctx.effect is unavailable
+  ---
+  duration_ms: 0.729
+  type: 'test'
+  ...
+# Subtest: U59 a failing later registration releases the earlier ones and rethrows
+ok 119 - U59 a failing later registration releases the earlier ones and rethrows
+  ---
+  duration_ms: 0.7816
+  type: 'test'
+  ...
+# Subtest: U65 plugin metadata stays stable
+ok 120 - U65 plugin metadata stays stable
+  ---
+  duration_ms: 0.0887
+  type: 'test'
+  ...
+# Subtest: L01 maxConcurrent=1 queues the second acquire until release
+ok 121 - L01 maxConcurrent=1 queues the second acquire until release
+  ---
+  duration_ms: 40.3649
+  type: 'test'
+  ...
+# Subtest: L02 minimum interval applies the exact jitter draw
+ok 122 - L02 minimum interval applies the exact jitter draw
+  ---
+  duration_ms: 1.0818
+  type: 'test'
+  ...
+# Subtest: L03 maxRequestsPerMinute=20 refuses the 21st with retryAfter>0
+ok 123 - L03 maxRequestsPerMinute=20 refuses the 21st with retryAfter>0
+  ---
+  duration_ms: 0.4091
+  type: 'test'
+  ...
+# Subtest: L04 exponential backoff 1000→2000→4000→8000→16000→60000
+ok 124 - L04 exponential backoff 1000→2000→4000→8000→16000→60000
+  ---
+  duration_ms: 0.485
+  type: 'test'
+  ...
+# Subtest: L05 retryAfter=5000 wins over backoff
+ok 125 - L05 retryAfter=5000 wins over backoff
+  ---
+  duration_ms: 1.4504
+  type: 'test'
+  ...
+# Subtest: L06 3×429 trips a 60000ms cooldown
+ok 126 - L06 3×429 trips a 60000ms cooldown
+  ---
+  duration_ms: 0.3045
+  type: 'test'
+  ...
+# Subtest: L07 cooldown ladder escalates 300000→900000 and caps
+ok 127 - L07 cooldown ladder escalates 300000→900000 and caps
+  ---
+  duration_ms: 0.796
+  type: 'test'
+  ...
+# Subtest: L08 cooling down throws MARVIS_COOLDOWN and sends nothing
+ok 128 - L08 cooling down throws MARVIS_COOLDOWN and sends nothing
+  ---
+  duration_ms: 0.5062
+  type: 'test'
+  ...
+# Subtest: L09 daily budget exhaustion throws MARVIS_BUDGET_EXCEEDED (fail closed)
+ok 129 - L09 daily budget exhaustion throws MARVIS_BUDGET_EXCEEDED (fail closed)
+  ---
+  duration_ms: 4.008
+  type: 'test'
+  ...
+# Subtest: L10 corrupt state / live lock throw distinct codes
+ok 130 - L10 corrupt state / live lock throw distinct codes
+  ---
+  duration_ms: 134.6041
+  type: 'test'
+  ...
+# Subtest: P01 defaults: switching is on for auth, quota and a preflight 429
+ok 131 - P01 defaults: switching is on for auth, quota and a preflight 429
+  ---
+  duration_ms: 0.646
+  type: 'test'
+  ...
+# Subtest: P02 normalizePolicy drops unknown keys and clamps the numbers
+ok 132 - P02 normalizePolicy drops unknown keys and clamps the numbers
+  ---
+  duration_ms: 0.1973
+  type: 'test'
+  ...
+# Subtest: P03 policyPath follows MARVIS_STATE_DIR and the plugin state directory
+ok 133 - P03 policyPath follows MARVIS_STATE_DIR and the plugin state directory
+  ---
+  duration_ms: 0.7888
+  type: 'test'
+  ...
+# Subtest: P04 a missing file means defaults, not an error
+ok 134 - P04 a missing file means defaults, not an error
+  ---
+  duration_ms: 0.9807
+  type: 'test'
+  ...
+# Subtest: P05 a corrupt file degrades to defaults instead of failing the turn
+ok 135 - P05 a corrupt file degrades to defaults instead of failing the turn
+  ---
+  duration_ms: 2.0262
+  type: 'test'
+  ...
+# Subtest: P06 writePolicy persists a sanitized partial patch and returns the merge
+ok 136 - P06 writePolicy persists a sanitized partial patch and returns the merge
+  ---
+  duration_ms: 6.701
+  type: 'test'
+  ...
+# Subtest: P07 switchableOn maps each code to its flag and respects the master switch
+ok 137 - P07 switchableOn maps each code to its flag and respects the master switch
+  ---
+  duration_ms: 0.1794
+  type: 'test'
+  ...
+# Subtest: P08 benchMsFor picks the window per failure kind
+ok 138 - P08 benchMsFor picks the window per failure kind
+  ---
+  duration_ms: 0.102
+  type: 'test'
+  ...
+# Subtest: P09 describeCandidates explains an empty pool: benched vs usable
+ok 139 - P09 describeCandidates explains an empty pool: benched vs usable
+  ---
+  duration_ms: 0.6899
+  type: 'test'
+  ...
+# Subtest: U09 gateway URL is exactly ws://127.0.0.1:10123/?token=t
+ok 140 - U09 gateway URL is exactly ws://127.0.0.1:10123/?token=t
+  ---
+  duration_ms: 1.0219
+  type: 'test'
+  ...
+# Subtest: U09b health URL keeps the token as the only query parameter
+ok 141 - U09b health URL keeps the token as the only query parameter
+  ---
+  duration_ms: 3.8342
+  type: 'test'
+  ...
+# Subtest: U10 request frame shape matches the gateway contract
+ok 142 - U10 request frame shape matches the gateway contract
+  ---
+  duration_ms: 1.1566
+  type: 'test'
+  ...
+# Subtest: U11 ack helpers: flat agent.run and nested wallet payloads
+ok 143 - U11 ack helpers: flat agent.run and nested wallet payloads
+  ---
+  duration_ms: 0.2741
+  type: 'test'
+  ...
+# Subtest: U12 event frames are only ag_ui_event with an object data
+ok 144 - U12 event frames are only ag_ui_event with an object data
+  ---
+  duration_ms: 0.3022
+  type: 'test'
+  ...
+# Subtest: U13 turn attribution works with conversation_id/response_id only
+ok 145 - U13 turn attribution works with conversation_id/response_id only
+  ---
+  duration_ms: 0.148
+  type: 'test'
+  ...
+# Subtest: U07 usage maps Marvis numbers to disjoint DSH counts
+ok 146 - U07 usage maps Marvis numbers to disjoint DSH counts
+  ---
+  duration_ms: 0.1231
+  type: 'test'
+  ...
+# Subtest: U08 reasoning tokens are forwarded only when Marvis reports them
+ok 147 - U08 reasoning tokens are forwarded only when Marvis reports them
+  ---
+  duration_ms: 0.1759
+  type: 'test'
+  ...
+# Subtest: U14 text deltas and turn equality ignore missing fields safely
+ok 148 - U14 text deltas and turn equality ignore missing fields safely
+  ---
+  duration_ms: 0.1816
+  type: 'test'
+  ...
+# Subtest: X01 simulation.mjs without --out exits 2 and writes nothing into the plugin
+ok 149 - X01 simulation.mjs without --out exits 2 and writes nothing into the plugin
+  ---
+  duration_ms: 110.1868
+  type: 'test'
+  ...
+# Subtest: X02 sim-scenario.mjs without --out exits 2 and writes nothing into the plugin
+ok 150 - X02 sim-scenario.mjs without --out exits 2 and writes nothing into the plugin
+  ---
+  duration_ms: 100.1443
+  type: 'test'
+  ...
+# Subtest: S01 cross-process increments are serialized (100 of 100, no tmp leftovers)
+ok 151 - S01 cross-process increments are serialized (100 of 100, no tmp leftovers)
+  ---
+  duration_ms: 548.0113
+  type: 'test'
+  ...
+# Subtest: S02 writeState uses 0600 tmp + fsync before rename
+ok 152 - S02 writeState uses 0600 tmp + fsync before rename
+  ---
+  duration_ms: 6.4546
+  type: 'test'
+  ...
+# Subtest: S03 corrupt state throws MARVIS_STATE_CORRUPT and is not reset
+ok 153 - S03 corrupt state throws MARVIS_STATE_CORRUPT and is not reset
+  ---
+  duration_ms: 3.0192
+  type: 'test'
+  ...
+# Subtest: S04 lock timeout throws MARVIS_STATE_LOCK_TIMEOUT without writing
+ok 154 - S04 lock timeout throws MARVIS_STATE_LOCK_TIMEOUT without writing
+  ---
+  duration_ms: 127.0729
+  type: 'test'
+  ...
+# Subtest: S05 chmod failure degrades to modeBestEffort
+ok 155 - S05 chmod failure degrades to modeBestEffort
+  ---
+  duration_ms: 6.4516
+  type: 'test'
+  ...
+# Subtest: S06 rename failure leaves the old file intact and no tmp file
+ok 156 - S06 rename failure leaves the old file intact and no tmp file
+  ---
+  duration_ms: 4.8562
+  type: 'test'
+  ...
+# Subtest: U34 full turn yields ordered chunks with exactly one finish last
+ok 157 - U34 full turn yields ordered chunks with exactly one finish last
+  ---
+  duration_ms: 1.3295
+  type: 'test'
+  ...
+# Subtest: U35 reasoning stays out of the stream unless showReasoning is on
+ok 158 - U35 reasoning stays out of the stream unless showReasoning is on
+  ---
+  duration_ms: 0.26
+  type: 'test'
+  ...
+# Subtest: U36 CUSTOM message_complete appends only the missing suffix
+ok 159 - U36 CUSTOM message_complete appends only the missing suffix
+  ---
+  duration_ms: 0.1955
+  type: 'test'
+  ...
+# Subtest: U37 CUSTOM message_complete fills the whole text when no delta arrived
+ok 160 - U37 CUSTOM message_complete fills the whole text when no delta arrived
+  ---
+  duration_ms: 0.1299
+  type: 'test'
+  ...
+# Subtest: U38 completion without text finishes with EMPTY_RESPONSE, not stop
+ok 161 - U38 completion without text finishes with EMPTY_RESPONSE, not stop
+  ---
+  duration_ms: 0.1094
+  type: 'test'
+  ...
+# Subtest: U39 usage falls back to CUSTOM metadata when TEXT_MESSAGE_END has none
+ok 162 - U39 usage falls back to CUSTOM metadata when TEXT_MESSAGE_END has none
+  ---
+  duration_ms: 0.157
+  type: 'test'
+  ...
+# Subtest: U40 RUN_ERROR throws a coded error and stops mapping
+ok 163 - U40 RUN_ERROR throws a coded error and stops mapping
+  ---
+  duration_ms: 0.4375
+  type: 'test'
+  ...
+# Subtest: U41 unrelated frames and non-ag_ui events are ignored
+ok 164 - U41 unrelated frames and non-ag_ui events are ignored
+  ---
+  duration_ms: 0.117
+  type: 'test'
+  ...
+# Subtest: U60 mask keeps exactly 8 characters and the true length
+ok 165 - U60 mask keeps exactly 8 characters and the true length
+  ---
+  duration_ms: 0.6608
+  type: 'test'
+  ...
+# Subtest: U61 precedence is config > env > cache
+ok 166 - U61 precedence is config > env > cache
+  ---
+  duration_ms: 3.9085
+  type: 'test'
+  ...
+# Subtest: U62 CDP discovery is the last resort and caches the token for next time
+ok 167 - U62 CDP discovery is the last resort and caches the token for next time
+  ---
+  duration_ms: 3.5999
+  type: 'test'
+  ...
+# Subtest: U63 no credential and autoDiscover off → MARVIS_AUTH with a login hint
+ok 168 - U63 no credential and autoDiscover off → MARVIS_AUTH with a login hint
+  ---
+  duration_ms: 1.6978
+  type: 'test'
+  ...
+# Subtest: U01 normalizeUsageLogs keeps string totals and sums input+output
+ok 169 - U01 normalizeUsageLogs keeps string totals and sums input+output
+  ---
+  duration_ms: 1.9868
+  type: 'test'
+  ...
+# Subtest: U02 summarizeUsage windows a sparse calendar (2 of 7 days present)
+ok 170 - U02 summarizeUsage windows a sparse calendar (2 of 7 days present)
+  ---
+  duration_ms: 1.0037
+  type: 'test'
+  ...
+# Subtest: U03 summarizeUsage merges byAgentTag across the window
+ok 171 - U03 summarizeUsage merges byAgentTag across the window
+  ---
+  duration_ms: 0.1818
+  type: 'test'
+  ...
+# Subtest: U04 recordTurnUsage counts input + cacheRead + output into today and budget
+ok 172 - U04 recordTurnUsage counts input + cacheRead + output into today and budget
+  ---
+  duration_ms: 6.9946
+  type: 'test'
+  ...
+# Subtest: U05 estimatedDaysLeft is null with fewer than 2 observed days
+ok 173 - U05 estimatedDaysLeft is null with fewer than 2 observed days
+  ---
+  duration_ms: 0.242
+  type: 'test'
+  ...
+# Subtest: U06 daily snapshot is idempotent (second call created:false, mtime unchanged)
+ok 174 - U06 daily snapshot is idempotent (second call created:false, mtime unchanged)
+  ---
+  duration_ms: 8.4959
+  type: 'test'
+  ...
+# Subtest: U07 budget is fail-closed by default and only warns when opened
+ok 175 - U07 budget is fail-closed by default and only warns when opened
+  ---
+  duration_ms: 0.588
+  type: 'test'
+  ...
+# Subtest: U42 wallet numbers are coerced and openid is dropped
+ok 176 - U42 wallet numbers are coerced and openid is dropped
+  ---
+  duration_ms: 1.1161
+  type: 'test'
+  ...
+# Subtest: U43 quota guard refuses below threshold and allows at/above it
+ok 177 - U43 quota guard refuses below threshold and allows at/above it
+  ---
+  duration_ms: 0.4539
+  type: 'test'
+  ...
+# Subtest: U44 two rapid reads reuse the same gateway requestId (throttle is observable)
+ok 178 - U44 two rapid reads reuse the same gateway requestId (throttle is observable)
+  ---
+  duration_ms: 2.3734
+  type: 'test'
+  ...
+# Subtest: U45 ttl=0 forces a fresh socket and a new requestId
+ok 179 - U45 ttl=0 forces a fresh socket and a new requestId
+  ---
+  duration_ms: 2.8572
+  type: 'test'
+  ...
+# Subtest: T01 exact routes exported under /marvis (8 reads + 9 actions)
+ok 180 - T01 exact routes exported under /marvis (8 reads + 9 actions)
+  ---
+  duration_ms: 2.4211
+  type: 'test'
+  ...
+# Subtest: T02 summary happy path (ready, live wallet, limiter, accounts)
+ok 181 - T02 summary happy path (ready, live wallet, limiter, accounts)
+  ---
+  duration_ms: 24.3101
+  type: 'test'
+  ...
+# Subtest: T03 no token -> 200 with wallet:null and connection no-token
+ok 182 - T03 no token -> 200 with wallet:null and connection no-token
+  ---
+  duration_ms: 2.4901
+  type: 'test'
+  ...
+# Subtest: T04 wallet failure falls back to cache with source=cache
+ok 183 - T04 wallet failure falls back to cache with source=cache
+  ---
+  duration_ms: 2.0954
+  type: 'test'
+  ...
+# Subtest: T05 budget exceeded -> 200 with over:true (never 500)
+ok 184 - T05 budget exceeded -> 200 with over:true (never 500)
+  ---
+  duration_ms: 2.6388
+  type: 'test'
+  ...
+# Subtest: T06 non-GET -> 405 with Allow: GET
+ok 185 - T06 non-GET -> 405 with Allow: GET
+  ---
+  duration_ms: 1.0238
+  type: 'test'
+  ...
+# Subtest: T07 non-loopback remote address -> 403
+ok 186 - T07 non-loopback remote address -> 403
+  ---
+  duration_ms: 0.6855
+  type: 'test'
+  ...
+# Subtest: T08 handler error -> 500 with credentials redacted
+ok 187 - T08 handler error -> 500 with credentials redacted
+  ---
+  duration_ms: 0.9979
+  type: 'test'
+  ...
+# Subtest: T09 days outside 1..90 is a 400 usage error, in-range values pass through
+ok 188 - T09 days outside 1..90 is a 400 usage error, in-range values pass through
+  ---
+  duration_ms: 1.2785
+  type: 'test'
+  ...
+# Subtest: T10 snapshots with no points returns [] and source none (no zero filling)
+ok 189 - T10 snapshots with no points returns [] and source none (no zero filling)
+  ---
+  duration_ms: 0.7157
+  type: 'test'
+  ...
+# Subtest: T11 snapshots migrate daily/*.json read-only when snapshots.json is absent
+ok 190 - T11 snapshots migrate daily/*.json read-only when snapshots.json is absent
+  ---
+  duration_ms: 2.0087
+  type: 'test'
+  ...
+# Subtest: T12 usage-days maps stored rows and never touches the gateway
+ok 191 - T12 usage-days maps stored rows and never touches the gateway
+  ---
+  duration_ms: 1.3527
+  type: 'test'
+  ...
+# Subtest: T13 duplicate registration throws, first disposer removes all routes
+ok 192 - T13 duplicate registration throws, first disposer removes all routes
+  ---
+  duration_ms: 0.8833
+  type: 'test'
+  ...
+# Subtest: T14 recordSnapshot same-day idempotent; legacy limiter state reads daily429 as 0
+ok 193 - T14 recordSnapshot same-day idempotent; legacy limiter state reads daily429 as 0
+  ---
+  duration_ms: 7.6847
+  type: 'test'
+  ...
+# Subtest: T15 selection echoes query params (source=query); limiter null/boolean semantics
+ok 194 - T15 selection echoes query params (source=query); limiter null/boolean semantics
+  ---
+  duration_ms: 4.7584
+  type: 'test'
+  ...
+# Subtest: T16 connection.error is an object: null when ready, coded on failure, HEALTH_FAILED warning
+ok 195 - T16 connection.error is an object: null when ready, coded on failure, HEALTH_FAILED warning
+  ---
+  duration_ms: 5.0568
+  type: 'test'
+  ...
+# Subtest: T17 fresh=1 forces a live wallet read; without it the throttle may return cache
+ok 196 - T17 fresh=1 forces a live wallet read; without it the throttle may return cache
+  ---
+  duration_ms: 2.6253
+  type: 'test'
+  ...
+# Subtest: T18 accounts lastError.message is sanitized (no token/openid/UUID leak)
+ok 197 - T18 accounts lastError.message is sanitized (no token/openid/UUID leak)
+  ---
+  duration_ms: 1.6181
+  type: 'test'
+  ...
+# Subtest: T19 cached wallet: stale and updatedAt derive from cachedAt + quotaTtlMs
+ok 198 - T19 cached wallet: stale and updatedAt derive from cachedAt + quotaTtlMs
+  ---
+  duration_ms: 3.1561
+  type: 'test'
+  ...
+# Subtest: T20 action routes are POST-only
+ok 199 - T20 action routes are POST-only
+  ---
+  duration_ms: 0.6687
+  type: 'test'
+  ...
+# Subtest: T21 action routes refuse non-loopback peers before touching the store
+ok 200 - T21 action routes refuse non-loopback peers before touching the store
+  ---
+  duration_ms: 1.5617
+  type: 'test'
+  ...
+# Subtest: T22 account-use switches the active account and never echoes a token
+ok 201 - T22 account-use switches the active account and never echoes a token
+  ---
+  duration_ms: 2.8067
+  type: 'test'
+  ...
+# Subtest: T23 account-use with an unknown ref is a canonical failure, not a crash
+ok 202 - T23 account-use with an unknown ref is a canonical failure, not a crash
+  ---
+  duration_ms: 0.942
+  type: 'test'
+  ...
+# Subtest: T24 account-use without a ref is a 400 usage error
+ok 203 - T24 account-use without a ref is a 400 usage error
+  ---
+  duration_ms: 0.6471
+  type: 'test'
+  ...
+# Subtest: T25 malformed JSON body is a 400, never a 500
+ok 204 - T25 malformed JSON body is a 400, never a 500
+  ---
+  duration_ms: 0.8385
+  type: 'test'
+  ...
+# Subtest: T26 account-remove drops the account and clears activeId
+ok 205 - T26 account-remove drops the account and clears activeId
+  ---
+  duration_ms: 1.721
+  type: 'test'
+  ...
+# Subtest: T27 account-test success marks the account ok and returns the wallet
+ok 206 - T27 account-test success marks the account ok and returns the wallet
+  ---
+  duration_ms: 1.9975
+  type: 'test'
+  ...
+# Subtest: T28 account-test auth failure is reported and recorded, not thrown
+ok 207 - T28 account-test auth failure is reported and recorded, not thrown
+  ---
+  duration_ms: 1.6778
+  type: 'test'
+  ...
+# Subtest: T29 account-test with no accounts is MARVIS_NO_ACCOUNT
+ok 208 - T29 account-test with no accounts is MARVIS_NO_ACCOUNT
+  ---
+  duration_ms: 0.9619
+  type: 'test'
+  ...
+# Subtest: T30 account-refresh forces a live read (ttlMs 0)
+ok 209 - T30 account-refresh forces a live read (ttlMs 0)
+  ---
+  duration_ms: 1.1815
+  type: 'test'
+  ...
+# Subtest: T31 action failure text never leaks a gateway message
+ok 210 - T31 action failure text never leaks a gateway message
+  ---
+  duration_ms: 1.8071
+  type: 'test'
+  ...
+# Subtest: T45 batch test probes every selected account and reports pass/fail per row
+ok 211 - T45 batch test probes every selected account and reports pass/fail per row
+  ---
+  duration_ms: 21.2466
+  type: 'test'
+  ...
+# Subtest: T46 batch test with no accounts is a domain refusal, not a 500
+ok 212 - T46 batch test with no accounts is a domain refusal, not a 500
+  ---
+  duration_ms: 1.0085
+  type: 'test'
+  ...
+# Subtest: T47 export omits tokens unless explicitly asked, and masks them otherwise
+ok 213 - T47 export omits tokens unless explicitly asked, and masks them otherwise
+  ---
+  duration_ms: 11.7366
+  type: 'test'
+  ...
+# Subtest: T48 import merges without duplicating labels and skips rows without a token
+ok 214 - T48 import merges without duplicating labels and skips rows without a token
+  ---
+  duration_ms: 12.9951
+  type: 'test'
+  ...
+# Subtest: T49 import replace clears the pool first, then adds
+ok 215 - T49 import replace clears the pool first, then adds
+  ---
+  duration_ms: 18.0488
+  type: 'test'
+  ...
+# Subtest: T50 redetect adopts the machine login and is idempotent on a second call
+ok 216 - T50 redetect adopts the machine login and is idempotent on a second call
+  ---
+  duration_ms: 7.0834
+  type: 'test'
+  ...
+# Subtest: T51 the activity route returns newest first and never leaks the token
+ok 217 - T51 the activity route returns newest first and never leaks the token
+  ---
+  duration_ms: 15.3561
+  type: 'test'
+  ...
+# Subtest: T52 activity honours the limit parameter and bad values fall back to 50
+ok 218 - T52 activity honours the limit parameter and bad values fall back to 50
+  ---
+  duration_ms: 19.5187
+  type: 'test'
+  ...
+# Subtest: T53 /marvis/pool reports the effective policy and masked candidacy
+ok 219 - T53 /marvis/pool reports the effective policy and masked candidacy
+  ---
+  duration_ms: 1.0186
+  type: 'test'
+  ...
+# Subtest: T54 POST /marvis/pool-policy persists a clamped policy and the read route reflects it
+ok 220 - T54 POST /marvis/pool-policy persists a clamped policy and the read route reflects it
+  ---
+  duration_ms: 5.9091
+  type: 'test'
+  ...
+# Subtest: T55 POST /marvis/pool-policy rejects a body without any policy field
+ok 221 - T55 POST /marvis/pool-policy rejects a body without any policy field
+  ---
+  duration_ms: 0.7161
+  type: 'test'
+  ...
+# Subtest: T56 GET /marvis/pool on an empty store is a valid answer, not an error
+ok 222 - T56 GET /marvis/pool on an empty store is a valid answer, not an error
+  ---
+  duration_ms: 0.8712
+  type: 'test'
+  ...
+1..222
+# tests 222
+# suites 0
+# pass 221
+# fail 0
+# cancelled 0
+# skipped 1
+# todo 0
+# duration_ms 14368.1596

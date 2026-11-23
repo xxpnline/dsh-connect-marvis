@@ -1,0 +1,8 @@
+# 01-toolchain 2026-11-23T14:08:51Z
+cmd: node --version; npm --version; pnpm --version; pnpm exec node -e
+v26.3.0
+11.16.0
+pnpm-resolved: /h/DeepSeek Harness/.dsh-tmp/marvis-v0-shim/pnpm.cmd
+10.34.9
+PNPM_EXEC_OK
+pnpm.cjs: H:/DeepSeek Harness/.dsh-tmp/marvis-v0-tools/node/node_modules/pnpm/bin/pnpm.cjs
