@@ -1,0 +1,146 @@
+{
+  "source": "token.usage_logs",
+  "capturedAt": "2026-11-23",
+  "items": [
+    {
+      "agent_tag": "auto_discovery",
+      "input_tokens": "20398",
+      "log_date": "2026-11-23",
+      "output_tokens": "625",
+      "total_tokens": "21023"
+    },
+    {
+      "agent_tag": "kb",
+      "input_tokens": "19221",
+      "log_date": "2026-11-23",
+      "output_tokens": "1214",
+      "total_tokens": "20435"
+    },
+    {
+      "agent_tag": "main",
+      "input_tokens": "4667301",
+      "log_date": "2026-11-23",
+      "output_tokens": "6832",
+      "total_tokens": "4674133"
+    },
+    {
+      "agent_tag": "auto_discovery",
+      "input_tokens": "7570",
+      "log_date": "2026-11-22",
+      "output_tokens": "232",
+      "total_tokens": "7802"
+    },
+    {
+      "agent_tag": "kb",
+      "input_tokens": "648",
+      "log_date": "2026-11-22",
+      "output_tokens": "42",
+      "total_tokens": "690"
+    },
+    {
+      "agent_tag": "main",
+      "input_tokens": "80372",
+      "log_date": "2026-11-22",
+      "output_tokens": "752",
+      "total_tokens": "81124"
+    },
+    {
+      "agent_tag": "",
+      "input_tokens": "0",
+      "log_date": "2026-10-31",
+      "output_tokens": "0",
+      "total_tokens": "0"
+    },
+    {
+      "agent_tag": "auto_discovery",
+      "input_tokens": "122819",
+      "log_date": "2026-10-31",
+      "output_tokens": "11596",
+      "total_tokens": "134415"
+    },
+    {
+      "agent_tag": "browser",
+      "input_tokens": "4650371",
+      "log_date": "2026-10-31",
+      "output_tokens": "17189",
+      "total_tokens": "4667560"
+    },
+    {
+      "agent_tag": "file-agent",
+      "input_tokens": "1597474",
+      "log_date": "2026-10-31",
+      "output_tokens": "26535",
+      "total_tokens": "1624009"
+    },
+    {
+      "agent_tag": "kb",
+      "input_tokens": "648",
+      "log_date": "2026-10-31",
+      "output_tokens": "42",
+      "total_tokens": "690"
+    },
+    {
+      "agent_tag": "main",
+      "input_tokens": "12541174",
+      "log_date": "2026-10-31",
+      "output_tokens": "109615",
+      "total_tokens": "12650789"
+    },
+    {
+      "agent_tag": "",
+      "input_tokens": "0",
+      "log_date": "2026-10-29",
+      "output_tokens": "0",
+      "total_tokens": "0"
+    },
+    {
+      "agent_tag": "app-agent",
+      "input_tokens": "80349",
+      "log_date": "2026-10-29",
+      "output_tokens": "373",
+      "total_tokens": "80722"
+    },
+    {
+      "agent_tag": "auto_discovery",
+      "input_tokens": "8876",
+      "log_date": "2026-10-29",
+      "output_tokens": "452",
+      "total_tokens": "9328"
+    },
+    {
+      "agent_tag": "computer-agent",
+      "input_tokens": "176065",
+      "log_date": "2026-10-29",
+      "output_tokens": "2214",
+      "total_tokens": "178279"
+    },
+    {
+      "agent_tag": "file-agent",
+      "input_tokens": "288736",
+      "log_date": "2026-10-29",
+      "output_tokens": "5507",
+      "total_tokens": "294243"
+    },
+    {
+      "agent_tag": "main",
+      "input_tokens": "16821512",
+      "log_date": "2026-10-29",
+      "output_tokens": "146193",
+      "total_tokens": "16967705"
+    },
+    {
+      "agent_tag": "auto_discovery",
+      "input_tokens": "24563",
+      "log_date": "2026-10-28",
+      "output_tokens": "2020",
+      "total_tokens": "26583"
+    },
+    {
+      "agent_tag": "auto_discovery",
+      "input_tokens": "4328",
+      "log_date": "2026-10-23",
+      "output_tokens": "162",
+      "total_tokens": "4490"
+    }
+  ]
+}

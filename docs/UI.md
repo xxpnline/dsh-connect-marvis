@@ -1,0 +1,270 @@
+# UI：设置页「Marvis」面板
+
+本文件记录 v0.3 客户端插件的槽位、数据来源、降级规则与 U4 验收证据。U2 交付设置页
+（六卡骨架 + SVG 趋势），U3 交付输入框胶囊与模型标签（含 off/paint 实验与真实浏览器
+证据），U4 补齐三条数据路由的真实 HTTP 验收、`ui-route-server`/`ui-verify`/`ui-browser`
+三个独立脚本与设置页浏览器截图。
+
+## 1. 加载方式
+
+`package.json` 声明：
+
+```json
+"exports": { ".": "./lib/index.js", "./client": "./lib/client.js", "./package.json": "./package.json" },
+"dsh.client": {
+  "platform": "web",
+  "inject": ["@deepseek-ai/dsh-client-ui-settings", "@deepseek-ai/dsh-client-ui-conversation"]
+}
+```
+
+注意 `exports` 必须同时保留 `"."`（服务端入口），否则 web 实例 import 插件会报
+`ERR_PACKAGE_PATH_NOT_EXPORTED`，插件整体不加载、boot 图里也不会出现本包。
+
+`lib/client.js` 以 `window.__ModuleLoader__.load({ id: "dsh-connect-marvis", factory(require) })`
+注册；`id` 必须与包名完全一致。工厂内无副作用，只 `require('react')`，不引第三方库。
+
+### 1.1 文案来源（不要改 json 指望界面变化）
+
+浏览器端不可能读文件，所以**界面文案以 `lib/client.js` 内的 `COPY` 为准**；
+`locale/{zh,en}.json` 是随包发出的**同键同值副本**（C05 会逐键比对键集与值，漂移即红），
+服务端 i18n（`lib/i18n.js`）与文档使用后者。要改界面文案，必须同时改 `COPY` 与两个 json。
+
+## 2. 槽位
+
+| 槽位（`name`） | `id` | 说明 |
+| --- | --- | --- |
+| `settings.section` | `dsh-connect-marvis` | 设置页左侧「Marvis」导航项，`order: 34` |
+| `settings.section.icon` | `dsh-connect-marvis` | 与上面同 id 配对的小图标，使用内联 SVG |
+| `conversation.input.right` | `dsh-connect-marvis-pill` | 输入框右侧额度胶囊（`order: 4`），点开为锚定面板 |
+| `conversation.input.model.label` | `dsh-connect-marvis-model-label` | **替换槽**：宿主那格「模型名 + 推理强度」由本插件渲染 |
+
+`ctx.slots.register` 的 `name` 必须是槽位键本身，`id` 才是本插件的贡献身份；写错
+`name` 只会在浏览器 console 报 `slot "<...>" is not declared`，不会中断加载，因此每个
+注册都包 try/catch，并在浏览器验收中要求 `Runtime.exceptionThrown === 0`。
+
+所有注册、定时器与样式注入都在 `apply(ctx)` 中通过 `ctx.effect` 回收。
+
+## 2.1 替换槽规则（`conversation.input.model.label`）
+
+这个槽每次渲染会被按 provider/model 调用多次，注册后宿主那格完全由本插件渲染：
+
+- 属主判断用 **对象**：`props.provider.id === 'marvis'`（不是字符串比较）。
+- marvis 行输出 `Marvis · <model.name>`（如 `Marvis · 省心组合` / `Marvis · Smart mix`）。
+  Marvis 协议与客户端**没有推理强度档位**（gateway 动作表、`feature.get`、`persona.get`、
+  `agent.run` payload、app.asar 字符串均无 effort/深度思考字段，见
+  `artifacts/ui-v0.3/u3/recon/MARVIS-EFFORT.md`），所以不声明 `reasoning`、不显示伪造的 `high`。
+- **非 marvis 行绝不返回 null**（会让用户的模型名整个消失），必须渲染宿主等效的
+  `model.name`，DOM 文本与未注册时逐项全等。
+- `__DCM_MODEL_LABEL_OFF__ === true`（仅测试）会跳过注册，用于 off/paint 对照。
+
+## 3. 数据来源
+
+设置页只读以下三条 exact GET 路由（前缀 `/marvis`，由服务端 `lib/web-routes.js` 提供）：
+
+| 路由 | 用途 |
+| --- | --- |
+| `/marvis/summary` | 额度、预算、账号池、限流、模型与连接状态 |
+| `/marvis/snapshots?days=7` | 每日额度快照（**非签到**）折线图 |
+| `/marvis/usage-days?days=7` | 近 N 日 token 用量 |
+
+客户端用 `Promise.allSettled` 并行取数；单个失败不清空其它卡片。端点只读本地状态与
+Marvis gateway，不会触发 `agent.run`，也不消耗额度。
+
+## 4. 六张卡（PLAN §2.5）
+
+1. 剩余 token 额度 + 百分比
+2. 今日已用 + 预算余量
+3. 预估可用天数（`null` 时显示「观测不足」，不显示 0）
+4. 账号池状态（空池显示「未配置账号池」）
+5. 限流冷却状态（`active: false` 显示「正常」）
+6. 模型名 + 推理强度（来自 `selection`）；Marvis 没有 effort 档位，这一格显示
+   「推理强度：Marvis 未提供」（英文 `Reasoning effort: not provided by Marvis`），不是 `—`
+
+数值未知一律显示 `—`，不用 0 冒充；用量趋势用纯 SVG（`polyline` + `circle`），
+不引图表库。
+
+## 5. 刷新与降级
+
+- 面板挂载后立即取数，之后每 5 分钟刷新一次；定时器在 dispose 时清除。
+- 刷新失败保留上次成功数据，并在状态条提示；首次失败显示 `—`，不清零、不展示错误页。
+- 文案走 `locale/zh.json`、`locale/en.json`（各 36 键），locale 由宿主 locale service
+  决定，取不到时回退 `navigator.language` / `<html lang>`。
+- 连接未就绪时仍渲染六卡（额度显示 `—`），设置页不阻塞。
+
+## 5.1 刷新实现
+
+`createPoller()` 是纯函数（注入 `fetchAll`/`schedule`/`clear`），挂载后立即取一次数，
+之后每 300000ms 一次；失败回调带 `latest`，组件保留上次成功数据；dispose 时 `stop()`
+清除定时器且不再 emit。单测 C10 用假定时器覆盖了这三条。
+
+## 6. 验收边界
+
+U2 只验证「bundle 能投递、能加载、工厂无异常」：
+
+- `--dump-config` 中本插件条目数 `0 -> 1`（真实 dump 每插件三行：注释、`id:`、`name:`，
+  条目数按 `^# == dsh-connect-marvis$` 计）。
+- boot 图 `entries` 出现 `{ id: "dsh-connect-marvis", url: "plugins/??dsh-connect-marvis/client.js&rev=…" }`。
+- 该 combo URL 返回 200 且 body 含 `dsh-connect-marvis`；单包
+  `/plugins/dsh-connect-marvis/client.js` 恒 404 属正常。
+
+## 6.1 U3 浏览器证据（headless Chrome + CDP）
+
+- 胶囊：`PILL_TEXT=MB · 9M`、`PILL_LEFT_OF_EFFORT=1`、`PILL_OK=1`、`RUNTIME_EXCEPTIONS=0`。
+- 模型标签：`LABEL_TEXT=Marvis · 省心组合`、`LABEL_TITLE=Marvis 未提供推理强度（该服务没有 effort 档位）`、
+  `LABEL_OK=1`、`LABEL_TITLE_OK=1`。Marvis 没有 effort 档位，所以这一格显示品牌 + 真实模型名，
+  并用 `title` 说明为什么没有强度；也没有按 effort 分支渲染的备选路径。
+- off/paint：`OFF_TEXT=["DeepSeek-V4.1-Flash","High"]`、`PAINT_TEXT` 相同、
+  `OFF_PAINT_EQUAL=1`、`RUNTIME_EXCEPTIONS=0`。
+
+## 6.2 行数与拆分结论
+
+`factory(require)` 的 `require` 只解析 seed/静态表/已注册包工厂：实测
+`require('./sibling.js')` 抛 `client-modules: require("./sibling.js") missed the module table ...`，
+所以**不能**按相对路径拆分客户端代码。当前 `lib/client.js` 为 **739 行**（U4 收尾：空态 2 行 + 单槽优先级 2 行），超过
+PLAN `:84` 早先的 500 行上限；该上限已不适用于“单入口 + 四槽 + 六卡 + 面板”的形态，
+建议 PLAN 上限 750 行（已由 lead 更新）。750 是技术债上限：**U4 完成后应做一次“构建期拆分”评估**
+（运行时 `require(./sibling.js)` 已被实验否决，但构建期打包拆分未评估；零依赖约束下需要引入打包工具，
+不在 v0.3 范围）。
+
+## 7. U4 验收：三条路由与浏览器
+
+固定环境：`marvis-ui` profile、17801、headless Chrome；全程不动 desktop。
+
+### 7.1 三个独立脚本
+
+| 脚本 | 行数 | 作用 | 输出 |
+| --- | --- | --- | --- |
+| `scripts/ui-route-server.mjs` | 110 | 真实 `createWebRoutes` + 真实本机数据、临时端口；8 项 | `UI_ROUTE_SERVER_PASS 8/8` + `ui-route-server.json` |
+| `scripts/ui-verify.mjs` | 94 | 对运行中的 web profile 做 token→cookie→boot→单包 404→combo 200→三路由→405→403→无 token | `UI_VERIFY_PASS 8/8` + `ui-verify.json` |
+| `scripts/ui-browser.mjs` | 156 | CDP 打开真实页面：胶囊、品牌模型标签（title）、设置页六卡、异常 0、off/paint 全等、截图 + 三 bbox | `UI_BROWSER_PASS 7/7` + `ui-browser.json` |
+
+`ui-route-server.mjs` 是中间证据，**不能替代**真实 web profile 集成；`ui-verify.mjs` 的
+单包 404 是 client-modules 的预期形状（只有 combo URL 才返回 bundle）。
+
+### 7.2 实测结果（2026-11-23，v0.3.0）
+
+```text
+# ui-route-server.mjs
+UI_ROUTE_SERVER_PASS 8/8
+
+# ui-verify.mjs（marvis-ui / 17801）
+OK boot-entry / single-package-404 / combo-200 / routes-json-200 /
+   post-405 / origin-403 / no-token-401 / no-secret-in-routes
+UI_VERIFY_PASS 8/8
+
+# ui-browser.mjs
+OK pill-capsule / model-label-brand / settings-opened /
+   settings-six-cards / no-runtime-exceptions / off-paint-equal / artifacts
+UI_BROWSER_PASS 7/7
+```
+
+截图：`pill-state.png`、`settings-state.png`；bbox：胶囊 / 模型标签 / 设置面板三处
+（见 `ui-browser.json` 的 `boundingBoxes`）。设置页文案实测含「剩余 token 额度 / 今日已用 /
+预估可用天数 / 账号池 / 限流状态 / 模型」六类；入口是真实鼠标事件（见 7.3）。
+
+### 7.3 一个真实契约 + 一次错误归因的更正
+
+- 宿主单槽 `conversation.input.model.label` 自带 priority 0 的默认渲染；插件必须用
+  **priority -1** 才能 shadow（`lowest renders`）。不写 priority 会抛
+  `single slot "..." already has a registration at priority 0`，标签静默回退为宿主文本。
+  `lib/client.js` 的注册处已带 `priority: -1` 与注释。
+  契约原文见 `packages/client/ui-slots/src/index.ts:795-800`
+  （"Cell occupancy clashes only at the exact priority: a different priority shadows"，
+  报错文案写 "lowest renders"），`single` 分支在 `:801-804`。
+
+- **更正（2026-11-23 17:04，lead 对照实验）**：本文档早前写"账号菜单/设置导航由 pointer
+  事件驱动，`element.click()` 不会展开菜单，必须 `Input.dispatchMouseEvent`"——**这个结论是错的**。
+  实测把三个导航步骤（账号菜单、菜单项、设置面板里的 `Marvis`）**全部**换成
+  `element.click()` 后仍得 `UI_BROWSER_PASS 7/7`。当时的失败并非事件类型，而是
+  **token 被脚本截断**（`grep -o "token=[a-zA-Z0-9]*"` 在 `_` 处截到 7 个字符，真实 43 字符），
+  页面因此 401、什么都渲染不出来，被误读成"click 不生效"。
+  `ui-browser.mjs` 保留真实鼠标事件无妨（更接近用户操作），但**它不是必要条件**，
+  不要把这条当成宿主契约。
+
+## 8. v0.4 五 tab 控制台（2026-11-23）
+
+设置页从「六张卡的单页」升级为 **五个 tab**：`总览 / 账号池 / 模型 / 能力 / 诊断`，
+并且第一次有了写能力。
+
+- **读写路由**：`createWebRoutes()` 返回 12 条（11 exact + 1 个 `/marvis` 前缀 404 兜底）。
+  只读：`summary / snapshots / usage-days / models / capabilities / diagnostics / routes`；
+  动作：`account-use / account-remove / account-test / account-refresh`（仅 POST）。
+- **动作守卫顺序**（不可调换）：`isLoopback` → 方法必须 POST → 读体（256 KiB 上限）。
+  非回环请求直接 403 且 **store 零调用**；坏 JSON 400；domain 失败（无账号/401/未就绪）返
+  **200** 交给界面渲染，只有非 `MarvisError` 才是 500。
+- **主题 token**：只允许 `--dsw-alias-*` 里真实存在的 138 个别名。早前用的
+  `bg-secondary` / `border-secondary` / `bg-elevated` / `state-info-primary` **不存在**，
+  卡片背景透明后成了白底；现在用 `settings-card-fill` / `settings-card-stroke` /
+  `bg-layer-2` / `border-l2` / `state-*-primary`。像素级对照见 §9。
+- **数字**：一律完整千分位（`9,012,291`），`9M` 只留给图表轴；`avail` 缺失显示 `—`。
+- **等待/刷新**：`readAll()` 是六路 `Promise.allSettled`，任一路失败只降级该 tab，不整页报错。
+
+## 9. v0.4 的浏览器验收（本机实跑）
+
+设置面板入口（**必须先展开侧边栏**，否则账号按钮在屏幕外、点击落空）：
+
+1. `[aria-label="打开侧边栏"]`
+2. `[aria-label="账号菜单"]`
+3. `[role="menuitem"]` 中 `textContent` 以「设置」开头的项
+4. `[role="dialog"]` 里文本等于 `Marvis` 的按钮
+
+断言（实测 7/7 通过，产物 `ui-identity-out/settings.png`）：五个 tab 名称、`data-dsh-ui`
+以 `marvis-card-` 开头的卡片含 `account`、页面文本含真实昵称与 `oAN1****(28)`、
+`Runtime.exceptionThrown` 为 0。
+
+像素级白底取证另用 `visual-proof.mjs`：暗色下面板卡片取到 `rgb(44,44,46)`、
+`nearWhite 0.45%`；同一页面注入白 token 的对照组卡片为 `rgb(255,255,255)`、`nearWhite 97.6%`
+（对照组证明测量有区分力）。**两个坑**：复用同一 CDP target 时
+`Page.addScriptToEvaluateOnNewDocument` 会累积，必须每次 `PUT /json/new` 开新 target；
+白 token 的 `<style>` 必须在面板挂载后 append 到 `head` 末尾，前置注入会被主题同优先级规则反超。
+
+## 10. v0.5 账号池控制台
+
+「账号池」tab 从只读列表升级为可操作面板，能力与 workbuddy 的账号 tab 对齐（除签到/积分，见 §5 的不可行清单）：
+
+| 能力 | UI 标记 | 后端 |
+| --- | --- | --- |
+| 勾选 / 全选 / 全不选 | `marvis-pick-<id>` / `marvis-select-all` / `marvis-select-none` | 纯前端选择态 |
+| 批量测试勾选的账号 | `marvis-batch-test` | `POST /marvis/accounts-test-batch` |
+| 重新检测本机登录 | `marvis-redetect` | `POST /marvis/accounts-redetect`（读 cookie → 池里有就复用，没有就新增，幂等） |
+| 导出（默认掩码 / 含 token） | `marvis-export` / `marvis-export-tokens` | `POST /marvis/accounts-export`，返回 JSON 并由浏览器直接下载 |
+| 导入（merge / replace） | `marvis-import-mode` / `marvis-import-file` | `POST /marvis/accounts-import` |
+| 活动记录 | `marvis-activity` | `GET /marvis/activity?limit=20`，来源 `<stateDir>/activity.jsonl` |
+
+活动日志三条硬规则：追加式 JSONL；超过 256 KiB 保留后半；**只允许原始类型字段**，`env`/`token`/`deps` 等键
+一律丢弃（A09 用例），字符串再经 `scrubText` 抹 UUID 与凭据形状——这正是 v0.2 R12「安全工具自己成了泄漏源」
+的同类风险，所以由写入端而不是读取端兜底。
+
+浏览器验收：`node scripts/ui-tabs-check.mjs <token> --port 17801` 会在五个 tab 之后回到「账号池」，
+断言 9 个标记齐全且活动区存在（有记录或明确的空态），最后一行 `UI_TABS_PASS 5`。
+
+## 11. 自动换号策略（v0.5.1）
+
+账号池不再只有"auth 失败换一次"的硬编码规则，而是一份可编辑策略，存在 `<stateDir>/pool-policy.json`：
+
+| 字段 | 默认 | 含义 |
+|---|---|---|
+| `autoSwitch` | `true` | 总开关，关掉后任何错误都不换号 |
+| `switchOnAuth` | `true` | 401/登录失效时换（默认 bench 30 分钟） |
+| `switchOnQuota` | `true` | 额度用尽时换（bench 30 分钟） |
+| `switchOnRateLimit` | `true` | 429/冷却时换（bench 5 分钟） |
+| `maxSwitchesPerCall` | `2` | 单次请求最多换几次（clamp 0–5），防连环换号 |
+| `benchAuthMs` / `benchQuotaMs` / `benchRateLimitMs` | 见上 | 该账号被冷却多久 |
+
+三条硬规则：
+
+1. **只在预检阶段换号**：健康检查、`agent_ready`、钱包与额度断言全部成功才发请求；一旦收到第一帧正文，
+   后续任何错误都只记失败、绝不换号（否则会把半个回答接到另一个账号上）。
+2. **策略文件坏了不能挡住调用**：`readPolicy()` 遇到 `STATE_CORRUPT` 回退默认值；config 里的
+   `failoverOn*` 只能收窄策略，不能放大。
+3. **每次切换都留痕**：`activity.jsonl` 追加 `{"kind":"switch","from":"bad","to":"good","reason":"MARVIS_AUTH"}`，
+   只写账号标签与错误码，不写 token（`appendActivity` 的白名单只收原始类型）。
+
+控制台里对应「自动换号策略」一段：`marvis-auto-switch` 主开关、`marvis-switch-quota` /
+`marvis-switch-ratelimit` 两个分因开关（主开关关闭时置灰）、`marvis-pool-stats` 显示可用/冷却中数量。
+接口：`GET /marvis/pool` 返回策略与候选账号（`benched` / `benchedUntil` / `benchedReason`，token 一律掩码）；
+`POST /marvis/pool-policy` 接收同名字段，未知字段被丢弃、越界值被 clamp。
+
+端到端验证（隔离状态目录）：池里放一个坏 token 账号并设为活动 → 真跑 headless → 健康检查 401 →
+自动切到好账号 → 正常回答，坏账号 `benchedUntil = now + 30 分钟`、`lastError.code = MARVIS_AUTH`，
+活动记录出现上面那行 `switch`。
