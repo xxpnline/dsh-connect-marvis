@@ -1,0 +1,9 @@
+
+> dsh-connect-marvis@0.6.0 verify:entries H:\DeepSeek Harness\.study\marvis-v051
+> node scripts/verify-entry-artifacts.mjs
+
+ENTRIES_OK 3/3
+PILOT_MODULES 3/3
+CLIENT_WRAPPER_OK
+NO_STATIC_HOST_IMPORTS
+SCANNED_NODE_FILES 5

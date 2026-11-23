@@ -1,0 +1,249 @@
+/**
+ * Marvis error taxonomy: every failure the adapter/CLI can surface has a stable code,
+ * a bilingual message, and a mapping to the DSH `LlmFailure` shape.
+ *
+ * Codes are part of the public contract (docs/TEST-REPORT.md asserts them), so they are
+ * exported as constants and never derived from message text.
+ *
+ * Migrated verbatim from lib/errors.js (v0.5.1) — behavior unchanged, types added.
+ */
+
+export type MarvisCode =
+  | 'MARVIS_AUTH' | 'MARVIS_UNREACHABLE' | 'MARVIS_AGENT_NOT_READY' | 'MARVIS_GATEWAY_ERROR'
+  | 'MARVIS_TIMEOUT' | 'MARVIS_TRANSPORT' | 'MARVIS_RUN_ERROR' | 'MARVIS_CONFIG'
+  | 'MARVIS_NOT_IMPLEMENTED' | 'QUOTA' | 'CONTEXT_WINDOW_EXCEEDED' | 'EMPTY_RESPONSE'
+  | 'ABORTED' | 'MARVIS_INTERNAL' | 'MARVIS_RATE_LIMITED' | 'MARVIS_COOLDOWN'
+  | 'MARVIS_BUDGET_EXCEEDED' | 'MARVIS_NO_ACCOUNT' | 'MARVIS_STATE_LOCK_TIMEOUT'
+  | 'MARVIS_STATE_CORRUPT' | 'MARVIS_USAGE_UNAVAILABLE'
+
+export const CODES = Object.freeze({
+  AUTH: 'MARVIS_AUTH',
+  UNREACHABLE: 'MARVIS_UNREACHABLE',
+  AGENT_NOT_READY: 'MARVIS_AGENT_NOT_READY',
+  GATEWAY_ERROR: 'MARVIS_GATEWAY_ERROR',
+  TIMEOUT: 'MARVIS_TIMEOUT',
+  TRANSPORT: 'MARVIS_TRANSPORT',
+  RUN_ERROR: 'MARVIS_RUN_ERROR',
+  CONFIG: 'MARVIS_CONFIG',
+  NOT_IMPLEMENTED: 'MARVIS_NOT_IMPLEMENTED',
+  QUOTA: 'QUOTA',
+  CONTEXT_WINDOW_EXCEEDED: 'CONTEXT_WINDOW_EXCEEDED',
+  EMPTY_RESPONSE: 'EMPTY_RESPONSE',
+  ABORTED: 'ABORTED',
+  INTERNAL: 'MARVIS_INTERNAL',
+  RATE_LIMITED: 'MARVIS_RATE_LIMITED',
+  COOLDOWN: 'MARVIS_COOLDOWN',
+  BUDGET_EXCEEDED: 'MARVIS_BUDGET_EXCEEDED',
+  NO_ACCOUNT: 'MARVIS_NO_ACCOUNT',
+  STATE_LOCK_TIMEOUT: 'MARVIS_STATE_LOCK_TIMEOUT',
+  STATE_CORRUPT: 'MARVIS_STATE_CORRUPT',
+  USAGE_UNAVAILABLE: 'MARVIS_USAGE_UNAVAILABLE',
+} as const)
+
+export const DSH_CODES: Readonly<Record<string, string>> = Object.freeze({
+  MARVIS_RATE_LIMITED: 'RATE_LIMIT',
+  MARVIS_COOLDOWN: 'RATE_LIMIT',
+  MARVIS_BUDGET_EXCEEDED: 'QUOTA',
+  MARVIS_NO_ACCOUNT: 'INVALID_CREDENTIAL',
+  MARVIS_STATE_LOCK_TIMEOUT: 'INTERNAL',
+  MARVIS_STATE_CORRUPT: 'INTERNAL',
+})
+
+export function dshCodeFor(code: string): string {
+  return DSH_CODES[code] ?? code
+}
+
+export const RETRYABLE_CODES = Object.freeze(new Set<string>([
+  'MARVIS_RATE_LIMITED', 'MARVIS_GATEWAY_ERROR', 'MARVIS_TIMEOUT', 'MARVIS_TRANSPORT',
+]))
+
+const TEXT: Record<string, { en: string; zh: string }> = {
+  MARVIS_AUTH: {
+    en: 'Marvis gateway rejected the credential (401/403 or the socket never opened). Start Marvis, make sure CDP is on port 9222, then run `dsh-connect-marvis login`.',
+    zh: 'Marvis gateway 拒绝了凭据（401/403 或连接未建立）。请启动 Marvis、确认 CDP 9222 可用，然后运行 `dsh-connect-marvis login`。',
+  },
+  MARVIS_UNREACHABLE: {
+    en: 'Cannot reach the Marvis gateway. Is Marvis running and listening on 127.0.0.1:10123?',
+    zh: '连不上 Marvis gateway。请确认 Marvis 正在运行并监听 127.0.0.1:10123。',
+  },
+  MARVIS_AGENT_NOT_READY: {
+    en: 'Marvis gateway is up but the agent is not ready (agent_ready=false). Finish Marvis initialization and retry.',
+    zh: 'Marvis gateway 在线但 agent 未就绪（agent_ready=false）。请等 Marvis 初始化完成后重试。',
+  },
+  MARVIS_GATEWAY_ERROR: {
+    en: 'Marvis gateway returned an error for this request.',
+    zh: 'Marvis gateway 对该请求返回了错误。',
+  },
+  MARVIS_TIMEOUT: {
+    en: 'Marvis did not answer in time. Increase requestTimeoutMs/idleTimeoutMs or retry with a shorter prompt.',
+    zh: 'Marvis 响应超时。可调大 requestTimeoutMs/idleTimeoutMs，或缩短提示词后重试。',
+  },
+  MARVIS_TRANSPORT: {
+    en: 'The Marvis WebSocket transport failed (connect/close/parse). Check the gateway and retry.',
+    zh: 'Marvis WebSocket 传输失败（连接/关闭/解析）。请检查 gateway 后重试。',
+  },
+  MARVIS_RUN_ERROR: {
+    en: 'Marvis reported RUN_ERROR for this turn.',
+    zh: 'Marvis 本轮返回了 RUN_ERROR。',
+  },
+  MARVIS_CONFIG: {
+    en: 'Invalid Marvis provider configuration.',
+    zh: 'Marvis provider 配置无效。',
+  },
+  MARVIS_NOT_IMPLEMENTED: {
+    en: 'The Marvis adapter is not implemented in this build.',
+    zh: '此构建尚未实现 Marvis 适配器。',
+  },
+  QUOTA: {
+    en: 'Marvis credit balance is below the configured quotaGuard.minAvail threshold; the call was refused before contacting the gateway.',
+    zh: 'Marvis 积分余额低于 quotaGuard.minAvail 阈值，已在调用前拒绝。',
+  },
+  CONTEXT_WINDOW_EXCEEDED: {
+    en: 'The flattened prompt exceeds the Marvis model context window.',
+    zh: '展平后的提示词超过 Marvis 模型上下文窗口。',
+  },
+  EMPTY_RESPONSE: {
+    en: 'Marvis finished the turn without any text content.',
+    zh: 'Marvis 本轮结束但没有任何文本内容。',
+  },
+  ABORTED: {
+    en: 'The Marvis request was aborted.',
+    zh: 'Marvis 请求已被取消。',
+  },
+  MARVIS_INTERNAL: {
+    en: 'Unexpected Marvis adapter failure.',
+    zh: 'Marvis 适配器内部错误。',
+  },
+  MARVIS_RATE_LIMITED: {
+    en: 'Marvis rate-limited this request (429 / "too many"). The adapter backs off and retries; reduce concurrency or wait before asking again.',
+    zh: 'Marvis 对此请求限流（429 / “too many”）。适配器会退避重试；请降低并发或稍后再试。',
+  },
+  MARVIS_COOLDOWN: {
+    en: 'Marvis is in a rate-limit cooldown after repeated 429 responses. No request was sent; wait for the cooldown to expire.',
+    zh: 'Marvis 在连续 429 后进入熔断冷却期；本次未发送请求，请等冷却结束。',
+  },
+  MARVIS_BUDGET_EXCEEDED: {
+    en: 'The local daily token budget is exhausted; the call was refused before contacting Marvis. Raise budgetDailyTokens or disable budgetEnabled.',
+    zh: '本地每日 token 预算已用完，调用在触达 Marvis 前被拒绝。可调大 budgetDailyTokens 或关闭 budgetEnabled。',
+  },
+  MARVIS_NO_ACCOUNT: {
+    en: 'No enabled Marvis account is available. Add one with `dsh-connect-marvis accounts add` (or `login`).',
+    zh: '没有可用的 Marvis 账号。请用 `dsh-connect-marvis accounts add`（或 `login`）添加。',
+  },
+  MARVIS_STATE_LOCK_TIMEOUT: {
+    en: 'Timed out waiting for the Marvis state lock; another process is holding it. Retry after the running request finishes.',
+    zh: '等待 Marvis 状态锁超时，另一个进程正持有该锁。请等当前请求结束后重试。',
+  },
+  MARVIS_STATE_CORRUPT: {
+    en: 'A Marvis state file is unreadable or corrupt. Inspect the path in the detail and remove/fix it; the adapter fails closed until then.',
+    zh: 'Marvis 状态文件损坏或不可读。请检查详情中的路径并修复；在此之前适配器按 fail-closed 处理。',
+  },
+  MARVIS_USAGE_UNAVAILABLE: {
+    en: 'Usage statistics are temporarily unavailable from Marvis.',
+    zh: '暂时无法从 Marvis 获取用量统计。',
+  },
+}
+
+export type Locale = 'en' | 'zh-CN'
+
+export function messageFor(code: string, locale: Locale = 'en', detail = ''): string {
+  const entry = TEXT[code] ?? TEXT.MARVIS_INTERNAL!
+  const base = locale === 'zh-CN' ? entry.zh : entry.en
+  return detail ? `${base} [${detail}]` : base
+}
+
+export interface MarvisErrorOptions {
+  detail?: string
+  raw?: unknown
+  status?: number
+  retryable?: boolean
+  cause?: unknown
+  retryAfterMs?: number
+}
+
+export class MarvisError extends Error {
+  readonly code: string
+  readonly detail: string
+  readonly raw: unknown
+  readonly status?: number
+  readonly retryable: boolean
+  readonly retryAfterMs?: number
+  readonly zh: string
+  readonly en: string
+
+  constructor(code: string, options: MarvisErrorOptions = {}) {
+    const detail = options.detail ?? ''
+    super(`${code}: ${messageFor(code, 'en', detail)}`)
+    this.name = 'MarvisError'
+    this.code = code
+    this.detail = detail
+    this.raw = options.raw
+    this.status = options.status
+    this.retryable = options.retryable ?? false
+    if (Number.isFinite(options.retryAfterMs) && (options.retryAfterMs ?? 0) > 0) {
+      this.retryAfterMs = options.retryAfterMs
+    }
+    this.zh = messageFor(code, 'zh-CN', detail)
+    this.en = messageFor(code, 'en', detail)
+    if (options.cause) this.cause = options.cause
+  }
+
+  localized(locale: Locale): string {
+    return locale === 'zh-CN' ? this.zh : this.en
+  }
+}
+
+export function codeForStatus(status: number): string {
+  if (status === 401 || status === 403) return CODES.AUTH
+  if (status === 429) return CODES.RATE_LIMITED
+  if (status === 402) return CODES.QUOTA
+  if (status === 404) return CODES.UNREACHABLE
+  if (status >= 500) return CODES.GATEWAY_ERROR
+  return CODES.GATEWAY_ERROR
+}
+
+export interface GatewayErrorShape {
+  code?: string | number
+  message?: string
+  retryAfterMs?: number
+}
+
+export function fromGatewayError(error: GatewayErrorShape = {}): MarvisError {
+  const rawCode = String(error.code ?? '')
+  const message = String(error.message ?? '')
+  const haystack = rawCode + ' ' + message
+  let code: string = CODES.GATEWAY_ERROR
+  if (/401|403|auth|login|token/i.test(haystack)) code = CODES.AUTH
+  else if (/rate.?limit|too many|429/i.test(haystack)) code = CODES.RATE_LIMITED
+  else if (/budget|daily limit/i.test(haystack)) code = CODES.BUDGET_EXCEEDED
+  else if (/quota|credit|balance|insufficient/i.test(haystack)) code = CODES.QUOTA
+  else if (/context|too.?long|length/i.test(haystack)) code = CODES.CONTEXT_WINDOW_EXCEEDED
+  const retryAfterMs = Number.isFinite(error.retryAfterMs) && (error.retryAfterMs ?? 0) > 0 ? error.retryAfterMs : undefined
+  return new MarvisError(code, {
+    detail: rawCode ? `${rawCode}: ${message}` : message,
+    raw: error,
+    retryable: RETRYABLE_CODES.has(code),
+    ...(retryAfterMs ? { retryAfterMs } : {}),
+  })
+}
+
+export interface DshFailure {
+  message: string
+  code: string
+  status?: number
+  providerRetryAfterMs?: number
+  requestId?: string
+}
+
+export function toFailure(err: unknown, locale: Locale = 'en'): DshFailure {
+  if (err instanceof MarvisError) {
+    return {
+      message: err.localized(locale),
+      code: dshCodeFor(err.code),
+      ...(typeof err.status === 'number' ? { status: err.status } : {}),
+      ...(err.retryAfterMs ? { providerRetryAfterMs: err.retryAfterMs } : {}),
+    }
+  }
+  const message = err instanceof Error ? err.message : String(err)
+  return { message, code: CODES.INTERNAL }
+}
