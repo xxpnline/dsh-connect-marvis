@@ -26,7 +26,9 @@ const CLIENT_EXTERNALS = [
   '@deepseek-ai/dsh-client-ui-primitives',
 ]
 
-const OUT = process.env.MARVIS_BUILD_OUT || 'lib'
+// Default to the disposable build dir so `pnpm build` and `pnpm verify:entries`
+// are self-consistent without requiring callers to set MARVIS_BUILD_OUT.
+const OUT = process.env.MARVIS_BUILD_OUT || '.v0-out'
 
 export default defineConfig([
   {

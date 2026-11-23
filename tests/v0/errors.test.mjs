@@ -1,6 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { CODES, MarvisError, codeForStatus, fromGatewayError, messageFor, toFailure } from '../../.v0-out/errors.js'
+import { MarvisError as BaselineMarvisError } from '../../lib/errors.js'
+
+// V0-R2 regression guard: the TS migration must not change the observable own-property
+// shape of MarvisError. A bare `readonly retryAfterMs?: number` compiles to a runtime
+// class field (`retryAfterMs;`), adding an own property absent from the v0.5.1 baseline.
+test('U34 migrated MarvisError own-property shape equals the v0.5.1 baseline', () => {
+  const baseline = new BaselineMarvisError(CODES.AUTH)
+  const migrated = new MarvisError(CODES.AUTH)
+  assert.deepEqual(Object.keys(migrated), Object.keys(baseline))
+  assert.equal('retryAfterMs' in migrated, 'retryAfterMs' in baseline)
+
+  const baselineWith = new BaselineMarvisError(CODES.RATE_LIMITED, { retryAfterMs: 5000 })
+  const migratedWith = new MarvisError(CODES.RATE_LIMITED, { retryAfterMs: 5000 })
+  assert.deepEqual(Object.keys(migratedWith), Object.keys(baselineWith))
+  assert.equal(migratedWith.retryAfterMs, baselineWith.retryAfterMs)
+})
 
 test('U29 every code has both languages and a stable prefix', () => {
   for (const code of Object.values(CODES)) {

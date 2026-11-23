@@ -1,9 +1,8 @@
+# E3 typecheck re-run after V0-REWORK-1 — command & time & executor: lead
+# 2026-11-23T14:30:25Z
+$ pnpm typecheck
 
 > dsh-connect-marvis@0.6.0 typecheck H:\DeepSeek Harness\.study\marvis-v051
 > tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.client.json --noEmit
 
-src/protocol.ts(70,3): error TS2322: Type '{ code?: string | undefined; message?: string | undefined; }' is not assignable to type '{ code: string; message: string; }'.
-  Types of property 'code' are incompatible.
-    Type 'string | undefined' is not assignable to type 'string'.
-      Type 'undefined' is not assignable to type 'string'.
- ELIFECYCLE  Command failed with exit code 2.
+TYPECHECK_EXIT=0

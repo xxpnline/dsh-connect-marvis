@@ -1,0 +1,28 @@
+# V0-REWORK-1 re-run (R1/R2/R3 fixes) — command & time & executor: lead
+# 2026-11-23T14:29:31Z
+## R3: package.json test script
+node --test --test-reporter=tap lib/*.test.mjs
+## R1: standalone pnpm verify:entries (no env override)
+ENTRIES_OK 3/3
+PILOT_MODULES 3/3
+CLIENT_WRAPPER_OK
+NO_STATIC_HOST_IMPORTS
+SCANNED_NODE_FILES 5
+R1_EXIT=0
+## R2: MarvisError own-property shape (baseline vs migrated)
+KEYS_EQUAL=true
+IN_EQUAL=true
+WITH_KEYS_EQUAL=true
+RETRY_VAL_EQUAL=true
+## R2 regression guard: pilot suite
+# tests 20
+# pass 20
+# fail 0
+# skipped 0
+## baseline suite unchanged
+# tests 222
+# pass 221
+# fail 0
+# skipped 1
+## typecheck
+TYPECHECK_EXIT=0
