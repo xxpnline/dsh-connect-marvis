@@ -42,7 +42,7 @@
     {
       "from": "lib/budget.js",
       "to": "src/budget.ts",
-      "status": "pending"
+      "status": "ported"
     },
     {
       "from": "lib/capabilities.js",
@@ -57,7 +57,7 @@
     {
       "from": "lib/daily.js",
       "to": "src/daily.ts",
-      "status": "pending"
+      "status": "ported"
     },
     {
       "from": "lib/flatten.js",
@@ -87,12 +87,12 @@
     {
       "from": "lib/limiter.js",
       "to": "src/limiter.ts",
-      "status": "pending"
+      "status": "ported"
     },
     {
       "from": "lib/models.js",
       "to": "src/models.ts",
-      "status": "pending"
+      "status": "ported"
     },
     {
       "from": "lib/pool.js",
@@ -102,7 +102,7 @@
     {
       "from": "lib/snapshots.js",
       "to": "src/snapshots.ts",
-      "status": "pending"
+      "status": "ported"
     },
     {
       "from": "lib/state-store.js",
