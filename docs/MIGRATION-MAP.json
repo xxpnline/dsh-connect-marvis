@@ -32,7 +32,7 @@
     {
       "from": "lib/adapter.js",
       "to": "src/adapter.ts",
-      "status": "pending"
+      "status": "ported"
     },
     {
       "from": "lib/bin.js",
