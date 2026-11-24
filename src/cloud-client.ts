@@ -12,6 +12,7 @@
  *  3. `tool_calls` arrive as deltas keyed by `index`; they must be accumulated.
  */
 import { randomUUID } from 'node:crypto'
+import { createRequire } from 'node:module'
 import { CODES, MarvisError, codeForStatus } from './errors.js'
 import { buildBusInfo, mintTicket } from './cloud-beacon.js'
 import type { Ticket, TicketContext } from './cloud-beacon.js'
@@ -25,7 +26,14 @@ export const CLOUD_MIN_OUTPUT_TOKENS = 2048
 
 export const CLOUD_BASE_URL = 'https://yybadaccess.3g.qq.com'
 export const CLOUD_CHAT_PATH = '/v1/chat/completions'
-export const CLOUD_USER_AGENT = 'deepseek-harness/0.7.0 (+https://github.com/deepseek-ai/deepseek-harness)'
+
+// The version in the User-Agent must come from the manifest, exactly like `VERSION` in bin.ts.
+// It used to be a hand-written `0.7.0` literal while package.json still said `0.6.0`, so one
+// build identified itself as two different versions and `npm version` could never fix the UA.
+// `createRequire` resolves `../package.json` from both `lib/cloud-client.js` (real build) and
+// `.v2-out/<wave>/cloud-client.js` (wave build, where stage-legacy copies the manifest).
+const manifestRequire = createRequire(import.meta.url)
+export const CLOUD_USER_AGENT = `deepseek-harness/${manifestRequire('../package.json').version} (+https://github.com/deepseek-ai/deepseek-harness)`
 
 /** The `Marvis-Protocol-Version` the client sends. */
 const PROTOCOL_VERSION = '1000'

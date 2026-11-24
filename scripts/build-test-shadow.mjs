@@ -66,6 +66,15 @@ const entries = map.entries.map((e) => ({ ...e, name: moduleName(e) }))
 const names = entries.map((e) => e.name)
 if (new Set(names).size !== map.runtimeTotal || names.includes('client') === false) fail('MANIFEST_INCOMPLETE')
 
+// Post-cutover, nothing may still be deferred: `deferred` meant "not migrated yet", and every
+// module is ported once the real `lib/` is the built output. Accepting it silently let a module
+// drop out of the shadow manifest without any gate complaining (review round 2, N4). `pending`
+// stays legal because pre-cutover waves still stage legacy modules from `lib/`.
+const stillDeferred = entries.filter((e) => e.status === 'deferred').map((e) => e.name)
+if (stillDeferred.length > 0) {
+  fail(`MANIFEST_DEFERRED ${stillDeferred.join(',')} (post-cutover every runtime module must be ported)`)
+}
+
 function sha256(file) {
   return createHash('sha256').update(readFileSync(file)).digest('hex')
 }

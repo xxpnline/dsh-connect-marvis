@@ -1,6 +1,6 @@
 {
   "name": "dsh-connect-marvis",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Marvis (local gateway at 127.0.0.1:10123) as a DeepSeek Harness LLM provider.",
   "type": "module",
   "main": "./lib/index.js",
@@ -38,7 +38,10 @@
   },
   "license": "MIT",
   "exports": {
-    ".": { "types": "./lib/index.d.ts", "import": "./lib/index.js" },
+    ".": {
+      "types": "./lib/index.d.ts",
+      "import": "./lib/index.js"
+    },
     "./client": "./lib/client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",
@@ -52,7 +55,11 @@
     "pretest": "node scripts/build-test-shadow.mjs --from-env",
     "test": "node --test --test-reporter=tap tests/*.test.mjs",
     "test:v0": "node --test --test-reporter=tap tests/v0/*.test.mjs",
-    "check": "pnpm build && pnpm typecheck && pnpm test"
+    "verify:map": "node scripts/verify-migration-map.mjs",
+    "verify:coverage": "node scripts/verify-test-reachability.mjs",
+    "verify:surface": "node scripts/verify-export-surface.mjs",
+    "verify:gates": "node scripts/gate-selftest.mjs",
+    "check": "pnpm build && pnpm typecheck && pnpm verify:map && pnpm verify:coverage && pnpm verify:surface && pnpm test"
   },
   "dependencies": {},
   "devDependencies": {
@@ -65,6 +72,8 @@
     "typescript": "5.9.3"
   },
   "pnpm": {
-    "onlyBuiltDependencies": ["@rolldown/binding-win32-x64-msvc"]
+    "onlyBuiltDependencies": [
+      "@rolldown/binding-win32-x64-msvc"
+    ]
   }
 }

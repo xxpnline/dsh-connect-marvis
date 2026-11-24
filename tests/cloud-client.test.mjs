@@ -8,6 +8,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 
 import {
   CLOUD_BASE_URL,
@@ -90,6 +91,15 @@ test('C-CLI02 the output ceiling constant is 32000', () => {
 test('C-CLI03 the user agent identifies DSH for attribution', () => {
   assert.match(CLOUD_USER_AGENT, /^deepseek-harness\//)
   assert.match(CLOUD_USER_AGENT, /deepseek-harness\)?$|deepseek-harness\)/)
+})
+
+// The UA used to be a hand-written `0.7.0` literal while package.json still said `0.6.0`, so one
+// build identified itself as two versions and `npm version` could never fix it. This pins the UA
+// to the manifest so the drift cannot come back silently.
+test('C-CLI03b the user agent version comes from package.json, not a literal', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  assert.equal(CLOUD_USER_AGENT, `deepseek-harness/${manifest.version} (+https://github.com/deepseek-ai/deepseek-harness)`)
+  assert.ok(CLOUD_USER_AGENT.includes(manifest.version))
 })
 
 test('C-CLI04 all fifteen required headers are present', () => {
