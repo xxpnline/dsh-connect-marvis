@@ -62,7 +62,7 @@ const quiet = process.argv.includes('--quiet')
  * v0.7.1 bring it to 1439. Never lower this to make a deletion pass — add tests instead. It must
  * equal `ANCHOR_MIN_PASS` in `scripts/approved-tests.mjs`; the pair is the anchor.
  */
-const APPROVED_MIN_PASS = 1441
+const APPROVED_MIN_PASS = 1443
 
 /** Minimum number of test FILES. Must equal `ANCHOR_MIN_TEST_FILES`. */
 const APPROVED_MIN_TEST_FILES = 59
@@ -70,6 +70,39 @@ const APPROVED_MIN_TEST_FILES = 59
 function fail(message) {
   console.log(`TEST_GATE_FAIL ${message}`)
   process.exit(1)
+}
+
+/**
+ * Report a failing run by naming the failing tests, not just the count.
+ *
+ * The gate used to print `TEST_GATE_FAIL 1 test(s) failed` and nothing else — and under `--quiet`
+ * (the way the self-test matrix invokes it) not even that, because the summary line is suppressed
+ * too. A red gate whose output does not say what broke is not evidence; it cost a full flake hunt
+ * to discover that this was happening inside the matrix's baseline check.
+ */
+function failingTestLines(text, limit = 12) {
+  const lines = text.split('\n')
+  const out = []
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!lines[i].startsWith('not ok ')) continue
+    if (out.length >= limit) {
+      out.push(`... and more`)
+      break
+    }
+    out.push(lines[i])
+    // The diagnostic block follows the `not ok` line: `  ---`, error/message/stack, `  ...`.
+    // Without it the report names a test but not the reason, which is half an answer.
+    if (lines[i + 1]?.trim() === '---') {
+      let j = i + 2
+      while (j < lines.length && lines[j].trim() !== '...') {
+        out.push(lines[j])
+        j += 1
+        if (j - i > 24) break
+      }
+    }
+  }
+  if (out.length === 0) return ''
+  return `\n${out.join('\n')}`
 }
 
 // ---- 1. the floors agree with their second copy -----------------------------
@@ -199,7 +232,7 @@ if (!quiet) {
   console.log(`TEST_ANCHOR files=${onDisk.length} verified=${APPROVED_TEST_FILES.length}`)
   console.log(`TEST_GATE files=${onDisk.length} pass=${passed} fail=${failed} skipped=${skipped}`)
 }
-if (failed !== 0) fail(`${failed} test(s) failed`)
+if (failed !== 0) fail(`${failed} test(s) failed${failingTestLines(tap)}`)
 if (passed < APPROVED_MIN_PASS) {
   fail(`only ${passed} passing tests, expected at least ${APPROVED_MIN_PASS} (tests were deleted; add tests instead of lowering the floor)`)
 }

@@ -176,13 +176,34 @@ interface LockIsStaleDeps {
   fs: FsLike
 }
 
-function lockIsStale(lockPath: string, { now, staleMs, fs }: LockIsStaleDeps): boolean {
+/**
+ * Why a lock could not be stat'ed, and whether that means it is stale.
+ *
+ * Returns a tri-state on purpose. The old version returned `true` for every stat failure —
+ * "vanished between EEXIST and stat: treat as stale so the retry can win" — which is right for
+ * ENOENT and catastrophic for a sharing violation. On Windows, `statSync` on a lock another
+ * process is unlinking can fail with EPERM; the lock is alive and owned, but the caller believes
+ * it is stale, unlinks it, and a second process enters the critical section while the first is
+ * still inside. S01 caught the consequence: 120 increments, counter said 99.
+ *
+ *   'stale'   — the lock really is old (or provably gone): safe to reclaim.
+ *   'live'    — the lock exists and is not old: wait.
+ *   'unknown' — it exists but we cannot tell how old it is: do NOT reclaim. Reclaiming on a guess
+ *               is how you get two writers; waiting costs at most the lock timeout.
+ */
+function lockStaleness(
+  lockPath: string,
+  { now, staleMs, fs }: LockIsStaleDeps,
+): 'stale' | 'live' | 'unknown' {
   try {
     const stat = fs.statSync(lockPath)
-    return now() - stat.mtimeMs > staleMs
-  } catch {
-    // Vanished between EEXIST and stat: treat as stale so the retry can win.
-    return true
+    return now() - stat.mtimeMs > staleMs ? 'stale' : 'live'
+  } catch (err) {
+    // Provably absent: the holder finished between EEXIST and stat, so reclaiming is correct.
+    if (isRecord(err) && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return 'stale'
+    // Present but unreadable (EPERM/EACCES/EBUSY), or an error we cannot interpret: it is being
+    // touched by a live holder. Guessing "stale" here is what let two writers in.
+    return 'unknown'
   }
 }
 
@@ -239,8 +260,8 @@ export async function withStateLock<T>(lockPath: string, fn: () => T | Promise<T
       const contended =
         isRecord(err) && (err.code === 'EEXIST' || err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY')
       if (contended) {
-        const reclaimable = err.code === 'EEXIST' && lockIsStale(lockPath, { now, staleMs, fs })
-        if (reclaimable) {
+        const staleness = err.code === 'EEXIST' ? lockStaleness(lockPath, { now, staleMs, fs }) : 'live'
+        if (staleness === 'stale') {
           try {
             fs.unlinkSync(lockPath)
           } catch {
@@ -248,6 +269,9 @@ export async function withStateLock<T>(lockPath: string, fn: () => T | Promise<T
           }
           continue
         }
+        // 'live' and 'unknown' both wait. 'unknown' is the important one: the lock exists and we
+        // could not read its age, so reclaiming would be a guess — and the guess that used to be
+        // made here let two processes into the critical section at once.
         if (now() - startedAt > timeoutMs) {
           throw new MarvisError(CODES.STATE_LOCK_TIMEOUT, { detail: lockPath })
         }

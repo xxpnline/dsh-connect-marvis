@@ -69,6 +69,63 @@ are gone; the remaining ones are a multi-file, digest-bearing, review-visible ch
 `scripts/approved-tests.mjs` is therefore the thing to read during review — an entry there means
 "the tests changed", and the reviewer's job is to confirm the change was a test improvement.
 
+## Two real defects the gate work exposed
+
+Neither of these was found by reading the code. Both were found because the matrix went red for a
+reason nobody could see, and chasing *that* turned out to be worth more than the matrix itself.
+
+### 1. A contended Windows lock was reported as an error
+
+`withStateLock` opened the lock file with `wx` and treated only `EEXIST` as contention. On Windows,
+when another process is between `O_EXCL` and `unlink`, the create fails with a sharing violation
+(`EPERM`), not `EEXIST`. A 4-process × 3000-attempt probe produced `open:EEXIST 9779 / open:EPERM
+165` — about 1.7% — so two processes writing the same state file would occasionally fail outright.
+
+The fix treats `EPERM`/`EACCES`/`EBUSY` as contention (sleep and retry) but **never** as grounds to
+reclaim the lock, because those codes mean the holder is touching the file, not that it is gone.
+D122 and D123 pin both paths: retry-through, and eventual `STATE_LOCK_TIMEOUT` rather than a spin.
+
+### 2. A live lock was reclaimed as stale, which silently lost a write
+
+The first fix exposed the second bug. `lockIsStale()` returned `true` from its catch block on the
+theory that "it vanished between EEXIST and stat". That is right for `ENOENT` and catastrophic for
+`EPERM`: the lock is alive but unreadable, so the code unlinked a lock another process owned, entered
+the critical section with zero waits, and two writers each read the same state and wrote it back.
+
+S01 caught it as `99 !== 100` after 120 increments — a lost update, not a timeout. It was invisible
+to 40 rounds of targeted stress (`LOST 0/40`) and only appeared under full-suite concurrency.
+
+The fix replaces the boolean with three states:
+
+| State | Meaning | Action |
+|---|---|---|
+| `stale` | stat succeeded and the mtime is older than `staleMs`, **or** the file is provably gone (`ENOENT`/`ENOTDIR`) | unlink and retry immediately |
+| `live` | stat succeeded and the lock is fresh | sleep and retry |
+| `unknown` | stat failed for any other reason | sleep and retry — never reclaim |
+
+`unknown` is the whole point. Reclaiming it is a guess, and that guess is what let two writers in at
+once. Waiting costs at most one `STATE_LOCK_TIMEOUT`; guessing costs a silently dropped update.
+D124 pins the reclaim path and D125 pins the opposite half (a lock that provably vanished must still
+be reclaimed at once, or the fix becomes a spurious timeout).
+
+### What these two cost, and why it is a gate lesson
+
+Both defects sat behind a **red baseline with no message**. The matrix ran its gates with
+`stdio: 'ignore'`, so a failure surfaced as `BASELINE_NOT_GREEN for "K mark a module deferred":
+[0,0,0,0,0,1]` — a position, not a cause. Three lessons went into the code:
+
+1. **A gate that fails silently is not evidence.** Every gate now pipes its output; failures are
+   copied to `.dsh-tmp/gate-attack-logs/` before the throwaway tree is deleted, and
+   `verify-tests.mjs` extracts the failing `not ok` lines plus their YAML diagnostics even in
+   `--quiet` mode. Two hours were spent here mostly because the failure had no reason attached.
+2. **A fallback return inside a `catch` is the most dangerous line in the file.** `catch { return
+   true }` converted "I could not read this" into "this is definitely stale". Six characters caused
+   lost data. When a catch must return something, the safe direction is the one that waits.
+3. **"I stressed it 40 times and it passed" does not refute a race.** A narrow window under
+   full-suite load is still a window. The way to prove it is deterministic injection — an `fsShim`
+   that throws `EPERM` or `ENOENT` on command — which pins each branch separately and runs in
+   milliseconds every time.
+
 ## Rules for people working on this repo
 
 - **Adding or editing a test** means `node scripts/approved-tests.mjs --write` plus a review-visible
@@ -92,3 +149,7 @@ Attacks A–M cover rounds 3–4. N–P are round 5's three: rewrite-body-keep-n
 redirect-the-shims. Each case also proves its own baseline is green first — otherwise a copy broken
 for an unrelated reason would "pass" by going red, which is the exact self-deception this matrix
 exists to catch.
+
+The matrix is not flaky. When it went red intermittently in round 5 it was reporting the two lock
+defects above, which are now fixed and pinned by D122–D125. A copy that fails its baseline is a real
+failure of the tree, and the retained gate log says which one.

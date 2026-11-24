@@ -257,4 +257,84 @@ test("D123 an EPERM that never clears still times out instead of spinning", asyn
   assert.ok(opens >= 2, "it retried before giving up")
 })
 
+// D124: a lock that exists but cannot be stat'ed must NOT be reclaimed.
+//
+// This is the difference between "the holder finished between EEXIST and stat" (ENOENT -> reclaim
+// is right) and "the holder is touching the file right now" (EPERM on Windows -> reclaim is a lost
+// update). The old code treated every stat failure as stale, unlinked a lock that was still owned,
+// and entered the critical section with zero waits; S01 exposed it as 99 !== 100 after 120
+// increments. Deterministic here: the lock is fresh, statSync throws EPERM, and the assertion is
+// that no unlink happens before the critical section is entered.
+test("D124 an unreadable live lock is waited on, never reclaimed", async () => {
+  const dir = tmpDir()
+  const lock = join(dir, "state.lock")
+  writeFileSync(lock, JSON.stringify({ pid: 1, at: 1 }))
+  let entered = false
+  const events = []
+  const fsShim = {
+    mkdirSync: () => {},
+    openSync: () => {
+      events.push("open")
+      if (events.filter((e) => e === "open").length === 1) {
+        throw Object.assign(new Error("EEXIST: file already exists"), { code: "EEXIST" })
+      }
+      return 3
+    },
+    writeSync: () => 0,
+    closeSync: () => {},
+    unlinkSync: () => { events.push(entered ? "unlink(release)" : "unlink(RECLAIM)") },
+    statSync: () => {
+      throw Object.assign(new Error("EPERM: operation not permitted, stat"), { code: "EPERM" })
+    },
+  }
+  let t = 1000
+  const sleeps = []
+  await withStateLock(lock, () => { entered = true; events.push("entered") }, {
+    fs: fsShim,
+    now: () => t,
+    sleep: async (ms) => { sleeps.push(ms); t += ms },
+  })
+  assert.ok(entered, "the lock was eventually acquired")
+  assert.ok(sleeps.length >= 1, "it waited for the live holder instead of taking the lock")
+  assert.ok(!events.includes("unlink(RECLAIM)"), "a live lock must never be reclaimed on a failed stat")
+})
+
+// D125: a lock that is provably GONE is still reclaimed.
+//
+// The fix must not overshoot: if the holder releases between EEXIST and stat, waiting the full
+// timeout would turn a benign race into a spurious STATE_LOCK_TIMEOUT. ENOENT means gone, so the
+// retry loop must reclaim immediately and enter without sleeping.
+test("D125 a lock that vanished before stat is still reclaimed at once", async () => {
+  const dir = tmpDir()
+  const lock = join(dir, "state.lock")
+  writeFileSync(lock, JSON.stringify({ pid: 1, at: 1 }))
+  const events = []
+  let entered = false
+  const fsShim = {
+    mkdirSync: () => {},
+    openSync: () => {
+      events.push("open")
+      if (events.filter((e) => e === "open").length === 1) {
+        throw Object.assign(new Error("EEXIST: file already exists"), { code: "EEXIST" })
+      }
+      return 3
+    },
+    writeSync: () => 0,
+    closeSync: () => {},
+    unlinkSync: () => { events.push("unlink") },
+    statSync: () => {
+      throw Object.assign(new Error("ENOENT: no such file or directory, stat"), { code: "ENOENT" })
+    },
+  }
+  const sleeps = []
+  await withStateLock(lock, () => { entered = true }, {
+    fs: fsShim,
+    now: () => 1000,
+    sleep: async (ms) => { sleeps.push(ms) },
+  })
+  assert.equal(entered, true)
+  assert.equal(sleeps.length, 0, "a vanished lock is reclaimed without waiting")
+  assert.ok(events.includes("unlink"), "the vanished lock was cleaned up before retrying")
+})
+
 // ---- end of generated suite ----
