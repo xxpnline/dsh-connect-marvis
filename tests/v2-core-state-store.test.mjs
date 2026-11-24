@@ -145,14 +145,17 @@ test('D117 withStateLock uses an injected sleep and clock for the timeout path',
   const lock = join(dir, 'state.lock')
   writeFileSync(lock, '{}')
   let t = 1000
-  const now = () => t
+  // The clock advances on every reading, not only on sleeps. If it only moved when sleep() was
+  // called, an implementation that spins instead of sleeping would hang this test rather than fail
+  // it — and a hang is not a diagnosis.
+  const now = () => (t += 1)
   const sleeps = []
   const sleep = async (ms) => { sleeps.push(ms); t += 60000 }
   await assert.rejects(
     () => withStateLock(lock, async () => 1, { now, sleep, staleMs: 1e9, timeoutMs: 1000 }),
     (e) => e.code === CODES.STATE_LOCK_TIMEOUT,
   )
-  assert.ok(sleeps.length >= 1)
+  assert.ok(sleeps.length >= 1, 'it actually slept instead of spinning in place')
   assert.ok(sleeps.every((ms) => ms === 50))
 })
 test('D118 updateState applies a mutation under the lock', async () => {
@@ -220,7 +223,9 @@ test("D122 withStateLock retries through a Windows sharing-violation EPERM", asy
   assert.equal(value, "survived")
   assert.equal(failuresLeft, 0)
   assert.ok(opens >= 3, "the lock retried after each EPERM")
-  assert.equal(sleeps.length, 2, "two retries before success")
+  // Two retries fit inside the spin budget, so this path must not pay for a timer. The spin exists
+  // because the release window is microseconds wide (see LOCK_SPIN_ATTEMPTS in state-store.ts).
+  assert.equal(sleeps.length, 0, "contention inside the spin budget is retried without sleeping")
   assert.equal(existsSync(lock), false, "the lock was released")
 })
 
@@ -229,6 +234,9 @@ test("D123 an EPERM that never clears still times out instead of spinning", asyn
   const lock = join(dir, "state.lock")
   const real = await import("node:fs")
   let opens = 0
+  let t = 1000
+  const now = () => t
+  const sleep = async () => { t += 1000 }
   const fsShim = {
     chmodSync: real.chmodSync,
     closeSync: real.closeSync,
@@ -242,19 +250,57 @@ test("D123 an EPERM that never clears still times out instead of spinning", asyn
     writeSync: real.writeSync,
     openSync: (path) => {
       opens += 1
+      // The clock advances on attempts as well as on sleeps. A test double whose clock only moves
+      // on sleep cannot observe the deadline during a pure spin, so a buggy loop would hang the
+      // whole file instead of failing this test — hanging is not a diagnosis.
+      t += 100
       // The lock never becomes observable to stat, so it can never look stale: EPERM has to be
       // treated as contention and time out, never as "reclaim me".
       throw Object.assign(new Error("EPERM: operation not permitted, open " + path), { code: "EPERM" })
     },
   }
-  let t = 1000
-  const now = () => t
-  const sleep = async () => { t += 1000 }
   await assert.rejects(
     () => withStateLock(lock, async () => "never", { fs: fsShim, now, sleep, timeoutMs: 500 }),
     (e) => e.code === CODES.STATE_LOCK_TIMEOUT,
   )
+  // Bounded: the loop gives up at the deadline instead of spinning without end.
   assert.ok(opens >= 2, "it retried before giving up")
+  assert.ok(opens <= 12, `it stopped at the deadline instead of spinning (opened ${opens} times)`)
+})
+
+// D127: the spin budget is a boundary, not a global "never sleep".
+//
+// Contention inside the budget retries with no timer at all; contention beyond it must fall back to
+// the retry interval, otherwise a long-held lock turns into a CPU-burning busy loop. Fail the first
+// 60 opens with a live lock (fresh mtime, so the verdict is 'live' and nothing is reclaimed) and let
+// open 61 succeed. With LOCK_SPIN_ATTEMPTS = 50 the loop should open 61 times and sleep 10 times.
+test("D127 contention beyond the spin budget falls back to the retry interval", async () => {
+  const dir = tmpDir()
+  const lock = join(dir, "state.lock")
+  let opens = 0
+  const fsShim = {
+    mkdirSync: () => {},
+    openSync: () => {
+      opens += 1
+      if (opens <= 60) throw Object.assign(new Error("EEXIST: file already exists"), { code: "EEXIST" })
+      return 3
+    },
+    writeSync: () => 0,
+    closeSync: () => {},
+    unlinkSync: () => {},
+    statSync: () => ({ mtimeMs: 1000, ino: 7 }),
+  }
+  const sleeps = []
+  await withStateLock(lock, () => "acquired", {
+    fs: fsShim,
+    now: () => 1000,
+    staleMs: 30_000,
+    timeoutMs: 1_000_000,
+    sleep: async (ms) => { sleeps.push(ms) },
+  })
+  assert.equal(opens, 61, "one open per attempt, including the one that wins")
+  assert.equal(sleeps.length, 10, "the 50 spin retries did not sleep; the remaining 10 did")
+  assert.ok(sleeps.every((ms) => ms === 50), "the fallback uses the retry interval")
 })
 
 // D124: a lock that exists but cannot be stat'ed must NOT be reclaimed.
@@ -295,16 +341,23 @@ test("D124 an unreadable live lock is waited on, never reclaimed", async () => {
     sleep: async (ms) => { sleeps.push(ms); t += ms },
   })
   assert.ok(entered, "the lock was eventually acquired")
-  assert.ok(sleeps.length >= 1, "it waited for the live holder instead of taking the lock")
+  // "Waited" is now "retried without taking the lock", not "slept": contention inside the spin
+  // budget retries immediately, because the release window is microseconds wide.
+  assert.ok(events.filter((e) => e === "open").length >= 2, "it waited for the live holder instead of taking the lock")
   assert.ok(!events.includes("unlink(RECLAIM)"), "a live lock must never be reclaimed on a failed stat")
 })
 
-// D125: a lock that is provably GONE is still reclaimed.
+// D125: a lock that is provably GONE is retried at once — and NOT unlinked.
 //
 // The fix must not overshoot: if the holder releases between EEXIST and stat, waiting the full
 // timeout would turn a benign race into a spurious STATE_LOCK_TIMEOUT. ENOENT means gone, so the
-// retry loop must reclaim immediately and enter without sleeping.
-test("D125 a lock that vanished before stat is still reclaimed at once", async () => {
+// retry loop goes straight back to open() without sleeping.
+//
+// It must also not unlink. "Gone" was observed a moment ago; a third process can create a fresh
+// lock at that same path between the stat and the unlink, and deleting it would let this process
+// and that third process into the critical section together. That is exactly the residue S01 kept
+// catching after the first, tri-state fix (92 !== 100).
+test("D125 a lock that vanished before stat is retried at once, never unlinked", async () => {
   const dir = tmpDir()
   const lock = join(dir, "state.lock")
   writeFileSync(lock, JSON.stringify({ pid: 1, at: 1 }))
@@ -321,7 +374,7 @@ test("D125 a lock that vanished before stat is still reclaimed at once", async (
     },
     writeSync: () => 0,
     closeSync: () => {},
-    unlinkSync: () => { events.push("unlink") },
+    unlinkSync: () => { events.push(entered ? "unlink(release)" : "unlink(RECLAIM)") },
     statSync: () => {
       throw Object.assign(new Error("ENOENT: no such file or directory, stat"), { code: "ENOENT" })
     },
@@ -333,8 +386,133 @@ test("D125 a lock that vanished before stat is still reclaimed at once", async (
     sleep: async (ms) => { sleeps.push(ms) },
   })
   assert.equal(entered, true)
-  assert.equal(sleeps.length, 0, "a vanished lock is reclaimed without waiting")
-  assert.ok(events.includes("unlink"), "the vanished lock was cleaned up before retrying")
+  assert.equal(sleeps.length, 0, "a vanished lock is retried without waiting")
+  assert.ok(!events.includes("unlink(RECLAIM)"), "a vanished lock must not be unlinked: it may have been replaced")
+})
+
+// D126: a lock that is replaced after being judged stale must not be deleted.
+//
+// Reclaiming a stale lock is a two-step guess even when the age is honest: the holder may release
+// it and a third process may create a new one between the stat that judged it stale and the
+// unlink that acts on that judgement. The second stat is the identity check — if the inode or the
+// mtime moved, the file is not the one that was judged stale, and unlinking it would hand the
+// section to two writers.
+test("D126 a lock replaced after being judged stale is not deleted", async () => {
+  const dir = tmpDir()
+  const lock = join(dir, "state.lock")
+  writeFileSync(lock, JSON.stringify({ pid: 1, at: 1 }))
+  const events = []
+  let entered = false
+  let opens = 0
+  let stats = 0
+  const fsShim = {
+    mkdirSync: () => {},
+    openSync: () => {
+      opens += 1
+      events.push("open")
+      if (opens === 1) throw Object.assign(new Error("EEXIST: file already exists"), { code: "EEXIST" })
+      return 3
+    },
+    writeSync: () => 0,
+    closeSync: () => {},
+    unlinkSync: () => { events.push(entered ? "unlink(release)" : "unlink(RECLAIM)") },
+    statSync: () => {
+      stats += 1
+      // First call: an old lock, so the verdict is "stale". Second call: a different file.
+      if (stats === 1) return { mtimeMs: 1_000, ino: 111 }
+      return { mtimeMs: 99_000, ino: 222 }
+    },
+  }
+  await withStateLock(lock, () => { entered = true }, {
+    fs: fsShim,
+    now: () => 100_000,
+    staleMs: 30_000,
+    sleep: async () => {},
+  })
+  assert.equal(entered, true, "the lock was eventually acquired")
+  assert.ok(stats >= 2, "the stale verdict was confirmed before acting on it")
+  assert.ok(!events.includes("unlink(RECLAIM)"), "a lock that changed identity must not be deleted")
+})
+
+// D128: "gone" is a retry, not a licence to loop forever.
+//
+// Under heavy contention a waiter can see "exists at open, gone at stat" over and over. The retry
+// itself is free, so the only thing that can end it is the deadline — without one this branch is an
+// unbounded busy loop that never sleeps and never times out. The clock moves on each attempt so the
+// assertion is about the deadline, not about how many spins happen to fit in a millisecond.
+//
+// The shim raises RUNAWAY_LOOP after 30 opens so that a broken implementation fails here instead of
+// hanging the file: with the deadline in place the loop stops after a handful of attempts, and if
+// somebody deletes the deadline this test goes red on the wrong error code rather than stalling.
+test("D128 a lock that is always gone at stat still hits the deadline", async () => {
+  const dir = tmpDir()
+  const lock = join(dir, "state.lock")
+  let opens = 0
+  let t = 1000
+  const fsShim = {
+    mkdirSync: () => {},
+    openSync: () => {
+      opens += 1
+      t += 100
+      if (opens > 30) throw Object.assign(new Error("runaway loop"), { code: "RUNAWAY_LOOP" })
+      throw Object.assign(new Error("EEXIST: file already exists"), { code: "EEXIST" })
+    },
+    writeSync: () => 0,
+    closeSync: () => {},
+    unlinkSync: () => {},
+    statSync: () => {
+      throw Object.assign(new Error("ENOENT: no such file or directory, stat"), { code: "ENOENT" })
+    },
+  }
+  await assert.rejects(
+    () => withStateLock(lock, () => "never", { fs: fsShim, now: () => t, sleep: async () => {}, timeoutMs: 500 }),
+    (e) => e.code === CODES.STATE_LOCK_TIMEOUT,
+  )
+  assert.ok(opens >= 2, "it retried before giving up")
+  assert.ok(opens <= 20, `it stopped at the deadline instead of looping forever (opened ${opens} times)`)
+})
+
+// D129: the reclaim path also has a deadline.
+//
+// A lock that is judged stale and then keeps changing identity before the unlink would loop inside
+// the stale branch forever: no sleep, no timeout, no progress. The identity check must not become a
+// livelock, so the same deadline applies there. Same RUNAWAY_LOOP guard as D128.
+test("D129 a stale verdict that keeps changing identity still hits the deadline", async () => {
+  const dir = tmpDir()
+  const lock = join(dir, "state.lock")
+  writeFileSync(lock, JSON.stringify({ pid: 1, at: 1 }))
+  let opens = 0
+  let stats = 0
+  let t = 100_000
+  const fsShim = {
+    mkdirSync: () => {},
+    openSync: () => {
+      opens += 1
+      t += 100
+      if (opens > 30) throw Object.assign(new Error("runaway loop"), { code: "RUNAWAY_LOOP" })
+      throw Object.assign(new Error("EEXIST: file already exists"), { code: "EEXIST" })
+    },
+    writeSync: () => 0,
+    closeSync: () => {},
+    unlinkSync: () => {},
+    // Every stat disagrees with the next, so the file is always stale but never the same file.
+    statSync: () => {
+      stats += 1
+      return { mtimeMs: 1_000, ino: stats }
+    },
+  }
+  await assert.rejects(
+    () => withStateLock(lock, () => "never", {
+      fs: fsShim,
+      now: () => t,
+      staleMs: 30_000,
+      sleep: async () => {},
+      timeoutMs: 500,
+    }),
+    (e) => e.code === CODES.STATE_LOCK_TIMEOUT,
+  )
+  assert.ok(stats >= 4, "it re-stat'ed before acting")
+  assert.ok(opens <= 20, `it stopped at the deadline instead of livelocking (opened ${opens} times)`)
 })
 
 // ---- end of generated suite ----

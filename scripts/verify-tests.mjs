@@ -42,7 +42,7 @@
  *   node scripts/verify-tests.mjs --quiet    # only print the verdict line
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
 
 import {
@@ -54,15 +54,19 @@ import {
   digestOf,
   testFilesOnDisk,
 } from './approved-tests.mjs'
+import { APPROVED_RUNTIME_TOTAL } from './approved-modules.mjs'
 
 const quiet = process.argv.includes('--quiet')
 
 /**
- * Minimum passing tests for v0.7.1. v0.7.0 shipped 1436 passing; the budget/ledger tests added in
- * v0.7.1 bring it to 1439. Never lower this to make a deletion pass — add tests instead. It must
- * equal `ANCHOR_MIN_PASS` in `scripts/approved-tests.mjs`; the pair is the anchor.
+ * Minimum passing tests for v0.7.1. v0.7.0 shipped 1436 passing; v0.7.1 added the budget/ledger
+ * tests (1439), then the lock tests: D122/D123 for the Windows EPERM contention (1441), D124/D125
+ * for the tri-state staleness (1443), D126 for the identity check (1444), D127 for the spin budget
+ * (1445), and D128/D129 for the two loop deadlines (1447). Never lower this to make a deletion
+ * pass — add tests instead. It must equal `ANCHOR_MIN_PASS` in `scripts/approved-tests.mjs`; the
+ * pair is the anchor.
  */
-const APPROVED_MIN_PASS = 1443
+const APPROVED_MIN_PASS = 1447
 
 /** Minimum number of test FILES. Must equal `ANCHOR_MIN_TEST_FILES`. */
 const APPROVED_MIN_TEST_FILES = 59
@@ -165,35 +169,77 @@ try {
 // will not overwrite them. The suite then runs against healthy code while the real `lib` is hollow,
 // and `TEST_GATE` says OK. Two edits, but nobody was looking at the shims at all.
 //
-// Fix: derive the required spec from the module NAME and the manifest's `out` dir, and require the
-// manifest's `out` to be one of the legal build directories. A redirected shim no longer agrees
-// with that, and forging agreement means setting `out` to a path outside the build tree — which is
-// its own red. (The manifest is a generated artifact, so it is not itself trustworthy; `out` being
-// constrained to `lib` / `.v2-out/<known wave>` is what makes it usable here.)
-const LEGAL_OUT = /^(lib|\.v2-out\/(b0|w1|w2|w3|w4|w5|w6|v2|v3|cutover))$/
+// The first fix derived the required spec from the manifest's `out` dir and only checked that `out`
+// was one of the legal build directories — which round 6 broke in one further step: keep `out`
+// inside the whitelist (`.v2-out/cutover` is legal), copy the healthy `lib` there, no-op the
+// generator, rewrite the shims to the copy, and hollow the real `lib`. Six green gates, dead code.
+// The whitelist constrained a directory NAME; it did not say "the shadow must read the tree that
+// ships". `manifest.out` is a generated artifact, and the generator is the very file an attacker
+// no-ops — deriving the expectation from it is self-certification.
+//
+// So the expectation is now derived HERE, from the environment alone, and the manifest is only
+// allowed to agree with it:
+//   · no MARVIS_WAVE → `lib`, the promoted tree, which is what `pnpm check` (and therefore any
+//     reviewer following the documented command) runs. This is the only case that matters for a
+//     release: the suite must execute the bytes that ship.
+//   · MARVIS_WAVE=<wave> → `.v2-out/<wave>`, the same rule `build-test-shadow.mjs` applies, so
+//     wave-time runs keep working. Two independent copies of the rule means a consistent forgery
+//     has to edit both, which is a visible diff rather than a silent redirect.
+const VALID_WAVES = ['lib', 'b0', 'w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'v2', 'v3', 'cutover']
+const requestedWave = process.env.MARVIS_WAVE
+if (requestedWave !== undefined && !VALID_WAVES.includes(requestedWave)) {
+  fail(`MARVIS_WAVE is not a legal wave: ${JSON.stringify(requestedWave)}`)
+}
+const expectedOut = requestedWave === undefined || requestedWave === 'lib' ? 'lib' : `.v2-out/${requestedWave}`
 try {
   const manifest = JSON.parse(readFileSync(join(ROOT, '.v2-test', 'manifest.json'), 'utf8'))
   const shimDir = join(ROOT, '.v2-test', 'targets')
-  if (typeof manifest.out !== 'string' || !LEGAL_OUT.test(manifest.out)) {
-    fail(`the test shadow points at an illegal output dir: ${JSON.stringify(manifest.out)}`)
+  if (manifest.out !== expectedOut) {
+    fail(
+      `the test shadow points at ${JSON.stringify(manifest.out)} but this gate requires ${JSON.stringify(expectedOut)} ` +
+        `(no MARVIS_WAVE means the promoted lib; a wave run must say so in the environment)`,
+    )
   }
-  const names = Object.keys(manifest.modules ?? {})
-  if (names.length === 0) fail('the test shadow has no modules')
+  // The list of modules is taken from the tree that ships, not from the manifest. Round 6 also
+  // showed why: `manifest.modules` decides which shims get inspected, so deleting an entry from it
+  // removes that module from scrutiny while leaving its (possibly redirected) shim in place. The
+  // directory contents cannot be edited by deleting a line in a JSON file — a module that is gone
+  // from `lib` is a missing module, which the coverage gate reports separately.
+  const shipped = readdirSync(resolve(ROOT, expectedOut))
+    .filter((name) => name.endsWith('.js'))
+    .map((name) => name.slice(0, -'.js'.length))
+    .sort()
+  if (shipped.length !== APPROVED_RUNTIME_TOTAL) {
+    fail(`the ${expectedOut} tree has ${shipped.length} runtime modules, expected ${APPROVED_RUNTIME_TOTAL}`)
+  }
+  const manifestNames = Object.keys(manifest.modules ?? {})
+  const missingFromManifest = shipped.filter((name) => !manifestNames.includes(name))
+  if (missingFromManifest.length > 0) {
+    fail(`the test shadow does not know about ${missingFromManifest.join(', ')} (stale shadow)`)
+  }
   const wrong = []
-  for (const name of names) {
+  for (const name of shipped) {
+    const target = resolve(ROOT, expectedOut, `${name}.js`)
+    if (!existsSync(target)) {
+      wrong.push(`${name} (no ${expectedOut}/${name}.js)`)
+      continue
+    }
     const shimPath = join(shimDir, `${name}.js`)
     if (!existsSync(shimPath)) {
       wrong.push(`${name} (shim missing)`)
       continue
     }
-    const expected = relative(shimDir, resolve(ROOT, manifest.out, `${name}.js`)).split(sep).join('/')
+    const expected = relative(shimDir, target).split(sep).join('/')
     const spec = expected.startsWith('.') ? expected : `./${expected}`
     const body = readFileSync(shimPath, 'utf8')
-    if (!body.includes(`'${spec}'`)) wrong.push(`${name} (expected ${spec})`)
+    // The spec must appear as the whole module specifier, not as a prefix of a longer one: a shim
+    // reading `'../../lib/cloud-refresh.js.bak'` contains `'../../lib/cloud-refresh.js'`.
+    const quoted = new RegExp(`['"]${spec.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}['"]`)
+    if (!quoted.test(body)) wrong.push(`${name} (expected ${spec})`)
   }
   if (wrong.length > 0) {
     fail(
-      `test shim(s) do not point at ${manifest.out}/: ${wrong.slice(0, 6).join(', ')}${wrong.length > 6 ? ` … +${wrong.length - 6}` : ''}`,
+      `test shim(s) do not point at ${expectedOut}/: ${wrong.slice(0, 6).join(', ')}${wrong.length > 6 ? ` … +${wrong.length - 6}` : ''}`,
     )
   }
 } catch (err) {

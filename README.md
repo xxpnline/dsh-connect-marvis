@@ -178,9 +178,9 @@ node lib/bin.js version
 
 ## 状态
 
-当前版本 **`0.7.1`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1444 tests / 1443 pass / 0 fail / 1 skip**
-（v0.7.1 首次落盘时为 1440/1439；随后修两个 Windows 锁缺陷新增 D122–D125 四条，两份通过数下限
-1439→1441→1443，历史数不追溯改写）；
+当前版本 **`0.7.1`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1448 tests / 1447 pass / 0 fail / 1 skip**
+（v0.7.1 首次落盘时为 1440/1439；随后修三个 Windows 文件锁缺陷新增 D122–D129 八条，两份通过数下限
+1439→1441→1443→1444→1445→1447，历史数不追溯改写）；
 两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`SCANNED_NODE_FILES 37`）；
 `verify:entries --wave lib` → `RUNTIME_TOTAL 38/38`、`NODE_MODULES_OK 37/37`。
 
@@ -192,9 +192,9 @@ v0.3 U1–U4（只读路由、输入框胶囊、模型标签槽、额度快照�
 
 防假绿闸（v0.7.1）：`verify:map`（批准集合锚定在 `scripts/approved-modules.mjs` 代码里）、
 `verify:coverage`（每个批准模块必须有直测或声明的可达间接测试）、`verify:surface`
-（37 模块 × 259 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1443、
+（37 模块 × 259 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1447、
 测试文件数 ≥59——删测试只会让套件变小而不会变红，下限才是让它变红的东西；测试文件另有一份
-逐字节摘要锚在 `scripts/approved-tests.mjs`）、`verify:gates`（16 组攻击 × 6 道闸，全绿才算过）。
+逐字节摘要锚在 `scripts/approved-tests.mjs`）、`verify:gates`（18 组攻击 × 6 道闸，全绿才算过）。
 
 > 为什么四道闸不够：前四道全是元数据闸（读声明、比名字、比数量），能抓「声明不自洽」，
 > 抓不到「声明自洽而行为消失」。`verify:tests` 把「跑一遍测试」这件事本身变成闸门；测试内容的
