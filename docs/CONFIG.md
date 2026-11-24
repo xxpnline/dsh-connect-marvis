@@ -52,8 +52,29 @@
 | `MARVIS_GATEWAY_TOKEN` | token（优先级低于显式 config） |
 | `MARVIS_GATEWAY_HOST` / `MARVIS_GATEWAY_PORT` | 覆盖 gateway 地址 |
 | `MARVIS_CDP_PORT` | 覆盖 CDP 端口 |
+| `MARVIS_CLOUD_ENABLED` | `0`/`false`/`off`/`no`/`disabled` 关闭 `marvis-cloud` provider（默认开启） |
 | `MARVIS_LOCALE` | CLI 默认语言 |
 | `DSH_HOME` | 用户目录（默认 `~/.dsh`），缓存文件放这里 |
+
+## 云端 provider 的开关（v0.7）
+
+`marvis-cloud` 默认注册，无需任何配置。关闭它有两种等价写法，**显式 config 优先于环境变量**：
+
+```yaml
+# profile 的 cordis.patch.yml
+- id: dsh-connect-marvis
+  config:
+    cloudEnabled: false
+```
+
+```bash
+MARVIS_CLOUD_ENABLED=0
+```
+
+`cloudEnabled` 刻意**不在** `Config.dict()` 的 21 个字段表里——那张表是 v0.1 起的冻结契约，
+加字段会改动它和一批无关测试。开关由 `src/cloud-config.ts` 自己读取，因此它不进
+`normalizeConfig` 的输出；`apply()` 从合并后的原始输入（env 默认值 + 用户 config）里读，
+而不是从归一化结果里读（v0.7.0 修过这个空操作 bug，`tests/index.test.mjs` U60 钉住）。
 
 ## 凭据优先级
 
