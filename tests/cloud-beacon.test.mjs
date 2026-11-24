@@ -25,7 +25,7 @@ import { CODES } from '../.v2-test/targets/errors.js'
 
 const credentials = {
   accessToken: 'mv_test_token_0000000000000001',
-  openid: 'oAN1i2TESTONLYopenidvalue00',
+  openid: 'oTESTONLYopenidvalue0000000000',
   guid: '0000000000000000000000000000TEST',
   qimei36: '0000000000000000000000000000TEST',
   loginType: 'WX',
@@ -273,6 +273,35 @@ test('C-BCN20 a non-string uskey is rejected', () => {
         assert.match(String(err.detail), /number/)
         return true
       },
+    )
+  })
+})
+
+// ---- ticket length band (Gate0 R2 R8: the 256/4096 bounds had no test) ------
+
+test('C-BCN21 the accepted length band is 256..4096 inclusive', () => {
+  // The real ticket is 504 under plain node and 524 under the DSH runtime, so the guard
+  // must be a band. Both bounds and both measured sizes are pinned here so a future
+  // "tighten it to one number" edit fails loudly (Gate0 R2 R8).
+  withTempDir((dir) => {
+    for (const size of [256, 504, 524, 4096]) {
+      const ticket = mintTicket(credentials, 'main-auto', fakeAddon(dir, { uskey: 'u'.repeat(size) }))
+      assert.equal(ticket.uskey.length, size)
+      resetBeaconState()
+    }
+  })
+})
+
+test('C-BCN22 one byte under the band and one over are both rejected', () => {
+  withTempDir((dir) => {
+    assert.throws(
+      () => mintTicket(credentials, 'main-auto', fakeAddon(dir, { uskey: 'u'.repeat(255) })),
+      (err) => err.code === CODES.CLOUD_UNAVAILABLE && /255 bytes/.test(String(err.detail)),
+    )
+    resetBeaconState()
+    assert.throws(
+      () => mintTicket(credentials, 'main-auto', fakeAddon(dir, { uskey: 'u'.repeat(4097) })),
+      (err) => err.code === CODES.CLOUD_UNAVAILABLE && /4097 bytes/.test(String(err.detail)),
     )
   })
 })

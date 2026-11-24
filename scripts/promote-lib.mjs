@@ -40,6 +40,14 @@ const backupAbs = resolve(backup)
 
 // ---- map guards -----------------------------------------------------------
 const map = JSON.parse(readFileSync(MAP_PATH, 'utf8'))
+// The shared floor checks run here too: promotion is the one step that overwrites the real
+// lib/, so it must refuse an unsigned map or a map whose entries no longer match src/.
+// (Gate0 R2 attack H slipped through because this call was imported but never made.)
+const floorProblems = mapFloorProblems(map, { root: ROOT })
+if (floorProblems.length > 0) {
+  console.error(`REFUSE_PROMOTE_PARTIAL ${floorProblems.join('; ')}`)
+  process.exit(1)
+}
 if (expect === null) expect = map.runtimeTotal
 if (!Number.isSafeInteger(expect) || expect < HISTORICAL_FLOOR) {
   console.error(`REFUSE_PROMOTE_PARTIAL invalid expect=${expect}`)

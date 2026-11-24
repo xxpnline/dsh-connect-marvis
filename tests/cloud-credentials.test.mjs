@@ -32,7 +32,7 @@ const FULL_JAR = {
   head_img_url: 'https://thirdwx.qlogo.cn/mmopen/fake/132',
   logintype: 'WX',
   nickname: 'tester',
-  openid: 'oAN1i2TESTONLYopenidvalue00',
+  openid: 'oTESTONLYopenidvalue0000000000',
   platform_type: '2',
   qimei36: '0000000000000000000000000000TEST',
   refreshtoken: '',

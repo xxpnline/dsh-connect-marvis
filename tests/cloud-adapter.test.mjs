@@ -432,3 +432,129 @@ test('C-ADP34 an invalid JSON body finishes with EMPTY_RESPONSE rather than thro
   const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
   assert.equal(chunks.at(-1).reason.failure.code, CODES.EMPTY_RESPONSE)
 })
+
+// ---- streaming path (SSE) --------------------------------------------------
+
+/** Build a streaming response body from raw SSE lines. */
+function sseResponse(lines, init = {}) {
+  const body = lines.join('\n')
+  return new Response(body, { status: 200, headers: { 'content-type': 'text/plain; charset=utf-8' }, ...init })
+}
+
+const textFrame = (t) => `data: {"choices":[{"index":0,"delta":{"content":${JSON.stringify(t)}}}]}`
+const reasoningFrame = (t) => `data: {"choices":[{"index":0,"delta":{"reasoning_content":${JSON.stringify(t)}}}]}`
+const finishFrame = (r) => `data: {"choices":[{"index":0,"delta":{},"finish_reason":"${r}"}]}`
+const usageFrame = (p, c) => `data: {"choices":[],"usage":{"prompt_tokens":${p},"completion_tokens":${c}}}`
+
+test('C-ADP35 the adapter asks for a streaming response', async () => {
+  const { adapter, calls } = adapterWith([sseResponse([textFrame('a'), finishFrame('stop')])])
+  await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
+  assert.equal(calls[0].body.stream, true)
+  assert.deepEqual(calls[0].body.stream_options, { include_usage: true })
+})
+
+test('C-ADP36 streamed text arrives as separate deltas inside one text block', async () => {
+  const { adapter } = adapterWith([
+    sseResponse([textFrame('你'), textFrame('好'), finishFrame('stop'), usageFrame(20, 2)]),
+  ])
+  const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
+  assert.deepEqual(chunks.map((c) => c.type), ['block-start', 'text-delta', 'text-delta', 'block-end', 'usage', 'finish'])
+  // One block, two deltas: opening a block per frame would break the invariant.
+  assert.equal(chunks[0].index, chunks[1].index)
+  assert.equal(chunks[1].text, '你')
+  assert.equal(chunks[2].text, '好')
+  assert.equal(chunks[3].block.text, '你好')
+  assert.equal(chunks[4].usage.inputTokens, 20)
+  assert.deepEqual(chunks[5].reason, { kind: 'stop' })
+})
+
+test('C-ADP37 streamed reasoning closes before the text block opens', async () => {
+  const { adapter } = adapterWith([
+    sseResponse([reasoningFrame('想'), reasoningFrame('一下'), textFrame('答'), finishFrame('stop')]),
+  ])
+  const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
+  assert.deepEqual(chunks.map((c) => c.type), [
+    'block-start', 'reasoning-delta', 'reasoning-delta', 'block-end',
+    'block-start', 'text-delta', 'block-end',
+    'finish',
+  ])
+  assert.equal(chunks[0].blockType, 'reasoning')
+  assert.equal(chunks[3].block.text, '想一下')
+  assert.equal(chunks[4].blockType, 'text')
+})
+
+test('C-ADP38 streamed tool calls accumulate fragments into one closed block', async () => {
+  const { adapter } = adapterWith([
+    sseResponse([
+      'data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"get_time","arguments":"{\\"z\\":"}}]}}]}',
+      'data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\"UTC\\"}"}}]}}]}',
+      finishFrame('tool_calls'),
+      usageFrame(30, 5),
+    ]),
+  ])
+  const chunks = await drain(adapter.stream({
+    model: 'main-auto',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }],
+    tools: [{ name: 'get_time', parameters: { type: 'object' } }],
+  }))
+  const starts = chunks.filter((c) => c.type === 'block-start' && c.blockType === 'tool-call')
+  const ends = chunks.filter((c) => c.type === 'block-end' && c.block.type === 'tool-call')
+  assert.equal(starts.length, 1)
+  assert.equal(ends.length, 1)
+  assert.equal(ends[0].block.id, 'call_1')
+  assert.equal(ends[0].block.name, 'get_time')
+  // Both argument fragments must be present, in order.
+  assert.equal(ends[0].block.arguments, '{"z":"UTC"}')
+  assert.deepEqual(chunks.at(-1).reason, { kind: 'tool-calls' })
+})
+
+test('C-ADP39 finish_reason length maps to max-tokens', async () => {
+  const { adapter } = adapterWith([sseResponse([textFrame('partial'), finishFrame('length')])])
+  const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
+  assert.deepEqual(chunks.at(-1).reason, { kind: 'max-tokens' })
+})
+
+test('C-ADP40 an empty stream fails with EMPTY_RESPONSE after closing nothing', async () => {
+  const { adapter } = adapterWith([sseResponse([])])
+  const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
+  assert.equal(chunks.length, 1)
+  assert.equal(chunks[0].type, 'finish')
+  assert.equal(chunks[0].reason.kind, 'error')
+  assert.equal(chunks[0].reason.failure.code, CODES.EMPTY_RESPONSE)
+})
+
+test('C-ADP41 a stream of only keep-alives also fails as EMPTY_RESPONSE', async () => {
+  const { adapter } = adapterWith([sseResponse([': ping', ': ping'])])
+  const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
+  assert.equal(chunks.at(-1).reason.failure.code, CODES.EMPTY_RESPONSE)
+})
+
+test('C-ADP42 a mid-stream transport failure still closes the open block', async () => {
+  // The first frame opens a text block, then the body errors: DSH would reject an
+  // unterminated block, so the adapter must emit block-end before the failure.
+  // Pull-based so the first frame is actually consumed before the socket dies — an
+  // `error()` right after `enqueue()` discards the queued chunk.
+  let pulls = 0
+  const stream = new ReadableStream({
+    pull(c) {
+      pulls += 1
+      if (pulls === 1) c.enqueue(new TextEncoder().encode(`${textFrame('partial')}\n`))
+      else c.error(new Error('socket reset'))
+    },
+  })
+  const { adapter } = adapterWith([new Response(stream, { status: 200, headers: { 'content-type': 'text/plain' } })])
+  const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
+  const types = chunks.map((c) => c.type)
+  assert.deepEqual(types.slice(0, 3), ['block-start', 'text-delta', 'block-end'])
+  assert.equal(chunks.at(-1).type, 'finish')
+  assert.equal(chunks.at(-1).reason.kind, 'error')
+})
+
+test('C-ADP43 a JSON body from a proxy still takes the whole-answer path', async () => {
+  const { adapter } = adapterWith([
+    chatResponse({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 3, completion_tokens: 1 } }),
+  ])
+  const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
+  assert.deepEqual(chunks.map((c) => c.type), ['block-start', 'text-delta', 'block-end', 'usage', 'finish'])
+  assert.equal(chunks[1].text, 'ok')
+})
