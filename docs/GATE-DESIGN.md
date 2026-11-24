@@ -69,9 +69,9 @@ are gone; the remaining ones are a multi-file, digest-bearing, review-visible ch
 `scripts/approved-tests.mjs` is therefore the thing to read during review — an entry there means
 "the tests changed", and the reviewer's job is to confirm the change was a test improvement.
 
-## Two real defects the gate work exposed
+## Three real defects the gate work exposed
 
-Neither of these was found by reading the code. Both were found because the matrix went red for a
+None of these was found by reading the code. All three were found because the matrix went red for a
 reason nobody could see, and chasing *that* turned out to be worth more than the matrix itself.
 
 ### 1. A contended Windows lock was reported as an error
@@ -95,22 +95,65 @@ the critical section with zero waits, and two writers each read the same state a
 S01 caught it as `99 !== 100` after 120 increments — a lost update, not a timeout. It was invisible
 to 40 rounds of targeted stress (`LOST 0/40`) and only appeared under full-suite concurrency.
 
-The fix replaces the boolean with three states:
+The fix replaces the boolean with four states:
 
 | State | Meaning | Action |
 |---|---|---|
-| `stale` | stat succeeded and the mtime is older than `staleMs`, **or** the file is provably gone (`ENOENT`/`ENOTDIR`) | unlink and retry immediately |
-| `live` | stat succeeded and the lock is fresh | sleep and retry |
-| `unknown` | stat failed for any other reason | sleep and retry — never reclaim |
+| `stale` | stat succeeded, the mtime is older than `staleMs`, **and** a second stat confirms the same file | unlink and retry immediately |
+| `live` | stat succeeded and the lock is fresh | retry (spin, then sleep) |
+| `gone` | the file is provably gone (`ENOENT`/`ENOTDIR`) | retry the open at once — **never unlink** |
+| `unknown` | stat failed for any other reason | retry (spin, then sleep) — never reclaim |
 
 `unknown` is the whole point. Reclaiming it is a guess, and that guess is what let two writers in at
 once. Waiting costs at most one `STATE_LOCK_TIMEOUT`; guessing costs a silently dropped update.
-D124 pins the reclaim path and D125 pins the opposite half (a lock that provably vanished must still
-be reclaimed at once, or the fix becomes a spurious timeout).
 
-### What these two cost, and why it is a gate lesson
+`gone` is the subtler half, and it is the reason the tri-state fix was not enough. The first version
+treated `ENOENT` as stale, on the theory that "the holder released it". But if the holder released it,
+a **third** process may already have created a fresh lock at that path; unlinking on `gone` deletes
+that process's live lock. The matrix kept catching S01 at `92 !== 100` after the tri-state fix for
+exactly this reason. `gone` now means "go back to `open`", nothing else.
 
-Both defects sat behind a **red baseline with no message**. The matrix ran its gates with
+`stale` also earns a second stat before acting: between the stat that judged the lock stale and the
+unlink that acts on it, another process may reclaim it and create a new one. The identity check
+(`ino` and `mtimeMs` unchanged) is what makes the reclaim safe. D124 pins the unreadable-live path,
+D125 the vanished path, and D126 the changed-identity path.
+
+### 3. A file lock with no queue starves its waiters
+
+The correctness fixes above made the lock mutually exclusive, and then S01 started failing the other
+way: `MARVIS_STATE_LOCK_TIMEOUT` after 17 seconds under full-suite load. The cause was not slow I/O —
+`writeState` measured `p50 19ms / p99 121ms` while the suite ran. It was fairness. Release is
+`unlink`, acquisition is `open('wx')`, and there is no queue: a waiter only wins inside the few
+microseconds between the holder's unlink and its next open, while a holder cycle is about 13ms.
+Sleeping 50ms before every retry samples that window and mostly misses it.
+
+Measured on this machine (two processes, 150 increments each):
+
+| strategy | worst wait | total |
+|---|---|---|
+| sleep 50ms every retry | 2069ms | 7212ms |
+| sleep 5ms every retry | 713ms | — |
+| sleep 1ms every retry | 803ms | — |
+| spin 0, then 50ms | 1754ms | 3839ms |
+| spin 20, then 50ms | 510ms | 2027ms |
+| spin 50, then 50ms | **25ms** | 1956ms |
+| spin 200, then 50ms | 22ms | 1923ms |
+
+Shrinking the sleep barely helps because the retry is still a sample. Spinning captures the win: 50
+attempts gets essentially all of it, 200 buys 3ms more while burning an order of magnitude more CPU
+time.
+`LOCK_SPIN_ATTEMPTS = 50` is therefore a measured boundary rather than a taste, and it is commented
+with these numbers in `src/state-store.ts`. D127 pins the boundary itself: 61 opens must produce
+exactly 10 sleeps, so neither "never spin" nor "never sleep" survives.
+
+The spin also forced two test doubles to change. `D117` and `D123` injected a clock that only advanced
+when `sleep()` was called; under a spinning implementation the deadline could never arrive, so a bug
+would hang the file instead of failing the assertion. Both now advance the clock on each attempt. A
+mutation that hangs the suite proves nothing — it just stalls the run.
+
+### What these three cost, and why it is a gate lesson
+
+All three defects sat behind a **red baseline with no message**. The matrix ran its gates with
 `stdio: 'ignore'`, so a failure surfaced as `BASELINE_NOT_GREEN for "K mark a module deferred":
 [0,0,0,0,0,1]` — a position, not a cause. Three lessons went into the code:
 
@@ -139,17 +182,24 @@ Both defects sat behind a **red baseline with no message**. The matrix ran its g
 
 ## Self-test matrix
 
-`pnpm verify:gates` runs 16 attacks × 6 gates on throwaway copies (`GATE_SELFTEST_OK attacks=16
+`pnpm verify:gates` runs 18 attacks × 6 gates on throwaway copies (`GATE_SELFTEST_OK attacks=18
 gates=6`). It is wired into `pnpm check`, sized by `--jobs` / `GATE_SELFTEST_JOBS` (default 4). Gates
 run serially inside one copy — `build-test-shadow` and `verify-tests` both write `.v2-test/`, and
 `promote-lib` rewrites `lib/`, so concurrent gates in one tree would make the matrix flaky, and a
 flaky matrix proves nothing. Parallelism is across copies only, where the trees do not overlap.
 
 Attacks A–M cover rounds 3–4. N–P are round 5's three: rewrite-body-keep-names, lower-the-floor, and
-redirect-the-shims. Each case also proves its own baseline is green first — otherwise a copy broken
-for an unrelated reason would "pass" by going red, which is the exact self-deception this matrix
-exists to catch.
+redirect-the-shims. Q–R are round 6's two: forge `manifest.out` into a legal wave directory and
+hollow the shipped `lib`, and drop a module from the manifest so its redirected shim is never
+inspected. Both are caught by `verify-tests`, which now derives what it expects from the environment
+and the shipped directory rather than from the generator that the attack rewrites. Each case also
+proves its own baseline is green first — otherwise a copy broken for an unrelated reason would
+"pass" by going red, which is the exact self-deception this matrix exists to catch.
 
-The matrix is not flaky. When it went red intermittently in round 5 it was reporting the two lock
-defects above, which are now fixed and pinned by D122–D125. A copy that fails its baseline is a real
-failure of the tree, and the retained gate log says which one.
+The matrix is not flaky. Every time it went red intermittently it was reporting a real lock defect —
+the EPERM contention, the reclaimed live lock, the `gone` unlink, and then the starvation those
+correctness fixes exposed. Those are now fixed and pinned by D122–D129: the four verdicts, the
+identity check, the spin budget, and a deadline on each of the two branches that never sleep. A copy
+that fails its baseline is a real failure of the tree, and the retained gate log names the failing
+test and its assertion, which is what made the difference between two hours of guessing and one
+afternoon of fixing.

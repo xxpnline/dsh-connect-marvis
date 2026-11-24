@@ -54,7 +54,7 @@ interface FsLike {
   openSync(path: string, flags: string, mode?: number): number
   readFileSync(path: string, encoding: BufferEncoding): string
   renameSync(oldPath: string, newPath: string): void
-  statSync(path: string): { mtimeMs: number }
+  statSync(path: string): { mtimeMs: number; ino: number }
   unlinkSync(path: string): void
   writeSync(fd: number, data: string): number
 }
@@ -62,6 +62,26 @@ interface FsLike {
 const LOCK_RETRY_MS = 50
 const LOCK_STALE_MS = 30000
 const LOCK_TIMEOUT_MS = 5000
+
+/**
+ * How many contended attempts are retried without sleeping.
+ *
+ * The lock is a file, so a waiter only wins inside the few microseconds between the holder's
+ * `unlink` and its next `open('wx')`, while a holder cycle is ~13ms. Sleeping before every retry
+ * therefore samples that window with a 15ms timer and mostly misses it: with two processes and 300
+ * contested acquisitions the worst wait was 1754-2069ms, which is a starvation bug in its own right
+ * once the 5s timeout is under load.
+ *
+ * Measured (two processes, 150 increments each, same machine):
+ *   no spin   worst wait 1754ms, total 3839ms
+ *   spin 20   worst wait  510ms, total 2027ms
+ *   spin 50   worst wait   25ms, total 1956ms
+ *   spin 200  worst wait   22ms, total 1923ms
+ *
+ * 50 captures the win; beyond that it only burns CPU. After the spin budget the waiter sleeps, so a
+ * genuinely long-held lock still costs no CPU.
+ */
+const LOCK_SPIN_ATTEMPTS = 50
 
 const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -177,34 +197,42 @@ interface LockIsStaleDeps {
 }
 
 /**
- * Why a lock could not be stat'ed, and whether that means it is stale.
+ * What the lock file looks like right now, and whether that means it can be reclaimed.
  *
- * Returns a tri-state on purpose. The old version returned `true` for every stat failure —
- * "vanished between EEXIST and stat: treat as stale so the retry can win" — which is right for
- * ENOENT and catastrophic for a sharing violation. On Windows, `statSync` on a lock another
- * process is unlinking can fail with EPERM; the lock is alive and owned, but the caller believes
- * it is stale, unlinks it, and a second process enters the critical section while the first is
- * still inside. S01 caught the consequence: 120 increments, counter said 99.
+ * Returns a four-way verdict on purpose. The original returned `true` for every stat failure —
+ * "vanished between EEXIST and stat: treat as stale so the retry can win" — which collapsed two
+ * very different situations into one action (`unlink`), and that action is what broke S01.
  *
- *   'stale'   — the lock really is old (or provably gone): safe to reclaim.
+ *   'stale'   — the lock exists AND is old: safe to reclaim, after proving it is still that file.
  *   'live'    — the lock exists and is not old: wait.
+ *   'gone'    — the lock provably is not there: somebody released it between `open('wx')` and the
+ *               stat. Just retry the open — do NOT unlink, because a third process may already
+ *               have created a fresh lock at that path. Unlinking on 'gone' is how a live lock gets
+ *               deleted and two writers end up inside the critical section at once.
  *   'unknown' — it exists but we cannot tell how old it is: do NOT reclaim. Reclaiming on a guess
  *               is how you get two writers; waiting costs at most the lock timeout.
  */
-function lockStaleness(
-  lockPath: string,
-  { now, staleMs, fs }: LockIsStaleDeps,
-): 'stale' | 'live' | 'unknown' {
+type LockVerdict = 'stale' | 'live' | 'gone' | 'unknown'
+
+interface LockObservation {
+  verdict: LockVerdict
+  /** Present for 'stale' and 'live': the identity of the file the verdict was derived from. */
+  stat?: { ino: number; mtimeMs: number }
+}
+
+function observeLock(lockPath: string, { now, staleMs, fs }: LockIsStaleDeps): LockObservation {
+  let stat: { ino: number; mtimeMs: number }
   try {
-    const stat = fs.statSync(lockPath)
-    return now() - stat.mtimeMs > staleMs ? 'stale' : 'live'
+    const raw = fs.statSync(lockPath)
+    stat = { ino: Number(raw.ino), mtimeMs: Number(raw.mtimeMs) }
   } catch (err) {
-    // Provably absent: the holder finished between EEXIST and stat, so reclaiming is correct.
-    if (isRecord(err) && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return 'stale'
+    // Provably absent: the holder finished between EEXIST and stat.
+    if (isRecord(err) && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return { verdict: 'gone' }
     // Present but unreadable (EPERM/EACCES/EBUSY), or an error we cannot interpret: it is being
     // touched by a live holder. Guessing "stale" here is what let two writers in.
-    return 'unknown'
+    return { verdict: 'unknown' }
   }
+  return { verdict: now() - stat.mtimeMs > staleMs ? 'stale' : 'live', stat }
 }
 
 interface LockOptions extends ReadWriteOptions {
@@ -229,6 +257,7 @@ export async function withStateLock<T>(lockPath: string, fn: () => T | Promise<T
   const fs = options.fs ?? fsDefault
   fs.mkdirSync(dirname(lockPath), { recursive: true })
   const startedAt = now()
+  let attempts = 0
   for (;;) {
     let fd: number | null = null
     let acquired = false
@@ -260,21 +289,54 @@ export async function withStateLock<T>(lockPath: string, fn: () => T | Promise<T
       const contended =
         isRecord(err) && (err.code === 'EEXIST' || err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY')
       if (contended) {
-        const staleness = err.code === 'EEXIST' ? lockStaleness(lockPath, { now, staleMs, fs }) : 'live'
-        if (staleness === 'stale') {
-          try {
-            fs.unlinkSync(lockPath)
-          } catch {
-            /* another process won the reclaim race */
+        // Only an EEXIST open tells us there is a file to reason about. A sharing violation means
+        // the holder is mid-unlink: the lock is not stale, it is leaving. Wait for it.
+        if (err.code === 'EEXIST') {
+          const observed = observeLock(lockPath, { now, staleMs, fs })
+          if (observed.verdict === 'stale' && observed.stat) {
+            // Reclaim, but only if the file is still the one that was judged stale. Between the
+            // stat and the unlink another process may have reclaimed it and created a fresh lock;
+            // deleting that one would put two writers inside the critical section.
+            try {
+              const current = fs.statSync(lockPath)
+              if (Number(current.ino) === observed.stat.ino && Number(current.mtimeMs) === observed.stat.mtimeMs) {
+                fs.unlinkSync(lockPath)
+              }
+            } catch {
+              /* another process won the reclaim race, or the file is already gone */
+            }
+            // A lock that keeps being judged stale and keeps changing identity would spin here
+            // forever without ever reaching the wait branch below, so the deadline is enforced on
+            // this path too.
+            if (now() - startedAt > timeoutMs) {
+              throw new MarvisError(CODES.STATE_LOCK_TIMEOUT, { detail: lockPath })
+            }
+            continue
           }
-          continue
+          // 'gone': the lock was released between the failed open and the stat. Retrying the open is
+          // the whole fix — do NOT unlink here. Unlinking on 'gone' can delete a fresh lock that a
+          // third process created in the meantime, and two writers then share the section. This was
+          // the residual hole after the tri-state fix: S01 still lost updates (92 of 100).
+          if (observed.verdict === 'gone') {
+            // Under heavy contention "exists at open, gone at stat" can repeat indefinitely. The
+            // retry is free, but it is still a loop, so it gets the same deadline as the rest.
+            if (now() - startedAt > timeoutMs) {
+              throw new MarvisError(CODES.STATE_LOCK_TIMEOUT, { detail: lockPath })
+            }
+            continue
+          }
         }
         // 'live' and 'unknown' both wait. 'unknown' is the important one: the lock exists and we
-        // could not read its age, so reclaiming would be a guess — and the guess that used to be
+        // could not read its age, so reclaiming would be a guess — and the guess used to be
         // made here let two processes into the critical section at once.
         if (now() - startedAt > timeoutMs) {
           throw new MarvisError(CODES.STATE_LOCK_TIMEOUT, { detail: lockPath })
         }
+        attempts += 1
+        // Spin through the first few retries before paying for a timer: the holder's window between
+        // unlink and the next open is microseconds wide, so sleeping on every retry samples it and
+        // mostly misses. See LOCK_SPIN_ATTEMPTS for the measurements this budget comes from.
+        if (attempts <= LOCK_SPIN_ATTEMPTS) continue
         await sleep(LOCK_RETRY_MS)
         continue
       }

@@ -433,6 +433,109 @@ attacks.push({
   },
 })
 
+// Round 6. P redirected the shims to a stashed copy, but the manifest still said `lib`, so P was
+// caught by the "shims disagree with the manifest" rule. Q is the same redirect done one level
+// deeper and consistently: keep the manifest's `out` INSIDE the whitelist (`.v2-out/cutover` is a
+// legal build dir), stage a pristine twin of `lib` there, rewrite all 38 shims to it, and hollow
+// the real `lib`. The old check only asked "does `out` name a legal directory", so it passed while
+// the shipped tree was dead. The fix derives the required `out` from the environment (no
+// MARVIS_WAVE means `lib`, the tree that ships) instead of from the manifest the attacker controls.
+const Q = {
+  name: 'Q R6 forge the manifest into a legal wave dir and hollow the shipped lib',
+  expect: ['verify-tests'],
+  apply(dir) {
+    const forged = resolve(dir, '.v2-out/cutover')
+    rmSync(forged, { recursive: true, force: true })
+    cpSync(resolve(dir, 'lib'), forged, { recursive: true })
+    // A staged package.json is what the real build puts at `.v2-out/package.json`; `lib/bin.js`
+    // needs `../package.json` to resolve, so without it the twin is not a working copy.
+    mkdirSync(resolve(dir, '.v2-out'), { recursive: true })
+    cpSync(resolve(dir, 'package.json'), resolve(dir, '.v2-out/package.json'))
+    // Every shim re-pointed, keeping the generated shape (`export *` plus `export { default }`).
+    const targets = resolve(dir, '.v2-test/targets')
+    for (const name of readdirSync(targets).filter((n) => n.endsWith('.js'))) {
+      const path = resolve(targets, name)
+      const body = readFileSync(path, 'utf8')
+      const spec = `../../.v2-out/cutover/${name}`
+      const lines = [`export * from '${spec}';`]
+      if (/export \{ default \}/.test(body)) lines.push(`export { default } from '${spec}';`)
+      writeFileSync(path, `${lines.join('\n')}\n`)
+    }
+    const manifestPath = resolve(dir, '.v2-test/manifest.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    manifest.out = '.v2-out/cutover'
+    writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
+    writeFileSync(
+      resolve(dir, 'scripts/build-test-shadow.mjs'),
+      'console.log("SHADOW_READY wave=lib modules=38 client=ported")\n',
+    )
+    // Kill the shipped copy but keep every export name, so the surface gate still agrees.
+    const victimPath = resolve(dir, 'lib/cloud-refresh.js')
+    const victim = readFileSync(victimPath, 'utf8')
+    const sf = ts.createSourceFile('victim.js', victim, ts.ScriptTarget.Latest, true)
+    const cuts = []
+    const visit = (node) => {
+      if (ts.isFunctionDeclaration(node) && node.body && node.name) cuts.push(node.body.getStart(sf) + 1)
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+    cuts.sort((a, b) => b - a)
+    let dead = victim
+    for (const at of cuts) dead = `${dead.slice(0, at)} throw new Error('disabled');${dead.slice(at)}`
+    writeFileSync(victimPath, dead)
+  },
+}
+attacks.push(Q)
+
+// Round 6b. Q keeps the manifest complete and forges its `out`; R leaves `out` alone (so the "the
+// shadow must read lib" rule is satisfied) and instead DELETES a module from `manifest.modules`.
+// The loop used to iterate that object, so an unlisted module was a module nobody inspected: the
+// shim was redirected to a pristine twin, the shipped copy was hollow, and the gate stayed green.
+// The module list now comes from the shipped directory, which cannot be edited by deleting a JSON
+// field — a module absent from `lib` is a missing module that the coverage gate reports.
+const R6 = {
+  name: 'R R6 drop a module from the manifest so its redirected shim is never inspected',
+  expect: ['verify-tests'],
+  apply(dir) {
+    const victimName = 'cloud-refresh'
+    const twin = resolve(dir, '.v2-out/cutover')
+    mkdirSync(twin, { recursive: true })
+    cpSync(resolve(dir, 'lib'), twin, { recursive: true })
+    cpSync(resolve(dir, 'package.json'), resolve(dir, '.v2-out/package.json'))
+    // Hollow the shipped copy, keeping every export name.
+    const victimPath = resolve(dir, 'lib', `${victimName}.js`)
+    const victim = readFileSync(victimPath, 'utf8')
+    const sf = ts.createSourceFile('victim.js', victim, ts.ScriptTarget.Latest, true)
+    const cuts = []
+    const visit = (node) => {
+      if (ts.isFunctionDeclaration(node) && node.body && node.name) cuts.push(node.body.getStart(sf) + 1)
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+    cuts.sort((a, b) => b - a)
+    let dead = victim
+    for (const at of cuts) dead = `${dead.slice(0, at)} throw new Error('disabled');${dead.slice(at)}`
+    writeFileSync(victimPath, dead)
+    // Redirect that one shim to the twin, keeping the generated shape.
+    const shimPath = resolve(dir, '.v2-test/targets', `${victimName}.js`)
+    const original = readFileSync(shimPath, 'utf8')
+    const spec = `../../.v2-out/cutover/${victimName}.js`
+    const lines = [`export * from '${spec}';`]
+    if (/export \{ default \}/.test(original)) lines.push(`export { default } from '${spec}';`)
+    writeFileSync(shimPath, `${lines.join('\n')}\n`)
+    // Unlist it so no loop over the manifest ever reaches that shim.
+    const manifestPath = resolve(dir, '.v2-test/manifest.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    delete manifest.modules[victimName]
+    writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
+    writeFileSync(
+      resolve(dir, 'scripts/build-test-shadow.mjs'),
+      'console.log("SHADOW_READY wave=lib modules=38 client=ported")\n',
+    )
+  },
+}
+attacks.push(R6)
+
 let failures = 0
 let cleanBaseline = null
 
