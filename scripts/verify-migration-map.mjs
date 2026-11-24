@@ -2,6 +2,7 @@
 // V0 migration-map gate: 31 unique from/to, all `from` present in lib/, statuses ported=3/pending=27/deferred=1.
 import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { HISTORICAL_FLOOR, mapFloorProblems } from './map-floor.mjs'
 
 const map = JSON.parse(readFileSync('docs/MIGRATION-MAP.json', 'utf8'))
 const entries = map.entries
@@ -19,9 +20,14 @@ for (const e of entries) {
 const count = (s) => entries.filter((e) => e.status === s).length
 const ported = count('ported'), pending = count('pending'), deferred = count('deferred')
 
-console.log(`MIGRATION_MAP ${entries.length}/31 ported=${ported} pending=${pending} deferred=${deferred}`)
-if (entries.length !== 31) problems.push(`entries ${entries.length} != 31`)
-if (ported !== 3 || pending !== 27 || deferred !== 1) problems.push(`status split ${ported}/${pending}/${deferred} != 3/27/1`)
+// v0.7: the map now describes the whole runtime set (all ported after cutover), and it
+// grows when new modules are added. Assert structure + monotonic floor, not a frozen split:
+// the old 3/27/1 assertion documented the V0 starting point and is obsolete post-cutover.
+const expected = map.runtimeTotal
+console.log(`MIGRATION_MAP ${entries.length}/${expected} ported=${ported} pending=${pending} deferred=${deferred}`)
+problems.push(...mapFloorProblems(map))
+if (entries.length !== expected) problems.push(`entries ${entries.length} != runtimeTotal ${expected}`)
+if (pending + deferred > 0) problems.push(`post-cutover map must be fully ported (pending=${pending} deferred=${deferred})`)
 
 if (problems.length) {
   console.error('MAP_FAIL\n - ' + problems.join('\n - '))

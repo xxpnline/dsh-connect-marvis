@@ -2,7 +2,8 @@
   "source": "lib/*.js @ v0.5.1 (e69ec9d)",
   "target": "src/*.ts (v0.6.0 / v2)",
   "note": "31 runtime JS modules. V0 ports 3 leaf pilots; client is deferred to V3. VERIFIED by lead 2026-11-23: 31 files, 0 cycles.",
-  "runtimeTotal": 31,
+  "runtimeTotal": 38,
+  "approvedRuntimeTotal": 38,
   "entries": [
     {
       "from": "lib/errors.js",
@@ -158,6 +159,48 @@
       "from": "lib/client.js",
       "to": "src/client/*.tsx",
       "status": "ported"
+    },
+    {
+      "from": "src/cloud-credentials.ts",
+      "to": "src/cloud-credentials.ts",
+      "status": "ported",
+      "note": "new in v0.7 (cloud provider), not a migration from lib/"
+    },
+    {
+      "from": "src/cloud-beacon.ts",
+      "to": "src/cloud-beacon.ts",
+      "status": "ported",
+      "note": "new in v0.7 (cloud provider), not a migration from lib/"
+    },
+    {
+      "from": "src/cloud-client.ts",
+      "to": "src/cloud-client.ts",
+      "status": "ported",
+      "note": "new in v0.7 (cloud provider), not a migration from lib/"
+    },
+    {
+      "from": "src/cloud-refresh.ts",
+      "to": "src/cloud-refresh.ts",
+      "status": "ported",
+      "note": "new in v0.7 (cloud provider), not a migration from lib/"
+    },
+    {
+      "from": "src/cloud-models.ts",
+      "to": "src/cloud-models.ts",
+      "status": "ported",
+      "note": "new in v0.7 (cloud provider), not a migration from lib/"
+    },
+    {
+      "from": "src/cloud-adapter.ts",
+      "to": "src/cloud-adapter.ts",
+      "status": "ported",
+      "note": "new in v0.7 (cloud provider), not a migration from lib/"
+    },
+    {
+      "from": "src/cloud-config.ts",
+      "to": "src/cloud-config.ts",
+      "status": "ported",
+      "note": "new in v0.7 (cloud provider), not a migration from lib/"
     }
   ]
 }

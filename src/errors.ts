@@ -14,7 +14,7 @@ export type MarvisCode =
   | 'MARVIS_NOT_IMPLEMENTED' | 'QUOTA' | 'CONTEXT_WINDOW_EXCEEDED' | 'EMPTY_RESPONSE'
   | 'ABORTED' | 'MARVIS_INTERNAL' | 'MARVIS_RATE_LIMITED' | 'MARVIS_COOLDOWN'
   | 'MARVIS_BUDGET_EXCEEDED' | 'MARVIS_NO_ACCOUNT' | 'MARVIS_STATE_LOCK_TIMEOUT'
-  | 'MARVIS_STATE_CORRUPT' | 'MARVIS_USAGE_UNAVAILABLE'
+  | 'MARVIS_STATE_CORRUPT' | 'MARVIS_USAGE_UNAVAILABLE' | 'MARVIS_CLOUD_UNAVAILABLE'
 
 export const CODES = Object.freeze({
   AUTH: 'MARVIS_AUTH',
@@ -38,6 +38,9 @@ export const CODES = Object.freeze({
   STATE_LOCK_TIMEOUT: 'MARVIS_STATE_LOCK_TIMEOUT',
   STATE_CORRUPT: 'MARVIS_STATE_CORRUPT',
   USAGE_UNAVAILABLE: 'MARVIS_USAGE_UNAVAILABLE',
+  // v0.7 cloud provider: the local Marvis client is not running AND the offline
+  // cloud path is unavailable (no cookies / no beacon addon / endpoint down).
+  CLOUD_UNAVAILABLE: 'MARVIS_CLOUD_UNAVAILABLE',
 } as const)
 
 export const DSH_CODES: Readonly<Record<string, string>> = Object.freeze({
@@ -47,6 +50,7 @@ export const DSH_CODES: Readonly<Record<string, string>> = Object.freeze({
   MARVIS_NO_ACCOUNT: 'INVALID_CREDENTIAL',
   MARVIS_STATE_LOCK_TIMEOUT: 'INTERNAL',
   MARVIS_STATE_CORRUPT: 'INTERNAL',
+  MARVIS_CLOUD_UNAVAILABLE: 'UNREACHABLE',
 })
 
 export function dshCodeFor(code: string): string {
@@ -137,6 +141,10 @@ const TEXT: Record<string, { en: string; zh: string }> = {
   MARVIS_STATE_CORRUPT: {
     en: 'A Marvis state file is unreadable or corrupt. Inspect the path in the detail and remove/fix it; the adapter fails closed until then.',
     zh: 'Marvis 状态文件损坏或不可读。请检查详情中的路径并修复；在此之前适配器按 fail-closed 处理。',
+  },
+  MARVIS_CLOUD_UNAVAILABLE: {
+    en: 'The Marvis cloud path is unavailable: no readable login on this machine, no beacon addon, or the endpoint is unreachable. Start Marvis once to sign in, or reinstall the client.',
+    zh: 'Marvis 云端通道不可用：本机没有可读的登录凭据、缺少 beacon 组件，或端点不可达。请启动一次 Marvis 完成登录，或重新安装客户端。',
   },
   MARVIS_USAGE_UNAVAILABLE: {
     en: 'Usage statistics are temporarily unavailable from Marvis.',

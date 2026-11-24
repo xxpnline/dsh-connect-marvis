@@ -1,0 +1,498 @@
+/**
+ * `marvis-cloud` provider: talk to Marvis's chat endpoint with the client closed.
+ *
+ * This is a SECOND provider next to `marvis` (docs/V1-CLIENT-ADJUDICATION.md-style ruling in
+ * PLAN-CLOUD-V2 §1): the local gateway adapter is untouched, so its frozen call order and
+ * its 1236 baseline tests are unaffected.
+ *
+ * Chunk contract is the same one `stream-map.ts` honours: indexes rise from 0, every
+ * `block-start` is closed by exactly one `block-end`, `usage` precedes `finish`, `finish`
+ * is last and its `reason` is an object.
+ */
+import { CODES, MarvisError, toFailure } from './errors.js'
+import { CloudClient, CLOUD_MAX_OUTPUT_TOKENS, toCloudUsage } from './cloud-client.js'
+import type { CloudMessage, CloudTool, CloudToolCall, RawUsage, Ticket } from './cloud-client.js'
+import { readCredentials } from './cloud-credentials.js'
+import type { CloudCredentials } from './cloud-credentials.js'
+import { CLOUD_MODELS, CLOUD_DEFAULT_MODEL_ID, resolveCloudModel } from './cloud-models.js'
+import type { CloudModel } from './cloud-models.js'
+import { shouldRefresh, refreshToken } from './cloud-refresh.js'
+import type { DshFailure } from './errors.js'
+import type { DshTokenUsage } from './protocol.js'
+
+export const CLOUD_PROVIDER_ID = 'marvis-cloud'
+
+// ---- chunk shapes (self-contained so DTS can name them) ---------------------
+
+interface CloudBlockStart {
+  type: 'block-start'
+  index: number
+  blockType: 'text' | 'reasoning' | 'tool-call'
+}
+interface CloudBlockEnd {
+  type: 'block-end'
+  index: number
+  block:
+    | { type: 'text' | 'reasoning'; text: string }
+    | { type: 'tool-call'; id: string; name: string; arguments: string }
+}
+interface CloudTextDelta {
+  type: 'text-delta'
+  index: number
+  text: string
+}
+interface CloudReasoningDelta {
+  type: 'reasoning-delta'
+  index: number
+  text: string
+}
+interface CloudToolCallDelta {
+  type: 'tool-call-delta'
+  index: number
+  id: string
+  name?: string
+  argumentsDelta: string
+}
+interface CloudUsageChunk {
+  type: 'usage'
+  usage: DshTokenUsage
+}
+interface CloudFinishStop {
+  type: 'finish'
+  reason: { kind: 'stop' } | { kind: 'tool-calls' } | { kind: 'max-tokens' }
+}
+interface CloudFinishError {
+  type: 'finish'
+  reason: { kind: 'error' | 'aborted'; failure: DshFailure & { providerCode?: string } }
+}
+export type CloudStreamChunk =
+  | CloudBlockStart
+  | CloudBlockEnd
+  | CloudTextDelta
+  | CloudReasoningDelta
+  | CloudToolCallDelta
+  | CloudUsageChunk
+  | CloudFinishStop
+  | CloudFinishError
+
+// ---- DSH input shapes (structural, no host imports) -------------------------
+
+/** A DSH content block, narrowed to what this adapter reads. */
+interface ContentBlockLike {
+  type?: string
+  text?: string
+  id?: string
+  name?: string
+  arguments?: string
+  toolCallId?: string
+  content?: unknown
+  /** Legacy inline image payloads (the local adapter accepts the same shapes). */
+  data?: string
+  image?: string
+  source?: { data?: string; media_type?: string }
+  mimeType?: string
+  mediaType?: string
+  attachment?: { mediaType?: string; attachmentId?: string }
+}
+
+interface MessageLike {
+  role?: string
+  content?: unknown
+}
+
+interface ToolSchemaLike {
+  name?: string
+  description?: string
+  parameters?: unknown
+}
+
+interface GenerateOptionsLike {
+  provider?: string
+  model?: string
+  system?: string
+  messages?: MessageLike[]
+  temperature?: number
+  maxTokens?: number
+  tools?: ToolSchemaLike[]
+  signal?: AbortSignal
+  sessionId?: string
+  purpose?: string
+}
+
+export interface CloudAdapterOptions {
+  credentials?: () => CloudCredentials
+  fetchImpl?: typeof fetch
+  /** Injectable for tests: skips the real beacon addon when minting a ticket. */
+  mint?: (credentials: CloudCredentials, model: string) => Ticket
+  /** Injectable for tests: skips the real renewal round-trip. */
+  refresh?: (credentials: CloudCredentials) => Promise<{ ok: boolean; expiresInSeconds: number; accessToken: string; tokenChanged: boolean }>
+  locale?: 'zh-CN' | 'en'
+}
+
+const LOCALE_NAME = { 'zh-CN': 'Marvis 云端（免客户端）', en: 'Marvis Cloud (client-free)' }
+const LOCALE_DESC = {
+  'zh-CN': '直接调用 Marvis 云端对话端点：不需要本地 Marvis 客户端运行，凭据与票据来自本机已登录的客户端。',
+  en: 'Calls the Marvis cloud chat endpoint directly: no local Marvis client needs to run; credentials and tickets come from a previous sign-in on this machine.',
+}
+
+export class CloudAdapter {
+  readonly #credentials: () => CloudCredentials
+  readonly #client: CloudClient
+  readonly #refresh: (credentials: CloudCredentials) => Promise<{ ok: boolean; expiresInSeconds: number; accessToken: string; tokenChanged: boolean }>
+  readonly #locale: 'zh-CN' | 'en'
+  /** Last credential snapshot (diagnostics only). */
+  #lastCredentials: CloudCredentials | null = null
+
+  constructor(options: CloudAdapterOptions = {}) {
+    this.#credentials = options.credentials ?? (() => readCredentials())
+    this.#client = new CloudClient({
+      credentials: this.#credentials,
+      ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+      ...(options.mint ? { mint: options.mint } : {}),
+    })
+    this.#refresh = options.refresh ?? ((credentials) => refreshToken(credentials))
+    this.#locale = options.locale ?? 'en'
+  }
+
+  providerInfo(provider: string) {
+    return { id: provider, name: LOCALE_NAME[this.#locale], description: LOCALE_DESC[this.#locale] }
+  }
+
+  providerRetryPolicy() {
+    // The endpoint drops sockets occasionally; the transport layer retries once. No
+    // provider-level backoff policy: the shared limiter owns rate limiting.
+    return undefined
+  }
+
+  async listModels(provider: string) {
+    return CLOUD_MODELS.map((model) => ({
+      provider,
+      id: model.id,
+      name: model.name,
+      description: model.description,
+      context: { contextWindow: model.contextWindow },
+      defaultMaxTokens: model.maxTokens,
+    }))
+  }
+
+  async resolveModel(provider: string, model: string) {
+    const resolved = resolveCloudModel(model)
+    return {
+      provider,
+      id: resolved.id,
+      name: resolved.name,
+      description: resolved.description,
+      context: { contextWindow: resolved.contextWindow },
+      // Never derived from contextWindow: the endpoint rejects large output ceilings
+      // for real DSH bodies (CLOUD-FACTS §16).
+      defaultMaxTokens: resolved.maxTokens,
+    }
+  }
+
+  async prepareCall(provider: string, model: string, _signal?: AbortSignal) {
+    const resolved = await this.resolveModel(provider, model)
+    return {
+      model: resolved,
+      stream: (options: GenerateOptionsLike) => this.stream({ ...options, provider, model: resolved.id }),
+    }
+  }
+
+  /** Convert DSH content blocks into OpenAI-shaped message content. */
+  toCloudContent(blocks: unknown): { content: string | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }>; hasImage: boolean } {
+    if (typeof blocks === 'string') return { content: blocks, hasImage: false }
+    if (!Array.isArray(blocks)) return { content: '', hasImage: false }
+    const parts: Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }> = []
+    let hasImage = false
+    for (const raw of blocks as ContentBlockLike[]) {
+      if (!raw || typeof raw !== 'object') continue
+      switch (raw.type) {
+        case 'text':
+          if (typeof raw.text === 'string' && raw.text) parts.push({ type: 'text', text: raw.text })
+          break
+        case 'reasoning':
+          // Reasoning is never prompt material.
+          break
+        case 'tool-call':
+          // Tool calls in history are re-expressed by the caller as assistant.tool_calls;
+          // a bare block here has no OpenAI equivalent, so it degrades to text.
+          if (typeof raw.name === 'string') {
+            parts.push({ type: 'text', text: `[tool call ${raw.name}] ${raw.arguments ?? ''}` })
+          }
+          break
+        case 'tool-result': {
+          const inner = this.toCloudContent(raw.content)
+          parts.push({ type: 'text', text: inner.content as string })
+          break
+        }
+        case 'image': {
+          // Only inline payloads can be forwarded: this adapter has no attachment service,
+          // so a durable `attachment` reference cannot be dereferenced here.
+          const data = raw.data ?? raw.source?.data ?? raw.image
+          const mime = raw.mimeType ?? raw.mediaType ?? raw.source?.media_type ?? 'image/png'
+          if (typeof data === 'string' && data) {
+            hasImage = true
+            const url = data.startsWith('data:') ? data : `data:${mime};base64,${data}`
+            parts.push({ type: 'image_url', image_url: { url } })
+          }
+          break
+        }
+        default:
+          if (typeof raw.text === 'string' && raw.text) parts.push({ type: 'text', text: raw.text })
+      }
+    }
+    if (parts.length === 0) return { content: '', hasImage }
+    if (parts.length === 1 && parts[0]!.type === 'text') return { content: parts[0]!.text, hasImage }
+    return { content: parts, hasImage }
+  }
+
+  /**
+   * Assemble the OpenAI message list from DSH messages (+ optional system prompt).
+   *
+   * The endpoint refuses to host a `role:"system"` turn whose text looks like a persona
+   * ("You are an AI agent ..." — which is exactly how DSH's own system prompt begins) and
+   * rejects two system turns outright with `3000101 invalid parameter` (CLOUD-FACTS §18).
+   * Both are request-shape problems, not auth problems, so we fold every system fragment into
+   * the first user turn up front: deterministic, no wasted round trip, and the 4100406 retry
+   * in cloud-client becomes a safety net rather than the primary path.
+   */
+  toCloudMessages(options: GenerateOptionsLike): CloudMessage[] {
+    const out: CloudMessage[] = []
+    const systems: string[] = []
+    const system = typeof options.system === 'string' && options.system.length > 0 ? options.system : ''
+    if (system) systems.push(system)
+    const messages = Array.isArray(options.messages) ? options.messages : []
+    for (const message of messages) {
+      const role = message?.role === 'assistant' ? 'assistant' : message?.role === 'system' ? 'system' : 'user'
+      const blocks = Array.isArray(message?.content) ? (message.content as ContentBlockLike[]) : []
+      // A user-role message whose only block is a tool-result is a tool reply in OpenAI terms.
+      const toolResults = blocks.filter((b) => b?.type === 'tool-result')
+      const others = blocks.filter((b) => b?.type !== 'tool-result')
+      if (toolResults.length > 0) {
+        for (const block of toolResults) {
+          const inner = this.toCloudContent(block.content)
+          out.push({
+            role: 'tool',
+            tool_call_id: typeof block.toolCallId === 'string' ? block.toolCallId : '',
+            content: typeof inner.content === 'string' ? inner.content : JSON.stringify(inner.content),
+          })
+        }
+        if (others.length === 0) continue
+      }
+      const toolCalls: CloudToolCall[] = blocks
+        .filter((b) => b?.type === 'tool-call' && typeof b.id === 'string' && typeof b.name === 'string')
+        .map((b) => ({ id: b.id as string, type: 'function', function: { name: b.name as string, arguments: typeof b.arguments === 'string' ? b.arguments : '{}' } }))
+      if (role === 'assistant' && toolCalls.length > 0) {
+        // A tool-call block is re-expressed structurally, so it must not ALSO degrade into
+        // placeholder text: sending both would show the model a fake call next to the real one.
+        const textOnly = others.filter((b) => b?.type !== 'tool-call')
+        const { content: assistantText } = this.toCloudContent(textOnly)
+        out.push({
+          role: 'assistant',
+          content: typeof assistantText === 'string' && assistantText.length > 0 ? assistantText : null,
+          tool_calls: toolCalls,
+        })
+        continue
+      }
+      const { content } = this.toCloudContent(others.length > 0 ? others : blocks)
+      if (role === 'system') {
+        // Never emit a system turn; collect its text for the fold below.
+        const text = typeof content === 'string' ? content : JSON.stringify(content)
+        if (text.length > 0) systems.push(text)
+        continue
+      }
+      if (typeof content === 'string' && content.length === 0 && role !== 'assistant') continue
+      out.push({ role, content })
+    }
+    if (systems.length > 0) this.#foldSystemPrefix(out, systems.join('\n\n'))
+    return out
+  }
+
+  /** Prepend the collected system text to the first user turn (or create one). */
+  #foldSystemPrefix(messages: CloudMessage[], prefix: string): void {
+    if (prefix.length === 0) return
+    const firstUser = messages.find((m) => m.role === 'user')
+    if (!firstUser) {
+      messages.unshift({ role: 'user', content: prefix })
+      return
+    }
+    if (typeof firstUser.content === 'string') {
+      firstUser.content = firstUser.content.length > 0 ? `${prefix}\n\n${firstUser.content}` : prefix
+      return
+    }
+    if (Array.isArray(firstUser.content)) {
+      firstUser.content = [{ type: 'text', text: prefix }, ...firstUser.content]
+      return
+    }
+    firstUser.content = prefix
+  }
+
+  /** DSH tool schemas → OpenAI `tools`. */
+  toCloudTools(tools: unknown): CloudTool[] {
+    if (!Array.isArray(tools)) return []
+    const out: CloudTool[] = []
+    for (const tool of tools as ToolSchemaLike[]) {
+      if (!tool || typeof tool.name !== 'string' || !tool.name) continue
+      out.push({
+        type: 'function',
+        function: {
+          name: tool.name,
+          ...(typeof tool.description === 'string' ? { description: tool.description } : {}),
+          parameters: tool.parameters && typeof tool.parameters === 'object' ? (tool.parameters as Record<string, unknown>) : { type: 'object', properties: {} },
+        },
+      })
+    }
+    return out
+  }
+
+  /** Renew when the advisory expiry says we are inside the refresh window. */
+  async ensureFreshCredentials(): Promise<CloudCredentials> {
+    const credentials = this.#credentials()
+    this.#lastCredentials = credentials
+    if (!shouldRefresh(credentials)) return credentials
+    try {
+      const result = await this.#refresh(credentials)
+      if (result.ok && result.accessToken && result.accessToken !== credentials.accessToken) {
+        const updated = { ...credentials, accessToken: result.accessToken }
+        this.#lastCredentials = updated
+        return updated
+      }
+    } catch {
+      // Renewal is advisory: a stale timestamp does not mean the call fails
+      // (CLOUD-FACTS §17), so fall through and let the request decide.
+    }
+    return credentials
+  }
+
+  async *stream(options: GenerateOptionsLike): AsyncGenerator<CloudStreamChunk> {
+    const locale = this.#locale
+    let finished = false
+    const finishError = function* (this: void, err: unknown): Generator<CloudStreamChunk> {
+      if (finished) return
+      finished = true
+      const detail = toFailure(err, locale) as DshFailure & { providerCode?: string }
+      if (err instanceof MarvisError && err.code !== CODES.ABORTED) detail.providerCode = err.code
+      const failure = err instanceof MarvisError && err.code === CODES.ABORTED
+        ? { kind: 'aborted' as const, failure: detail }
+        : { kind: 'error' as const, failure: detail }
+      yield { type: 'finish', reason: failure }
+    }
+
+    if (options.signal?.aborted) {
+      yield* finishError(new MarvisError(CODES.ABORTED))
+      return
+    }
+
+    const requestedModel = options.model && options.model.length > 0 ? options.model : CLOUD_DEFAULT_MODEL_ID
+    let model: CloudModel
+    try {
+      model = resolveCloudModel(requestedModel)
+    } catch (err) {
+      yield* finishError(err)
+      return
+    }
+
+    const maxTokens = Math.min(
+      typeof options.maxTokens === 'number' && options.maxTokens > 0 ? options.maxTokens : model.maxTokens,
+      CLOUD_MAX_OUTPUT_TOKENS,
+      model.maxTokens,
+    )
+
+    let credentials: CloudCredentials
+    try {
+      credentials = await this.ensureFreshCredentials()
+    } catch (err) {
+      yield* finishError(err)
+      return
+    }
+
+    const messages = this.toCloudMessages(options)
+    const tools = this.toCloudTools(options.tools)
+    const hasImage = messages.some((m) => Array.isArray(m.content))
+    if (hasImage && !model.vision) {
+      yield* finishError(new MarvisError(CODES.CONFIG, { detail: `model "${model.id}" does not accept images; use HY-Vision-2.0-instruct` }))
+      return
+    }
+
+    let response: Response
+    try {
+      const { headers } = this.#client.prepare(model.id)
+      response = await this.#client.post(
+        {
+          model: model.id,
+          messages,
+          ...(tools.length > 0 ? { tools } : {}),
+          maxTokens,
+          ...(typeof options.temperature === 'number' ? { temperature: options.temperature } : {}),
+          ...(options.signal ? { signal: options.signal } : {}),
+        },
+        headers,
+      )
+    } catch (err) {
+      yield* finishError(err)
+      return
+    }
+
+    let payload: {
+      choices?: Array<{ message?: { content?: string | null; reasoning_content?: string | null; tool_calls?: CloudToolCall[] }; finish_reason?: string | null }>
+      usage?: RawUsage
+    }
+    try {
+      payload = (await response.json()) as typeof payload
+    } catch (err) {
+      yield* finishError(new MarvisError(CODES.EMPTY_RESPONSE, { detail: 'response was not valid JSON', cause: err }))
+      return
+    }
+
+    const choice = payload.choices?.[0]
+    const reasoning = typeof choice?.message?.reasoning_content === 'string' ? choice.message.reasoning_content : ''
+    const text = typeof choice?.message?.content === 'string' ? choice.message.content : ''
+    const toolCalls = Array.isArray(choice?.message?.tool_calls) ? choice.message.tool_calls : []
+
+    if (!text && !reasoning && toolCalls.length === 0) {
+      yield* finishError(new MarvisError(CODES.EMPTY_RESPONSE, { detail: 'response had no content, reasoning or tool calls' }))
+      return
+    }
+
+    let index = 0
+    if (reasoning) {
+      const at = index++
+      yield { type: 'block-start', index: at, blockType: 'reasoning' }
+      yield { type: 'reasoning-delta', index: at, text: reasoning }
+      yield { type: 'block-end', index: at, block: { type: 'reasoning', text: reasoning } }
+    }
+    if (text) {
+      const at = index++
+      yield { type: 'block-start', index: at, blockType: 'text' }
+      yield { type: 'text-delta', index: at, text }
+      yield { type: 'block-end', index: at, block: { type: 'text', text } }
+    }
+    for (const call of toolCalls) {
+      const at = index++
+      const id = typeof call?.id === 'string' && call.id ? call.id : `call_${at}`
+      const name = typeof call?.function?.name === 'string' ? call.function.name : ''
+      const args = typeof call?.function?.arguments === 'string' ? call.function.arguments : ''
+      // The stream invariant requires an open 'tool-call' block around the delta, and
+      // block-end must close the same type it opened (invariant.ts validateDelta).
+      yield { type: 'block-start', index: at, blockType: 'tool-call' }
+      yield { type: 'tool-call-delta', index: at, id, ...(name ? { name } : {}), argumentsDelta: args }
+      yield { type: 'block-end', index: at, block: { type: 'tool-call', id, name, arguments: args } }
+    }
+
+    const usage = toCloudUsage(payload.usage)
+    if (usage) yield { type: 'usage', usage }
+
+    const finishReason = String(choice?.finish_reason ?? '')
+    const reason = toolCalls.length > 0 || finishReason === 'tool_calls'
+      ? { kind: 'tool-calls' as const }
+      : finishReason === 'length'
+        ? { kind: 'max-tokens' as const }
+        : { kind: 'stop' as const }
+    finished = true
+    yield { type: 'finish', reason }
+  }
+}
+
+/** Test helper: the catalogue the adapter advertises. */
+export function cloudModelIds(): string[] {
+  return CLOUD_MODELS.map((model) => model.id)
+}

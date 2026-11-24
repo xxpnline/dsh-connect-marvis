@@ -78,7 +78,7 @@ if (args.includes('--wave')) {
     fail('TARGETS_INVALID')
   }
   if (migrated !== portedCount) fail(`MIGRATED_MISMATCH expected=${portedCount} got=${migrated}`)
-  if (migrated + legacy !== 31 || total !== 31) fail('TARGETS_INVALID')
+  if (migrated + legacy !== map.runtimeTotal || total !== map.runtimeTotal) fail('TARGETS_INVALID')
 
   console.log(`TARGETS wave=${wave} migrated=${migrated} legacy=${legacy} total=${total}`)
   process.exit(0)

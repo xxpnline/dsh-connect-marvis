@@ -86,7 +86,9 @@ if (WAVE_MODE) {
   console.log(`WAVE ${wave} ENTRIES ${nodeNames.length}`)
   console.log(`NODE_MODULES_OK ${moduleCount}/${nodeNames.length}`)
   const runtimeTotal = nodeNames.length + (clientPresent ? 1 : 0)
-  console.log(`RUNTIME_TOTAL ${runtimeTotal}/31`)
+  const expectedTotal = map.runtimeTotal
+  if (runtimeTotal !== expectedTotal) problems.push(`runtime total ${runtimeTotal} != map ${expectedTotal}`)
+  console.log(`RUNTIME_TOTAL ${runtimeTotal}/${expectedTotal}`)
 }
 
 console.log(`ENTRIES_OK ${['index.js', 'bin.js', 'client.js'].filter((n) => existsSync(join(OUT, n))).length}/3`)
