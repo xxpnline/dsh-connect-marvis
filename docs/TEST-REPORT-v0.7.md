@@ -24,9 +24,10 @@ netstat -ano | grep ':9222 .*LISTENING'          → 无输出
 
 命令：`node --test --test-reporter=tap tests/*.test.mjs`
 
-结果：**1436 tests / 1435 pass / 0 fail / 1 skip**（`v07-live/26-full-tests.tap`）。
+结果：**1437 tests / 1436 pass / 0 fail / 1 skip**（`v07-live/26-full-tests.tap`）。
 
-构成：v0.6.0 基线 1236 + v0.7.0 新增 200。新增部分逐文件：
+构成：v0.6.0 基线 1236 + v0.7.0 新增 201（云端 200 + `tests/index.test.mjs` 的 U60）。
+云端部分逐文件：
 
 | 文件 | 用例数 | 覆盖 |
 | --- | --- | --- |
@@ -167,3 +168,8 @@ ratio                                              → 1.0878
 v0.6.0 的 1236 条测试在本轮**一条未删、一条未改断言**（除 `tests/v2-core-index.test.mjs` 的
 X201–X207 因注册次数 3→6 而按 provider id 重写定位方式，`tests/index.test.mjs` 的 U57/U58
 本来就是 6 次）。`pnpm test` 全绿即证明 gateway provider 未被云端 provider 的加入破坏。
+
+本轮新增的 U60 是**回归测试而非新功能**：它钉住 `cloudEnabled: false` 这条文档承诺的开关
+确实生效。修复前 `apply()` 从 `normalizeConfig` 的输出里读该字段，而该字段不在归一化字段表内，
+所以配置开关是空操作、只有环境变量有效——这是"文档承诺了但代码没做到"的真实缺陷，
+在写测试时被发现。
