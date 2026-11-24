@@ -536,6 +536,21 @@ test('V22 fresh=1 bypasses dedupe with force=true and ttlMs=0', async () => {
   assert.deepEqual(calls.slice(1).map((c) => [c.force, c.ttlMs]), [[true, 0], [true, 0], [true, 0]])
 })
 
+// V23 used to `setTimeout(…, 5)` and assume the first request had already reached `getWallet` by
+// then. Under `GATE_SELFTEST_JOBS=8` (eight full suites at once) 5ms is not a promise the scheduler
+// keeps: the reset then fired before the task was registered, the second request deduped onto the
+// first, and `calls` came out 1 instead of 2 — a red baseline in the attack matrix that had nothing
+// to do with the attack. Waiting for the observable event is deterministic and strictly stronger
+// than waiting for a fixed number of milliseconds; a broken implementation now fails instead of
+// racing.
+async function waitFor(predicate, what, timeoutMs = 5_000) {
+  const started = Date.now()
+  while (!predicate()) {
+    if (Date.now() - started > timeoutMs) throw new Error(`timed out waiting for ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 1))
+  }
+}
+
 test('V23 resetSummaryInflight clears a deliberately abandoned in-flight read', async () => {
   let calls = 0
   let release
@@ -546,10 +561,10 @@ test('V23 resetSummaryInflight clears a deliberately abandoned in-flight read', 
     },
   })
   const first = get(routes[I.summary], '/marvis/summary')
-  await new Promise((resolve) => setTimeout(resolve, 5))
+  await waitFor(() => calls === 1, 'the first wallet read to start')
   resetSummaryInflight()
   const second = get(routes[I.summary], '/marvis/summary')
-  await new Promise((resolve) => setTimeout(resolve, 5))
+  await waitFor(() => calls === 2, 'the reset to allow a second wallet read')
   release()
   await Promise.all([first, second])
   assert.equal(calls, 2, 'reset must drop the stale task so a new read can start')

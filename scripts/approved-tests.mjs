@@ -110,7 +110,7 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'v2-core-wallet.test.mjs', sha256: '3315c88c1c31fbcbf5c59bc1ea67a66b2dbec006a25499caf0955750b8ebb97a' },
   { name: 'v2-routes-order.test.mjs', sha256: '461b4418304f4345ea11fea79dbde253c7b387f21a71c1634f4f00ea5752bb81' },
   { name: 'v2-routes-security.test.mjs', sha256: 'ed3c0f3b2fb84aeec99cd8250658e9467668ee7f097e2c4649a4cbbe0609db55' },
-  { name: 'v2-routes-validation.test.mjs', sha256: '9cc2644977533c73c95b39973edc6c3781034491aa3e26b6e700e04d39cccc43' },
+  { name: 'v2-routes-validation.test.mjs', sha256: '48d83dfa90a87a1f36bef6be0847e74ea5d049316280f3a1c5de9a70ed659943' },
   { name: 'wallet.test.mjs', sha256: '6e8778e8768a1d511c57224a1bc16564876c0cd137a247d26294f59bce7dc8d0' },
   { name: 'web-routes.test.mjs', sha256: 'dc8f9d91a25f0e815735eb663b672d683e7d1878a8edc14902d557dee45ae699' },
 ])
