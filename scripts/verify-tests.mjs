@@ -42,7 +42,8 @@
  *   node scripts/verify-tests.mjs --quiet    # only print the verdict line
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, relative, resolve, sep } from 'node:path'
 
 import {
@@ -62,11 +63,12 @@ const quiet = process.argv.includes('--quiet')
  * Minimum passing tests for v0.7.1. v0.7.0 shipped 1436 passing; v0.7.1 added the budget/ledger
  * tests (1439), then the lock tests: D122/D123 for the Windows EPERM contention (1441), D124/D125
  * for the tri-state staleness (1443), D126 for the identity check (1444), D127 for the spin budget
- * (1445), and D128/D129 for the two loop deadlines (1447). Never lower this to make a deletion
- * pass — add tests instead. It must equal `ANCHOR_MIN_PASS` in `scripts/approved-tests.mjs`; the
- * pair is the anchor.
+ * (1445), and D128/D129 for the two loop deadlines (1447), D130 for the default deadline (1448),
+ * and D131/D132 for holder liveness and release identity (1450). Never lower this to make a
+ * deletion pass — add tests instead. It must equal `ANCHOR_MIN_PASS` in `scripts/approved-tests.mjs`;
+ * the pair is the anchor.
  */
-const APPROVED_MIN_PASS = 1447
+const APPROVED_MIN_PASS = 1450
 
 /** Minimum number of test FILES. Must equal `ANCHOR_MIN_TEST_FILES`. */
 const APPROVED_MIN_TEST_FILES = 59
@@ -153,51 +155,68 @@ if (onDisk.length < APPROVED_MIN_TEST_FILES) {
   fail(`only ${onDisk.length} test files, expected at least ${APPROVED_MIN_TEST_FILES} (a test file was deleted)`)
 }
 
-// ---- 3. run the suite for real ---------------------------------------------
+// ---- 3. this gate judges exactly one tree -----------------------------------
+// Round 7 showed why "derive the expected output dir from the environment alone" was still a lever:
+// `MARVIS_WAVE` is a plain environment variable, so an attacker who could set it could point this
+// gate at a forged `.v2-out/w2` staged from a healthy `lib`, hollow the real `lib`, and stay green
+// — the same forgery as Q, with the environment supplying the missing half instead of the manifest.
+// An input an attacker can choose is not an expectation, so the expectation here is the constant
+// `lib`, the promoted tree, the bytes that ship.
+//
+// This check runs FIRST, before the shadow refresh below. When it sat after the refresh,
+// `MARVIS_WAVE=w2` happened to die in the generator with `TARGET_STALE` instead — red, but for a
+// reason that only exists because `.v2-out/w2` is incomplete on this machine. No-op the generator
+// and the old ordering would have judged whatever tree the environment named. A refusal that
+// depends on another file failing first is not a refusal.
+//
+// Wave-time runs are a development convenience and they use `pnpm test`, whose `pretest` reads
+// `MARVIS_WAVE`; this gate is the release gate and it judges exactly one tree.
+const requestedWave = process.env.MARVIS_WAVE
+if (requestedWave !== undefined && requestedWave !== 'lib') {
+  fail(
+    `MARVIS_WAVE=${JSON.stringify(requestedWave)} but this gate only judges the promoted lib, the tree that ships ` +
+      '(wave-time runs use `pnpm test`, not `pnpm verify:tests`)',
+  )
+}
+const expectedOut = 'lib'
+
+// ---- 4. run the suite for real ---------------------------------------------
 // Refresh the shadow targets first, exactly like `pretest` does. Without this the suite would test
 // whatever `.v2-test` happened to hold from the previous run, which is the "green against stale
 // artefacts" failure mode this project has hit before.
 try {
-  execFileSync(process.execPath, ['scripts/build-test-shadow.mjs', '--from-env'], { cwd: ROOT, stdio: 'pipe' })
+  execFileSync(process.execPath, ['scripts/build-test-shadow.mjs', '--from-env'], {
+    cwd: ROOT,
+    stdio: 'pipe',
+    // Pin it rather than inheriting: the refusal above already guarantees this is `lib`, and an
+    // explicit value means the refresh cannot disagree with the tree this gate is about to judge.
+    env: { ...process.env, MARVIS_WAVE: 'lib' },
+  })
 } catch (err) {
   fail(`could not refresh the test shadow: ${err.message}`)
 }
 
-// ---- 3b. the shims point where THIS gate says, not where the generator says --
-// Review round 5 (§D.2 `d2-stale`) found a false green one level deeper: rewrite the 38 forwarding
-// shims to re-export from a pristine copy of `lib`, then make `build-test-shadow.mjs` a no-op so it
-// will not overwrite them. The suite then runs against healthy code while the real `lib` is hollow,
-// and `TEST_GATE` says OK. Two edits, but nobody was looking at the shims at all.
+// The failure mode this section exists for: rewrite the 38 forwarding shims to re-export from a
+// pristine copy of the code, then make `build-test-shadow.mjs` a no-op so it will not overwrite
+// them. The suite then runs against healthy code while the real `lib` is hollow, and `TEST_GATE`
+// says OK. Two edits, but nobody was looking at the shims at all.
 //
-// The first fix derived the required spec from the manifest's `out` dir and only checked that `out`
-// was one of the legal build directories — which round 6 broke in one further step: keep `out`
-// inside the whitelist (`.v2-out/cutover` is legal), copy the healthy `lib` there, no-op the
-// generator, rewrite the shims to the copy, and hollow the real `lib`. Six green gates, dead code.
-// The whitelist constrained a directory NAME; it did not say "the shadow must read the tree that
-// ships". `manifest.out` is a generated artifact, and the generator is the very file an attacker
-// no-ops — deriving the expectation from it is self-certification.
-//
-// So the expectation is now derived HERE, from the environment alone, and the manifest is only
-// allowed to agree with it:
-//   · no MARVIS_WAVE → `lib`, the promoted tree, which is what `pnpm check` (and therefore any
-//     reviewer following the documented command) runs. This is the only case that matters for a
-//     release: the suite must execute the bytes that ship.
-//   · MARVIS_WAVE=<wave> → `.v2-out/<wave>`, the same rule `build-test-shadow.mjs` applies, so
-//     wave-time runs keep working. Two independent copies of the rule means a consistent forgery
-//     has to edit both, which is a visible diff rather than a silent redirect.
-const VALID_WAVES = ['lib', 'b0', 'w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'v2', 'v3', 'cutover']
-const requestedWave = process.env.MARVIS_WAVE
-if (requestedWave !== undefined && !VALID_WAVES.includes(requestedWave)) {
-  fail(`MARVIS_WAVE is not a legal wave: ${JSON.stringify(requestedWave)}`)
-}
-const expectedOut = requestedWave === undefined || requestedWave === 'lib' ? 'lib' : `.v2-out/${requestedWave}`
+// Two more rounds of the same idea, each one level deeper:
+//   · round 6 — keep `manifest.out` inside the directory whitelist (`.v2-out/cutover` is legal),
+//     stage a healthy twin there, rewrite the shims to it, hollow the real `lib`. The whitelist
+//     constrained a directory NAME; it did not say "the shadow must read the tree that ships".
+//     `manifest.out` is itself generated by the file the attacker no-ops, so trusting it certified
+//     itself.
+//   · round 7 — the same forgery with the environment supplying the direction to aim in, which the
+//     refusal at the top of this file now nails down: `expectedOut` is the constant `lib`, and the
+//     shim check below verifies every module of that tree against it.
 try {
   const manifest = JSON.parse(readFileSync(join(ROOT, '.v2-test', 'manifest.json'), 'utf8'))
   const shimDir = join(ROOT, '.v2-test', 'targets')
   if (manifest.out !== expectedOut) {
     fail(
       `the test shadow points at ${JSON.stringify(manifest.out)} but this gate requires ${JSON.stringify(expectedOut)} ` +
-        `(no MARVIS_WAVE means the promoted lib; a wave run must say so in the environment)`,
+        '(the promoted lib is the tree that ships; wave-time runs use `pnpm test`)',
     )
   }
   // The list of modules is taken from the tree that ships, not from the manifest. Round 6 also
@@ -248,6 +267,37 @@ try {
   fail(`could not verify the test shims: ${err.message}`)
 }
 
+/**
+ * Run the suite with the state directory redirected.
+ *
+ * The suite does write real state: several `createWebRoutes({...})` calls omit `home`, so
+ * `appendActivity` falls back to the host home and appends to `~/.dsh/marvis/activity.jsonl`.
+ * Under `GATE_SELFTEST_JOBS=8` eight copies then contend for one file, which shows up as a
+ * flaky gate and, worse, edits the machine that is being measured. Isolate before the first
+ * call — a note in a comment does not isolate anything.
+ */
+const suiteEnv = (() => {
+  const work = mkdtempSync(join(tmpdir(), 'marvis-suite-'))
+  return {
+    // Only DSH_HOME, never MARVIS_STATE_DIR: MARVIS_STATE_DIR is the top of the precedence
+    // chain, so setting it would override the per-test `home` directories the suite creates and
+    // make independent tests share one state file (that broke A09/A10/A12 when I tried it).
+    // DSH_HOME is only the fallback for the code paths that pass no home at all — the ones that
+    // used to append to the real `~/.dsh/marvis/activity.jsonl`.
+    env: {
+      ...process.env,
+      DSH_HOME: join(work, 'home'),
+    },
+    cleanup: () => {
+      try {
+        rmSync(work, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 })
+      } catch {
+        /* a leftover temp dir is not a gate failure */
+      }
+    },
+  }
+})()
+
 let tap
 try {
   // Pass the file list explicitly instead of `tests/*.test.mjs` + shell:true: on Windows the shell
@@ -258,12 +308,15 @@ try {
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
     stdio: ['ignore', 'pipe', 'pipe'],
+    env: suiteEnv.env,
   })
 } catch (err) {
   // A non-zero exit means at least one test failed; keep the TAP output for the parse below.
   tap = `${err.stdout ?? ''}`
   if (!tap) fail(`the suite could not run: ${err.message}`)
 }
+
+suiteEnv.cleanup()
 
 const number = (label) => {
   const match = tap.match(new RegExp(`^# ${label} (\\d+)$`, 'm'))

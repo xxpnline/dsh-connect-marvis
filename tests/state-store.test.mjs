@@ -82,12 +82,14 @@ function spyFs(overrides = {}) {
 }
 
 // S01: two OS processes, 50 increments each, lose nothing and leave no temp files.
+// The deadline is passed explicitly (60 s) so this test measures serialization, not how fast the
+// machine scheduled the two children; the 5 s default is exercised by S04 and D123/D128/D129.
 test('S01 cross-process increments are serialized (100 of 100, no tmp leftovers)', async () => {
   const dir = tempDir('s01')
   const file = join(dir, 'counter.json')
   await Promise.all([
-    execFileAsync(process.execPath, [fixture, file, '50']),
-    execFileAsync(process.execPath, [fixture, file, '50']),
+    execFileAsync(process.execPath, [fixture, file, '50', '60000']),
+    execFileAsync(process.execPath, [fixture, file, '50', '60000']),
   ])
   const state = JSON.parse(readFileSync(file, 'utf8'))
   assert.equal(state.count, 100)

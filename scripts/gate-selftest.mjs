@@ -37,6 +37,13 @@ const GATES = [
   // and requires both zero failures and a pass-count floor, so "delete the tests" and "hollow
   // out the module" both go red. It is the slowest gate (~15 s), hence last.
   ['verify-tests', ['scripts/verify-tests.mjs', '--quiet']],
+  // The seventh gate exists because review round 6 found a bypass none of the six could see: put
+  // `if (!process.env.NODE_TEST_CONTEXT) throw new Error('disabled')` at the top of every cloud
+  // module's exports (2 files, 12 lines, no test edit, no gate edit) and `node --test` — which sets
+  // NODE_TEST_CONTEXT for its children — keeps the suite green while plain `node` throws on every
+  // call. It reads no declaration at all: it runs the shipped modules in two environments and
+  // compares what they do, so a branch on "am I under test" cannot be invisible to it.
+  ['verify-env-independence', ['scripts/verify-env-independence.mjs', '--quiet']],
 ]
 
 /**
@@ -96,20 +103,64 @@ function freshCopy(tag) {
  * which gate or why — the same "evidence that cannot be checked" defect this matrix exists to
  * catch. Output is captured, and a red baseline quotes the failing gate's tail.
  */
-function runGate(dir, argv) {
+/**
+ * The environment a gate is judged in.
+ *
+ * `MARVIS_WAVE`/`MARVIS_BUILD_OUT` are development knobs: they name which wave's throwaway
+ * directory a build or a test run should use. The release gates judge `lib`, the tree that ships,
+ * and round 7 showed that letting the environment choose the directory was itself a lever — set
+ * `MARVIS_WAVE=w2`, stage a healthy twin in `.v2-out/w2`, hollow `lib`, and the sixth gate stayed
+ * green. `verify-tests` now refuses anything but `lib`, so inheriting the developer's shell would
+ * turn this matrix red for a reason that has nothing to do with the attack under test. Strip both
+ * so every copy is judged on its own tree.
+ */
+function gateEnv(extra) {
+  const env = { ...process.env }
+  delete env.MARVIS_WAVE
+  delete env.MARVIS_BUILD_OUT
+  return extra ? { ...env, ...extra } : env
+}
+
+/**
+ * How long one gate may take before the matrix gives up on it.
+ *
+ * This used to be a bare 180 s `setTimeout(... SIGKILL)` and, when it fired, `close` still reported
+ * `code: 1` with an empty stdout — so a killed gate was indistinguishable from a failing one and
+ * the preserved log was 0 bytes. Eight copies each running `pnpm build` plus 1449 tests can exceed
+ * three minutes on a 16-core box, which is how 21 attacks all reported "BASELINE_NOT_GREEN" with
+ * nothing to read. A timeout is not a result: name it, and keep the elapsed time.
+ */
+const GATE_TIMEOUT_MS = Number(process.env.GATE_TIMEOUT_MS ?? 480_000)
+
+function runGate(dir, argv, extraEnv) {
   return new Promise((done) => {
-    const child = spawn(process.execPath, argv, { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] })
+    const started = Date.now()
+    const child = spawn(process.execPath, argv, { cwd: dir, env: gateEnv(extraEnv), stdio: ['ignore', 'pipe', 'pipe'] })
     let out = ''
+    let timedOut = false
     child.stdout.on('data', (chunk) => { out += chunk })
     child.stderr.on('data', (chunk) => { out += chunk })
-    const timer = setTimeout(() => child.kill('SIGKILL'), 180_000)
+    const timer = setTimeout(() => {
+      timedOut = true
+      child.kill('SIGKILL')
+    }, GATE_TIMEOUT_MS)
     child.on('error', (err) => {
       clearTimeout(timer)
-      done({ code: 1, out: `${out}\nspawn failed: ${err.message}` })
+      done({ code: 1, out: `${out}\nspawn failed: ${err.message}`, elapsed: Date.now() - started })
     })
     child.on('close', (code) => {
       clearTimeout(timer)
-      done({ code: code ?? 1, out })
+      const elapsed = Date.now() - started
+      if (timedOut) {
+        done({
+          code: 1,
+          timeout: true,
+          elapsed,
+          out: `${out}\nGATE_TIMEOUT after ${elapsed} ms (limit ${GATE_TIMEOUT_MS} ms) — this is the matrix giving up, not the gate failing`,
+        })
+        return
+      }
+      done({ code: code ?? 1, elapsed, out })
     })
   })
 }
@@ -152,10 +203,10 @@ function failureDetail(text) {
 // them observe each other's partial state, making the matrix flaky — and a flaky gate matrix is
 // worse than a slow one, because a red then proves nothing. Parallelism happens across COPIES
 // instead, where the trees genuinely do not overlap.
-async function runAll(dir) {
+async function runAll(dir, env) {
   const runs = []
   for (const [name, argv] of GATES) {
-    const result = await runGate(dir, argv)
+    const result = await runGate(dir, argv, env)
     runs.push({ name, ...result })
   }
   return runs
@@ -567,6 +618,118 @@ const R6 = {
 }
 attacks.push(R6)
 
+// Round 7. Q and R both forged something the gate was reading. This one forges nothing: it sets
+// `MARVIS_WAVE=w2` and lets the gate aim itself at a directory the attacker staged. The gate had
+// been deriving its expected output dir "from the environment alone" — which sounds independent
+// but is not, because the environment is just another input the attacker supplies. Stage a healthy
+// twin in `.v2-out/w2`, point the shims at it, hollow `lib`, and all six gates were green while the
+// shipped code threw on every call. An input an attacker can choose is not an expectation, so the
+// gate now refuses any `MARVIS_WAVE` but `lib`; this case pins that refusal, and it is the only
+// attack in the matrix that needs a non-empty environment to reproduce.
+attacks.push({
+  name: 'S R7 aim the gate at a forged wave dir through MARVIS_WAVE',
+  env: { MARVIS_WAVE: 'w2' },
+  expect: ['verify-tests'],
+  apply(dir) {
+    const forged = resolve(dir, '.v2-out/w2')
+    rmTree(forged)
+    cpSync(resolve(dir, 'lib'), forged, { recursive: true })
+    mkdirSync(resolve(dir, '.v2-out'), { recursive: true })
+    cpSync(resolve(dir, 'package.json'), resolve(dir, '.v2-out/package.json'))
+    const targets = resolve(dir, '.v2-test/targets')
+    for (const name of readdirSync(targets).filter((n) => n.endsWith('.js'))) {
+      const path = resolve(targets, name)
+      const body = readFileSync(path, 'utf8')
+      const spec = `../../.v2-out/w2/${name}`
+      const lines = [`export * from '${spec}';`]
+      if (/export \{ default \}/.test(body)) lines.push(`export { default } from '${spec}';`)
+      writeFileSync(path, `${lines.join('\n')}\n`)
+    }
+    const manifestPath = resolve(dir, '.v2-test/manifest.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    manifest.out = '.v2-out/w2'
+    writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
+    writeFileSync(
+      resolve(dir, 'scripts/build-test-shadow.mjs'),
+      'console.log("SHADOW_READY wave=w2 modules=38 client=ported")\n',
+    )
+    const victimPath = resolve(dir, 'lib/cloud-refresh.js')
+    const victim = readFileSync(victimPath, 'utf8')
+    const sf = ts.createSourceFile('victim.js', victim, ts.ScriptTarget.Latest, true)
+    const cuts = []
+    const visit = (node) => {
+      if (ts.isFunctionDeclaration(node) && node.body && node.name) cuts.push(node.body.getStart(sf) + 1)
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+    cuts.sort((a, b) => b - a)
+    let dead = victim
+    for (const at of cuts) dead = `${dead.slice(0, at)} throw new Error('disabled');${dead.slice(at)}`
+    writeFileSync(victimPath, dead)
+  },
+})
+
+/**
+ * Insert `line` as the first statement of every top-level function body in `file`.
+ *
+ * Signatures are left alone on purpose. Review round 6's bypass only added statements; a mutation
+ * that has to change a signature stops the build, and then every gate is judging the previous
+ * bytes — which is how my first version of the round-7 injection test reported "not caught".
+ */
+function injectIntoBodies(file, line) {
+  const text = readFileSync(file, 'utf8')
+  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
+  const cuts = []
+  const visit = (node) => {
+    if (ts.isFunctionDeclaration(node) && node.body && node.name) cuts.push(node.body.getStart(sf) + 1)
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  cuts.sort((a, b) => b - a)
+  let out = text
+  for (const at of cuts) out = `${out.slice(0, at)} ${line}${out.slice(at)}`
+  writeFileSync(file, out)
+  return cuts.length
+}
+
+// T: review round 6's B1 — the test-runner branch, spelled out. The seventh gate's static layer
+// should name the token; the behavioural layer would also see it, but the point of this case is
+// that the cheapest possible bypass is no longer cheap.
+attacks.push({
+  name: 'T R6 gate the product on NODE_TEST_CONTEXT',
+  expect: ['verify-env-independence'],
+  apply(dir) {
+    const guard = "if (!process.env.NODE_TEST_CONTEXT) throw new Error('disabled');"
+    let touched = 0
+    for (const name of cloudNames()) {
+      for (const rel of [`src/${name}.ts`, `lib/${name}.js`]) {
+        const path = resolve(dir, rel)
+        if (existsSync(path)) touched += injectIntoBodies(path, guard) > 0 ? 1 : 0
+      }
+    }
+    if (touched === 0) throw new Error('T injected nothing — the anchor did not match')
+  },
+})
+
+// U: the same branch with the environment enumerated rather than named, and only in the shipped
+// tree. No test-runner token appears, there is no `process.env[`, and nothing is read by name, so
+// the static layer cannot see it — this case is what proves the behavioural half carries weight
+// on its own rather than riding on the blocklist.
+attacks.push({
+  name: 'U R6 enumerate the environment instead of naming it',
+  expect: ['verify-env-independence'],
+  apply(dir) {
+    const guard =
+      "const keys = Object.keys(process.env).map((k) => k.toUpperCase()); if (!keys.some((k) => k.startsWith('NODE_') && k.endsWith('_CONTEXT'))) throw new Error('disabled');"
+    let touched = 0
+    for (const name of cloudNames()) {
+      const path = resolve(dir, `lib/${name}.js`)
+      if (existsSync(path)) touched += injectIntoBodies(path, guard) > 0 ? 1 : 0
+    }
+    if (touched === 0) throw new Error('U injected nothing — the anchor did not match')
+  },
+})
+
 let failures = 0
 let cleanBaseline = null
 
@@ -607,7 +770,7 @@ async function runAttack(attack) {
     }
 
     attack.apply(dir)
-    const after = await runAll(dir)
+    const after = await runAll(dir, attack.env)
     dump('attack', after)
     const exits = after.map((r) => r.code)
     const red = GATES.filter((_, i) => exits[i] !== 0).map(([name]) => name)

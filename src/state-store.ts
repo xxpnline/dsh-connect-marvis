@@ -214,10 +214,30 @@ interface LockIsStaleDeps {
  */
 type LockVerdict = 'stale' | 'live' | 'gone' | 'unknown'
 
+/**
+ * The identity a lock holder writes into its own lock file.
+ *
+ * Without it, releasing a lock is "unlink(lockPath)", which deletes whatever happens to be at
+ * that path, including a lock another process created after reclaiming ours as stale. That is a
+ * lost update with no error and no warning: a third writer walks straight into a critical
+ * section the second one still occupies. Measured here as 18 of 20 concurrent increments.
+ *
+ * "token" is random per acquisition, so identity is exact rather than "same pid, same mtime".
+ */
+interface LockIdentity {
+  pid: number
+  at: number
+  token: string
+}
+
 interface LockObservation {
   verdict: LockVerdict
   /** Present for 'stale' and 'live': the identity of the file the verdict was derived from. */
   stat?: { ino: number; mtimeMs: number }
+  /** The holder token written inside the file, when it could be read. */
+  token?: string
+  /** The pid the holder wrote into the file, when it could be read. */
+  pid?: number
 }
 
 function observeLock(lockPath: string, { now, staleMs, fs }: LockIsStaleDeps): LockObservation {
@@ -232,7 +252,38 @@ function observeLock(lockPath: string, { now, staleMs, fs }: LockIsStaleDeps): L
     // touched by a live holder. Guessing "stale" here is what let two writers in.
     return { verdict: 'unknown' }
   }
-  return { verdict: now() - stat.mtimeMs > staleMs ? 'stale' : 'live', stat }
+  let token: string | undefined
+  let pid: number | undefined
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(lockPath, 'utf8'))
+    if (isRecord(parsed) && typeof parsed.token === 'string') token = parsed.token
+    if (isRecord(parsed) && typeof parsed.pid === 'number') pid = parsed.pid
+  } catch {
+    // A lock written by an older build has no token; that only makes the reclaim path stricter.
+  }
+  return { verdict: now() - stat.mtimeMs > staleMs ? 'stale' : 'live', stat, token, pid }
+}
+
+/**
+ * Is the process that wrote this lock still running?
+ *
+ * "staleMs" alone cannot decide that a lock is abandoned: a critical section can legitimately
+ * outlive it (fsync on a busy Windows machine, a large usage file, a paused process). Reclaiming
+ * such a lock hands the section to a second writer while the first is still inside, which is a
+ * silent lost update: measured 19 of 20 increments when a 35 s section outlived a 30 s deadline.
+ *
+ * true when the holder is provably gone (ESRCH), false when it is alive, undefined when the
+ * answer cannot be determined (a pid now belonging to someone else, a permission error).
+ */
+function holderIsGone(pid: number): boolean | undefined {
+  if (!Number.isInteger(pid) || pid <= 0) return undefined
+  try {
+    process.kill(pid, 0)
+    return false
+  } catch (err) {
+    if (isRecord(err) && err.code === 'ESRCH') return true
+    return undefined
+  }
 }
 
 interface LockOptions extends ReadWriteOptions {
@@ -258,13 +309,18 @@ export async function withStateLock<T>(lockPath: string, fn: () => T | Promise<T
   fs.mkdirSync(dirname(lockPath), { recursive: true })
   const startedAt = now()
   let attempts = 0
+  // This acquisition owns the lock only if the file at that path still carries this token. The
+  // release path below compares it before unlinking; without that comparison A finishing can
+  // delete the lock B created after reclaiming A as stale, and C then enters alongside B.
+  const token = randomBytes(8).toString('hex')
   for (;;) {
     let fd: number | null = null
     let acquired = false
     try {
       fd = fs.openSync(lockPath, 'wx', 0o600)
       try {
-        fs.writeSync(fd, JSON.stringify({ pid: process.pid, at: now() }))
+        const identity: LockIdentity = { pid: process.pid, at: now(), token }
+        fs.writeSync(fd, JSON.stringify(identity))
       } finally {
         fs.closeSync(fd)
         fd = null
@@ -293,7 +349,13 @@ export async function withStateLock<T>(lockPath: string, fn: () => T | Promise<T
         // the holder is mid-unlink: the lock is not stale, it is leaving. Wait for it.
         if (err.code === 'EEXIST') {
           const observed = observeLock(lockPath, { now, staleMs, fs })
-          if (observed.verdict === 'stale' && observed.stat) {
+          // A stale mtime is necessary but not sufficient. The holder may be alive and simply
+          // slow (a 35 s section against a 30 s deadline is the case that produced 19 of 20
+          // increments). Reclaim only when the writer is provably dead; an unreadable or
+          // reused pid is not proof, so it waits.
+          const holderGone =
+            observed.verdict === 'stale' && observed.pid !== undefined ? holderIsGone(observed.pid) : undefined
+          if (observed.verdict === 'stale' && observed.stat && holderGone === true) {
             // Reclaim, but only if the file is still the one that was judged stale. Between the
             // stat and the unlink another process may have reclaimed it and created a fresh lock;
             // deleting that one would put two writers inside the critical section.
@@ -346,10 +408,30 @@ export async function withStateLock<T>(lockPath: string, fn: () => T | Promise<T
       try {
         return await fn()
       } finally {
+        // Remove the lock only if it is still the one this acquisition created.
+        //
+        // `unlink(lockPath)` deletes whatever is at that path right now. If the caller held the
+        // lock past staleMs, another writer may have judged it abandoned, replaced it, and be
+        // inside the section; blind unlink then lets a third writer in beside it. Reading the
+        // token back is the only way to tell "my lock" from "a lock at my path".
+        //
+        // A failed read is not proof of ownership either: it means "cannot tell". The two mistakes
+        // are not equally bad — leaving our own lock behind costs the next writer one visible
+        // STATE_LOCK_TIMEOUT, while deleting a stranger's lock costs a silent lost update. So an
+        // unreadable file is treated as not ours.
+        let ours = false
         try {
-          fs.unlinkSync(lockPath)
+          const identity: unknown = JSON.parse(fs.readFileSync(lockPath, 'utf8'))
+          ours = isRecord(identity) && identity.token === token
         } catch {
-          /* already gone */
+          /* cannot tell whose lock this is; do not delete it */
+        }
+        if (ours) {
+          try {
+            fs.unlinkSync(lockPath)
+          } catch {
+            /* already gone */
+          }
         }
       }
     }

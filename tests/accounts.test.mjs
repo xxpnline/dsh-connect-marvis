@@ -16,6 +16,7 @@ import { MarvisAdapter, resetConversationCache } from '../.v2-test/targets/adapt
 import { normalizeConfig } from '../.v2-test/targets/config.js'
 import { CODES, MarvisError } from '../.v2-test/targets/errors.js'
 import { flatten } from '../.v2-test/targets/flatten.js'
+import { DEFAULT_BENCH_RATE_LIMIT_MS as RATE_LIMIT_BENCH_MS } from '../.v2-test/targets/pool.js'
 import { createStreamMapper } from '../.v2-test/targets/stream-map.js'
 
 const GOOD_TOKEN = 'mock-token-accounts-0001'
@@ -213,6 +214,7 @@ test('A06 AUTH rotates exactly once, benches the bad account and answers', async
   const adapter = new MarvisAdapter({ config: makeConfig(dir, { failoverOnAuth: true }), home: dir, locale: 'en', deps })
   const before = Date.now()
   const chunks = await collect(adapter.stream(streamOptions()))
+  const after = Date.now()
 
   assert.equal(chunks.at(-1).reason.kind, 'stop')
   assert.deepEqual(healthCalls, [BAD_TOKEN, GOOD_TOKEN])
@@ -221,8 +223,13 @@ test('A06 AUTH rotates exactly once, benches the bad account and answers', async
   assert.equal(store.active().id, good.id)
   const benched = store.list({ mask: false }).find((entry) => entry.id === bad.id)
   assert.equal(benched.lastError.code, CODES.AUTH)
-  assert.ok(benched.benchedUntil - before >= AUTH_BENCH_MS - 5000)
-  assert.ok(benched.benchedUntil - before <= AUTH_BENCH_MS + 5000)
+  // Bracketed, not banded: the bench happens somewhere inside [before, after], so
+  //   benchedUntil - before >= AUTH_BENCH_MS  and  benchedUntil - after <= AUTH_BENCH_MS
+  // together pin the window to exactly AUTH_BENCH_MS no matter how long this test itself takes.
+  // A "+/- 5000ms" band was here before and it failed at 18.6s of test duration under load: the
+  // assertion was measuring the machine, not the bench.
+  assert.ok(benched.benchedUntil - before >= AUTH_BENCH_MS)
+  assert.ok(benched.benchedUntil - after <= AUTH_BENCH_MS)
 })
 
 test('A07 QUOTA does not rotate when failoverOnQuota is false (v0.5 policy can opt out)', async () => {
@@ -347,14 +354,19 @@ test('A10 a preflight 429 rotates when the policy allows it', async () => {
     },
   })
   const adapter = new MarvisAdapter({ config: makeConfig(dir, { failoverOnRateLimit: true }), home: dir, locale: 'en', deps })
+  const before = Date.now()
   const chunks = await collect(adapter.stream(streamOptions()))
+  const after = Date.now()
 
   assert.equal(chunks.at(-1).reason.kind, 'stop')
   assert.deepEqual(healthCalls, [GOOD_TOKEN, 'mock-token-accounts-clear'])
   assert.equal(store.active().id, clear.id)
   const benched = store.list({ mask: false }).find((entry) => entry.id === throttled.id)
   assert.equal(benched.lastError.code, CODES.RATE_LIMITED)
-  assert.ok(benched.benchedUntil > Date.now(), 'the throttled account sits out')
+  // Bracketed like A06: the bench lands inside [before, after], so >= before and <= after pin the
+  // five-minute window without ever depending on how long this test itself took.
+  assert.ok(benched.benchedUntil - before >= RATE_LIMIT_BENCH_MS, `the throttled account sits out ${benched.benchedUntil - before}ms, expected about ${RATE_LIMIT_BENCH_MS}ms`)
+  assert.ok(benched.benchedUntil - after <= RATE_LIMIT_BENCH_MS, `the throttled account sits out ${benched.benchedUntil - after}ms measured from the call returning, expected about ${RATE_LIMIT_BENCH_MS}ms`)
 })
 
 test('A11 autoSwitch=false restores the v0.2 behaviour: no rotation at all', async () => {
