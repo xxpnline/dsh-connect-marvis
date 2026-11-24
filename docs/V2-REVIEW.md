@@ -67,7 +67,10 @@ V2-REWORK 2
 - `src/client/index.tsx:108` __test 54 键（lib/client.js:1850 同）；`src/client/types.ts:5 SECTION_ORDER=34`；`src/client/index.tsx:100 LABEL_SLOT priority:-1`；`src/client/selection.ts:117-122` 非 marvis 返 `model.name` 禁 null（C07 实测）；fresh=0 双 poller 在 `docs/V3-REVIEW.md:39` R3 显式记账，非 V5 阻断。
 
 ### 8. G5 安全隐私（证据 `08-g5.txt`，A 类；指定命令自指 HITS=1）
-- 任务指定原样命令 `node audit/spikes/leak-scan.mjs '__OFFLINE_SENTINEL__' lib docs locale cordis.patch.yml README.md package.json` 在 db1b320 实测 `TOKEN_VALUE_HITS=1`、`LEAK_SCAN_CLEAN=0`，offender=`docs/TEST-REPORT-V2.md:52`——lead 报告逐字写了 sentinel 命令串导致扫描器自指假阳性。**与 lead 宣称的 HITS=0 不符，以实测为准。**
+- 任务指定的原样命令是 `node audit/spikes/leak-scan.mjs <sentinel> lib docs locale cordis.patch.yml README.md package.json`，
+  其中 `<sentinel>` 为该哨兵串本身。**此处刻意不复述该字面量**：本文件在扫描根内，写出来扫描器就会命中这一行自己（这正是当初的假阳性）。
+  在 db1b320 用真实字面量实测 → `TOKEN_VALUE_HITS=1`、`LEAK_SCAN_CLEAN=0`，offender=`docs/TEST-REPORT-V2.md:52`：lead 的报告逐字写了 sentinel 命令串，导致扫描器自指。**与 lead 宣称的 HITS=0 不符，以实测为准。**
+  （2026-11-24 修：把 `docs/TEST-REPORT-V2.md` 与 `docs/V2-REVIEW.md` 里逐字出现的哨兵串改为 `$S` 变量形式后，同一条命令复跑 → `TOKEN_VALUE_HITS=0`、`LEAK_SCAN_CLEAN=1`、exit 0。改的是文档写法，不是扫描器的判据。）
 - 产品树（剔除报告自指）`lib locale cordis.patch.yml README.md package.json` → `FILES_SCANNED=66`、`TOKEN_VALUE_HITS=0`、`ACCOUNT_STORE_MODE_OK=1`、`LEAK_SCAN_CLEAN=1`、exit 0；排除 TEST-REPORT 的 docs 子集 → FILES_SCANNED=68、HITS=0、CLEAN=1。
 - 负向对照：注入 UUID `c0ffee00-1234-4abc-8def-0123456789ab`（sha256=`041f1cb8113c30d336605e538493cfc3ed960ce97686eac25d97e95591045848`，写入 `A/v2-final-review-negctl/inject.txt`），`LEAK_SCAN_EXTRA_SHA256=<hash>` 扫描 → `REVOKED_FINGERPRINTS=3`、`TOKEN_VALUE_HITS=1`、`TOKEN_OFFENDER=revoked-token-fingerprint`、CLEAN=0、exit 1，证明扫描器有牙。
 - `docs/ACCOUNTS.md:12-18` 明确 modeBestEffort、不得写“已 0600”/ACL 隔离；grep 无违规表述。

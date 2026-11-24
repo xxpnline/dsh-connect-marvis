@@ -26,6 +26,10 @@ netstat -ano | grep ':9222 .*LISTENING'          → 无输出
 
 结果：**1440 tests / 1439 pass / 0 fail / 1 skip**（`v07-live/26-full-tests.tap` 是 v0.7.0 时点的 1437；v0.7.1 补 C-ADP44–46 三条预算/账本测试后为 1440）。
 
+v0.7.1 返工尾声（R6）新增 **D122/D123** 两条锁竞争测试（Windows EPERM，见 §6b），当前基线为
+**1442 tests / 1441 pass / 0 fail / 1 skip**；两份通过数下限同步由 1439 上调至 1441。
+上段保留 1440/1439 是当时点的真实数字，不追溯改写。
+
 构成：v0.6.0 基线 1236 + v0.7.0 新增 201（云端 200 + `tests/index.test.mjs` 的 U60）+ v0.7.1 新增 3（C-ADP44/45/46 预算门与用量账本）= 1440。
 云端部分逐文件：
 
@@ -129,9 +133,12 @@ FINISH {"kind":"tool-calls"}
 ## 6. 泄漏扫描（A 类·真机）
 
 ```
-node audit/spikes/leak-scan.mjs "__OFFLINE_SENTINEL_V7__" lib docs locale cordis.patch.yml README.md package.json src
+node audit/spikes/leak-scan.mjs "$S" lib docs locale cordis.patch.yml README.md package.json src
+# S 为该哨兵串，刻意不逐字写出：本文件在扫描根内，写出来扫描器就会命中自己。
 → FILES_SCANNED=212  TOKEN_VALUE_HITS=0  LEAK_SCAN_CLEAN=1  exit 0
 ```
+复跑（2026-11-24，v0.7.1 返工后，同一命令、同一 roots）：`FILES_SCANNED=215  TOKEN_VALUE_HITS=0  LEAK_SCAN_CLEAN=1  exit 0`。
+文件数从 212 变 215，是这段时间新增的脚本与文档，不是扫描口径变化。
 
 负向对照（证明扫描器有牙）：向临时目录写入一个 UUID 形状的 token 指纹后
 

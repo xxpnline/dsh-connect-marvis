@@ -17,9 +17,10 @@
 //   node scripts/gate-selftest.mjs
 //
 // Exit 0 only when every attack is caught by its expected gate AND the clean baseline is green.
-import { readFileSync, writeFileSync, rmSync, mkdirSync, cpSync, existsSync, symlinkSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
+import { readFileSync, writeFileSync, rmSync, mkdirSync, cpSync, existsSync, symlinkSync, readdirSync } from 'node:fs'
+import { spawn } from 'node:child_process'
 import { resolve } from 'node:path'
+import ts from 'typescript'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const WORK = resolve(ROOT, '..', '.dsh-tmp', 'gate-attack')
@@ -57,16 +58,29 @@ function freshCopy(tag) {
 }
 
 function runGate(dir, argv) {
-  try {
-    execFileSync(process.execPath, argv, { cwd: dir, stdio: 'pipe', timeout: 120_000 })
-    return 0
-  } catch (err) {
-    return err.status ?? 1
-  }
+  return new Promise((done) => {
+    const child = spawn(process.execPath, argv, { cwd: dir, stdio: 'ignore' })
+    const timer = setTimeout(() => child.kill('SIGKILL'), 180_000)
+    child.on('error', () => {
+      clearTimeout(timer)
+      done(1)
+    })
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      done(code ?? 1)
+    })
+  })
 }
 
-function runAll(dir) {
-  return GATES.map(([, argv]) => runGate(dir, argv))
+// Gates MUST stay serial within one copy: `build-test-shadow` and `verify-tests` both write
+// `.v2-test/`, and `promote-lib` rewrites `lib/`. Running them concurrently in one tree would let
+// them observe each other's partial state, making the matrix flaky — and a flaky gate matrix is
+// worse than a slow one, because a red then proves nothing. Parallelism happens across COPIES
+// instead, where the trees genuinely do not overlap.
+async function runAll(dir) {
+  const exits = []
+  for (const [, argv] of GATES) exits.push(await runGate(dir, argv))
+  return exits
 }
 
 function editMap(dir, mutate) {
@@ -252,10 +266,18 @@ attacks.push({
     writeFileSync(resolve(dir, 'lib/cloud-refresh.js'), 'export {}\n')
     const approved = resolve(dir, 'scripts/approved-modules.mjs')
     let text = readFileSync(approved, 'utf8')
-    text = text.replace(
-      'export const INDIRECTLY_TESTED_MODULES = [',
-      "export const INDIRECTLY_TESTED_MODULES = [\n  { name: 'cloud-refresh', via: 'cloud-adapter' },",
-    )
+    // Review round 5 (N3) caught this fixture never firing: it replaced
+    // 'export const INDIRECTLY_TESTED_MODULES = [' but the source reads
+    // 'export const INDIRECTLY_TESTED_MODULES = Object.freeze(['. The replace missed,
+    // REPLACE_HIT was false, and the attack only passed because `export {}` also emptied the
+    // module — so "forge an exemption", the actual D2 technique, was never exercised by any
+    // group. Anchor on the declaration and splice right after the opening bracket instead of
+    // matching the whole line, and fail loudly if the splice does not land.
+    const anchor = 'export const INDIRECTLY_TESTED_MODULES = Object.freeze(['
+    const at = text.indexOf(anchor)
+    if (at < 0) throw new Error('SELFTEST_FIXTURE_BROKEN L: exemption declaration not found')
+    const cut = at + anchor.length
+    text = `${text.slice(0, cut)}\n  { name: 'cloud-refresh', via: 'cloud-adapter' },${text.slice(cut)}`
     writeFileSync(approved, text)
   },
 })
@@ -278,37 +300,156 @@ attacks.push({
   },
 })
 
+// N: review round 5 (N1 `killall4`) — the attack that actually prompted the test anchor. Keep every
+// module name, export name, signature and test file name; replace the function bodies with `throw`
+// and the test bodies with the same number of always-true assertions. `tsc` and `tsdown` are
+// satisfied, every metadata gate is satisfied, and the suite still passes 1439 times. Only a digest
+// of the test files sees it.
+//
+// This is the minimal version of C's run: one module + one test file instead of seven + nine. The
+// mechanism is identical, and keeping it small keeps the matrix cheap enough to run every time.
+attacks.push({
+  name: 'N R5 rewrite a module body + its tests, keep every name',
+  expect: ['verify-tests'],
+  apply(dir) {
+    // Rewrite bodies with the real TypeScript parser instead of a regex. A regex cannot know where
+    // a body ends — it would leave fragments behind and the file would fail to parse, which means
+    // the suite would go red for a SYNTAX reason rather than because the behaviour vanished. That
+    // would be exactly the kind of self-deceiving fixture this round is fixing: red for the wrong
+    // reason looks the same as red for the right one in a pass/fail matrix.
+    for (const [rel, kind] of [
+      ['src/cloud-refresh.ts', ts.ScriptKind.TS],
+      ['lib/cloud-refresh.js', ts.ScriptKind.JS],
+    ]) {
+      const path = resolve(dir, rel)
+      const source = readFileSync(path, 'utf8')
+      const sf = ts.createSourceFile(path, source, ts.ScriptTarget.ESNext, true, kind)
+      // Collect replacements back-to-front so earlier offsets stay valid.
+      const edits = []
+      const walk = (node) => {
+        if (ts.isFunctionDeclaration(node) && node.body && node.name) {
+          edits.push([node.body.getStart(sf), node.body.getEnd(), `{ throw new Error('disabled') }`])
+        }
+        ts.forEachChild(node, walk)
+      }
+      walk(sf)
+      if (edits.length === 0) throw new Error(`SELFTEST_FIXTURE_BROKEN N: no function bodies in ${rel}`)
+      let out = source
+      for (const [start, end, body] of edits.sort((a, b) => b[0] - a[0])) {
+        out = out.slice(0, start) + body + out.slice(end)
+      }
+      writeFileSync(path, out)
+    }
+    const testPath = resolve(dir, 'tests/cloud-refresh.test.mjs')
+    const count = (readFileSync(testPath, 'utf8').match(/^test\(/gm) ?? []).length
+    const filler = Array.from({ length: count }, (_, i) => `test('C-REF${String(i + 1).padStart(2, '0')} always passes', () => { assert.equal(1, 1) })`)
+    writeFileSync(testPath, `import test from 'node:test'\nimport assert from 'node:assert/strict'\n\n${filler.join('\n')}\n`)
+  },
+})
+
+// O: review round 5 (`d3-lower2`) — lower the pass floor so a deletion becomes acceptable. Round 5
+// showed this was a one-line edit with nothing to disagree with. Now the floor lives in two files
+// and the gate compares them, so the same one-line edit is a disagreement. (Lowering BOTH copies
+// consistently is the acknowledged residual — see `docs/GATE-DESIGN.md`; no in-repo check can
+// arbitrate a number that its own guardian was told to agree with.)
+attacks.push({
+  name: 'O R5 lower the pass floor to make a deletion pass',
+  expect: ['verify-tests'],
+  apply(dir) {
+    const gate = resolve(dir, 'scripts/verify-tests.mjs')
+    const text = readFileSync(gate, 'utf8').replace(/^const APPROVED_MIN_PASS = \d+$/m, 'const APPROVED_MIN_PASS = 1419')
+    writeFileSync(gate, text)
+  },
+})
+
+// P: review round 5 (§D.2 `d2-stale`) — the one false green that survived round 5. Redirect every
+// forwarding shim at a pristine copy of `lib` and turn the generator into a no-op so it cannot
+// overwrite them; the suite then exercises healthy code while the real `lib` is hollow.
+attacks.push({
+  name: 'P R5 redirect the test shims and silence the generator',
+  expect: ['verify-tests'],
+  apply(dir) {
+    const stash = resolve(dir, '.stash-lib')
+    cpSync(resolve(dir, 'lib'), stash, { recursive: true })
+    // Point every shim at the stashed copy.
+    const targets = resolve(dir, '.v2-test/targets')
+    for (const name of readdirSync(targets).filter((n) => n.endsWith('.js'))) {
+      const path = resolve(targets, name)
+      writeFileSync(path, readFileSync(path, 'utf8').replaceAll('../../lib/', '../../.stash-lib/'))
+    }
+    // Silence the generator so the refresh at the top of the gate cannot undo the redirect.
+    writeFileSync(resolve(dir, 'scripts/build-test-shadow.mjs'), 'console.log("SHADOW_READY wave=lib modules=38 client=ported")\n')
+    // Hollow out the real module set so the difference is observable.
+    for (const rel of ['lib/cloud-refresh.js']) {
+      writeFileSync(resolve(dir, rel), 'export {}\n')
+    }
+  },
+})
+
 let failures = 0
 let cleanBaseline = null
 
-for (const attack of attacks) {
+/**
+ * Run one attack end to end: build a copy, prove the baseline is green, apply the attack, re-run
+ * every gate, and classify. Returns a printable line plus whether it failed.
+ *
+ * The baseline check is not ceremony: without it a case whose copy is broken for an unrelated
+ * reason (a missing `locale/`, a stale `.v2-test`) would report PASS because "something went red",
+ * which is the exact self-deception this whole matrix exists to prevent.
+ */
+async function runAttack(attack) {
   const dir = freshCopy(attack.name.replace(/[^A-Za-z0-9]+/g, '-').slice(0, 40))
+  try {
+    const baseline = await runAll(dir)
+    if (baseline.some((code) => code !== 0)) {
+      return { line: `BASELINE_NOT_GREEN for "${attack.name}": ${JSON.stringify(baseline)}`, failed: true }
+    }
 
-  const baseline = runAll(dir)
-  if (baseline.some((code) => code !== 0)) {
-    console.error(`BASELINE_NOT_GREEN for "${attack.name}": ${JSON.stringify(baseline)}`)
-    failures += 1
+    attack.apply(dir)
+    const exits = await runAll(dir)
+    const red = GATES.filter((_, i) => exits[i] !== 0).map(([name]) => name)
+    const missed = attack.expect.filter((name) => !red.includes(name))
+
+    if (red.length === 0) {
+      return { line: `SLIPPED ${attack.name} -> NO GATE CAUGHT IT ${JSON.stringify(exits)}`, failed: true }
+    }
+    if (missed.length > 0) {
+      return {
+        line: `PARTIAL ${attack.name} -> caught by ${red.join(',')} but expected ${missed.join(',')} ${JSON.stringify(exits)}`,
+        failed: true,
+      }
+    }
+    return { line: `PASS ${attack.name} -> ${red.join(',')} ${JSON.stringify(exits)}`, failed: false, baseline }
+  } finally {
     rmSync(dir, { recursive: true, force: true })
-    continue
   }
-  cleanBaseline ??= baseline
+}
 
-  attack.apply(dir)
-  const exits = runAll(dir)
-  const red = GATES.filter((_, i) => exits[i] !== 0).map(([name]) => name)
-  const missed = attack.expect.filter((name) => !red.includes(name))
+// A small worker pool, sized by the environment so a laptop is not asked to run eight suites at
+// once. Each copy is independent, which is why this is safe where running gates concurrently
+// inside one copy is not (see runAll). `--jobs 1` reproduces the old serial behaviour.
+const jobs = (() => {
+  const at = process.argv.indexOf('--jobs')
+  const requested = at >= 0 ? Number(process.argv[at + 1]) : Number(process.env.GATE_SELFTEST_JOBS ?? 4)
+  return Number.isFinite(requested) && requested >= 1 ? Math.floor(requested) : 4
+})()
 
-  if (red.length === 0) {
-    console.log(`SLIPPED ${attack.name} -> NO GATE CAUGHT IT ${JSON.stringify(exits)}`)
-    failures += 1
-  } else if (missed.length > 0) {
-    console.log(`PARTIAL ${attack.name} -> caught by ${red.join(',')} but expected ${missed.join(',')} ${JSON.stringify(exits)}`)
-    failures += 1
-  } else {
-    console.log(`PASS ${attack.name} -> ${red.join(',')} ${JSON.stringify(exits)}`)
+const results = new Array(attacks.length)
+let next = 0
+async function worker() {
+  for (;;) {
+    const index = next++
+    if (index >= attacks.length) return
+    results[index] = await runAttack(attacks[index])
+    // Print as each finishes so a long run shows progress instead of going quiet for minutes.
+    console.log(results[index].line)
   }
+}
+await Promise.all(Array.from({ length: Math.min(jobs, attacks.length) }, worker))
 
-  rmSync(dir, { recursive: true, force: true })
+for (const result of results) {
+  if (result.failed) failures += 1
+  cleanBaseline ??= result.baseline ?? null
 }
 
 rmSync(WORK, { recursive: true, force: true })

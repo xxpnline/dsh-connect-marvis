@@ -1,0 +1,178 @@
+// The approved test-file set — the anchor the sixth gate compares against.
+//
+// Review round 5 (N1 / `killall4`) showed the sixth gate was trusting its own input: it ran the
+// suite and gated on `# pass` / `# fail` / file count, but nothing pinned WHAT the tests contain.
+// Replacing 32 function bodies with `throw new Error("disabled")` (signatures intact, so `tsc` and
+// `tsdown` are happy) plus swapping nine test files for the same number of always-true assertions
+// kept `pnpm check` green while the entire cloud provider was dead.
+//
+// A pass count cannot see that. A digest of each test file can: rewrite a test and its digest no
+// longer matches, whatever the count says. Review round 5 also found four cheaper routes into the
+// same gate — inflating the pass count with filler (`d1-inflate`), offsetting a deleted test with
+// filler elsewhere (`d1-offset`), splitting a file to restore the count (`d1-split`), and simply
+// lowering both floors (`d3-lower2`). All four change the test TEXT, so all four are digest hits.
+//
+// It is deliberately brittle. Adding or editing a test means regenerating this file:
+//
+//   node scripts/approved-tests.mjs --write
+//
+// and the regeneration shows up in review as a diff of expected digests. The friction is the
+// point, exactly like `approved-modules.mjs`: a gate that reads a list which can be made to agree
+// with it by editing one other file has no anchor at all.
+//
+// What this does NOT do: it cannot stop someone who rewrites the tests AND regenerates this anchor
+// AND presses on. No in-repo gate can — the anchor and the thing it guards live in the same
+// writable tree. What it does is make that a visible, digest-bearing, multi-file change instead of
+// a silent one, and it closes every path that leaves the tests' text untouched (including the
+// "rewrite the bodies, keep the names" attack, which is the one that actually happened).
+
+import { createHash } from 'node:crypto'
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+/** Repo root, from this file. `new URL(...).pathname` keeps `%20` and this tree has a space. */
+export const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
+
+export const TESTS_DIR = join(REPO_ROOT, 'tests')
+
+/** Digest of one test file, exactly as `--write` records it. */
+export function digestOf(file) {
+  return createHash('sha256').update(readFileSync(file)).digest('hex')
+}
+
+/** The 59 test files currently on disk, sorted, so the comparison is order-independent. */
+export function testFilesOnDisk() {
+  return readdirSync(TESTS_DIR)
+    .filter((name) => name.endsWith('.test.mjs'))
+    .sort()
+}
+
+// --- BEGIN GENERATED ROWS ---------------------------------------------------
+// Everything between the BEGIN and END markers is rewritten by `--write`. Do not hand-edit: the
+// whole value of this file is that its contents are a recorded fact about the tests, and the
+// script below is the only thing that is allowed to decide what that fact is.
+/** @type {readonly {name: string, sha256: string}[]} */
+export const APPROVED_TEST_FILES = Object.freeze([
+  { name: 'accounts.test.mjs', sha256: '6a2077f78a00ef67d3bfe799a8e64ace2f91896a02c3ecc9ae97b8e1934ce2da' },
+  { name: 'activity.test.mjs', sha256: '62248601f995971d6021388530e3cd64d6b93bd3fd2d0a024485a1d4308f7154' },
+  { name: 'adapter.test.mjs', sha256: '1f1b926136e18d8294f290dd1ed6b63d925afb535d02266eaeb020f66631d3bf' },
+  { name: 'bin.test.mjs', sha256: '8c31fdb8814a9e88bc2a94fc97e7333175ee15b4310255fd9784ae53409a434f' },
+  { name: 'capabilities.test.mjs', sha256: '3c9c98a5d1f15d9935d88a416b12b6d14035f437e4f75e1948fa5b8df5391549' },
+  { name: 'client.test.mjs', sha256: '42ffd26e0bcd6bf62a6e234ebdedb13d2d7699ee7e3fe95aeb44dd100b5c45e7' },
+  { name: 'cloud-adapter.test.mjs', sha256: '00ef1e0a161f441324cb00aa579641d60ea8071fbf14bf46f0d310fb20c74757' },
+  { name: 'cloud-beacon.test.mjs', sha256: '96054d89cd696ef7daf8a2903fd92acdf4c546a9e0ecc0f8e74c329d193ab58b' },
+  { name: 'cloud-client.test.mjs', sha256: 'f845903f71569c63458983aa4501bc4b9d8c22fd420b6f37882485df527cfa59' },
+  { name: 'cloud-config.test.mjs', sha256: '832034ea95b75778ab39935ae549f93985c58a1c9b856229e8e505ef2af0ca41' },
+  { name: 'cloud-credentials.test.mjs', sha256: '09e8059ec5958532ddf0cfed7d6b14b2ff433da243d0bc5c6a150f926958aca5' },
+  { name: 'cloud-models.test.mjs', sha256: 'd0e23c2a26067bbe506eb47353687008438fb7326669b41810779b2028371c30' },
+  { name: 'cloud-refresh.test.mjs', sha256: '2fbf63d5cf3e9610e4467e0c41c8ecf211da7ad711a58a2986d8c4c5b033d754' },
+  { name: 'config.test.mjs', sha256: 'a2744977455238ef53dd12f7a4d4b401e025748436f5153ebcdd9e7d0a1efde5' },
+  { name: 'errors.test.mjs', sha256: 'cb063a2005e873a743c0d81aff1678e14c2aad3f6219b4b3ae17534bde10ec77' },
+  { name: 'flatten.test.mjs', sha256: '0cba28207599f94e8a39b2b603a2d390947cda636933bc6dc4e82d40ce5b8782' },
+  { name: 'gateway.test.mjs', sha256: '5ae7641350e3bfb2ef4a31c115a66114db01579767589ae3f77275e03ac40596' },
+  { name: 'i18n.test.mjs', sha256: 'd191709d81409a8f166e74e197511f5d5670bc2bdd34051205f5bed4ff723ca0' },
+  { name: 'identity.test.mjs', sha256: 'cee604da0181ffb200a7457e73ecc15e119d898665645ac02ebe02a893425ec9' },
+  { name: 'index.test.mjs', sha256: '86e13efeeab27c7ab3393e0062f844fec4177e489787ef1a793a15542b021605' },
+  { name: 'limiter.test.mjs', sha256: '5de204d85e3f03f15295b4e4340b0a5c806b17b3772d8f36a6a63d70678b108b' },
+  { name: 'pool.test.mjs', sha256: 'f57b2389e65849d87ddc0dea24f0fb67906ebf9f40dcd3863483bc6936658e38' },
+  { name: 'protocol.test.mjs', sha256: '249874791c4068babdd35928658d18823af376e8ec7fba4295cfdba99c6fdfda' },
+  { name: 'scripts-args.test.mjs', sha256: '946e5e2ca86c84991d0391738d351a46cab54195cb7fe0b15bc1fa0411da34d8' },
+  { name: 'state-store.test.mjs', sha256: '382a557d8beb898a5ad9d4d318befca0a10319bcf088b92053e077ad21867b02' },
+  { name: 'stream-map.test.mjs', sha256: '6c634b6b7e7be414b307d62ee7302559d5d9e37cf5f7cb116bc71681d50158a6' },
+  { name: 'tokens.test.mjs', sha256: '43c676aad0c092d0964baebe4694b2129466f9eac8902464f32871828413fb30' },
+  { name: 'usage.test.mjs', sha256: 'bd3b95960a278250360c97081004c341af60a4a93871723635f5a8da695dce19' },
+  { name: 'v2-core-accounts.test.mjs', sha256: 'd090dd8bfdec6846fc5d7054898c697f2c8d70277fc1ef06a4c06d1ea0917485' },
+  { name: 'v2-core-activity.test.mjs', sha256: '491115442124e59f79f8d46f09a9f4d5e92af6afeda2df01789cc2e3f06239ce' },
+  { name: 'v2-core-adapter-helpers.test.mjs', sha256: '035f39173154859d98e24a180c9353e33764e1cbd3d63d19cc4efc7fce36969e' },
+  { name: 'v2-core-adapter.test.mjs', sha256: '9b2061d2796586a9b10cb221929afafa04464311f3e0f50825bf424d9ea9c92b' },
+  { name: 'v2-core-bin.test.mjs', sha256: '5e371ea83be23e4d373750a05bc325df57234bdabf59c089b66740d531a61cd3' },
+  { name: 'v2-core-budget.test.mjs', sha256: 'ceff42b09e7e1f7e0b02c4e052d10d9ec951aa3589e6f8cf4d826183625eed72' },
+  { name: 'v2-core-capabilities.test.mjs', sha256: 'e0c7fbdabd2fed0c42a226eeaaf67cbc06958f47a0929749106f422dc488985c' },
+  { name: 'v2-core-cdp.test.mjs', sha256: '61da622c7a40aa25e7c480de949d2b5cc2901ae1d40c52f73b7e19ab9afa21d8' },
+  { name: 'v2-core-config-errors.test.mjs', sha256: 'e8c875171e3d2964a84919e82848755549aa420f37a79ae41209bb77807bd0c8' },
+  { name: 'v2-core-daily-snapshots.test.mjs', sha256: '05a7c17b0761c13f4c19beffcd8e4756b32201399136030b8a91d5cc073dc3c2' },
+  { name: 'v2-core-flatten.test.mjs', sha256: 'a3009f21198e4d5fcb6263b667c73eece3ca384851ed5f7ba5ea3dab47099613' },
+  { name: 'v2-core-gateway.test.mjs', sha256: 'c7ff4bcd79ed220d4b9b1e691b4aca1e95a525792131838ea53f9bfd83ccfa52' },
+  { name: 'v2-core-i18n.test.mjs', sha256: '960982b21a56892817bbbfa583948dabde7e0a6950c8564cea7e6d5b10592abb' },
+  { name: 'v2-core-identity.test.mjs', sha256: 'd99e305e2d6cb73ef26b60fe5b19defd0988d0b26e62480e5323d6582d48e15f' },
+  { name: 'v2-core-index.test.mjs', sha256: 'b8d6139500a50ba7a924f089f3ae34f50347361f1d0879b97e4bf5d832ab987b' },
+  { name: 'v2-core-limiter.test.mjs', sha256: '7f03228753515ef05d9f7a0b298fa520a4c57742aec4f0d5f4f831f05e84c3a3' },
+  { name: 'v2-core-models.test.mjs', sha256: '4e258c71d31f57a723f8c62467ace037afe045c21d10789b1ec834c8400857a0' },
+  { name: 'v2-core-pool.test.mjs', sha256: '38bdf4c47bda81c6dee2dcad1de0a15b78554dbf3e69643472b97a703ec285a4' },
+  { name: 'v2-core-portable-deep.test.mjs', sha256: 'c099329825ef7a0d9630e61634bd9867e5af9fdcb0a6b61c748c7674e371c19a' },
+  { name: 'v2-core-protocol-errors-wallet.test.mjs', sha256: '167b39ac89b569eff68f28776c5e4cbf8ca867447546ed2017d1d8ee22df4c91' },
+  { name: 'v2-core-pure-helpers.test.mjs', sha256: '43501950afee37c744b23c7d4de85c242fabc4111495499fd3c9fbbc04f5a54e' },
+  { name: 'v2-core-state-store.test.mjs', sha256: 'c0b1601c168283e55c53967a81ea1aeae0a7a2954b5bcf3ca27e33ef1aa95324' },
+  { name: 'v2-core-stream.test.mjs', sha256: 'b28a8ff826f968c61f23a4d0c27a6be29d44c297866e94ce56112f7a0a8e45a6' },
+  { name: 'v2-core-tokens.test.mjs', sha256: '070106c1580cb9cf2f2450cec895e43d088c170ef63cc98f233aa46f7f8603fb' },
+  { name: 'v2-core-usage.test.mjs', sha256: '955090736a4847ed43d4c6acb1fd6e5247afdd7189b815ee0faaffa2782a54a9' },
+  { name: 'v2-core-wallet.test.mjs', sha256: '3315c88c1c31fbcbf5c59bc1ea67a66b2dbec006a25499caf0955750b8ebb97a' },
+  { name: 'v2-routes-order.test.mjs', sha256: '461b4418304f4345ea11fea79dbde253c7b387f21a71c1634f4f00ea5752bb81' },
+  { name: 'v2-routes-security.test.mjs', sha256: 'ed3c0f3b2fb84aeec99cd8250658e9467668ee7f097e2c4649a4cbbe0609db55' },
+  { name: 'v2-routes-validation.test.mjs', sha256: '9cc2644977533c73c95b39973edc6c3781034491aa3e26b6e700e04d39cccc43' },
+  { name: 'wallet.test.mjs', sha256: '6e8778e8768a1d511c57224a1bc16564876c0cd137a247d26294f59bce7dc8d0' },
+  { name: 'web-routes.test.mjs', sha256: 'dc8f9d91a25f0e815735eb663b672d683e7d1878a8edc14902d557dee45ae699' },
+])
+// --- END GENERATED ROWS -----------------------------------------------------
+
+/**
+ * Second anchor for the two floors in `scripts/verify-tests.mjs`.
+ *
+ * Review round 5 (`d3-lower2`) found both numbers existed in exactly one file, so lowering them
+ * was a two-line edit with nothing to disagree with. Keeping a copy here means the two must match
+ * and a one-sided edit is red. Neither copy is privileged — the PAIR is the anchor, which is why
+ * the failure message says "the two copies disagree" rather than "you edited the wrong file".
+ */
+export const ANCHOR_MIN_PASS = 1441
+
+/** Second anchor for the minimum test-file count. See `ANCHOR_MIN_PASS`. */
+export const ANCHOR_MIN_TEST_FILES = 59
+
+const BEGIN = '// --- BEGIN GENERATED ROWS'
+const END = '// --- END GENERATED ROWS'
+
+/**
+ * Rewrite the generated region in place from what is actually on disk.
+ *
+ * Self-hosting on purpose: the writer and the anchor are the same file, so there is no way to
+ * regenerate the anchor while leaving the gate reading a different list.
+ */
+export function writeAnchor() {
+  const self = fileURLToPath(import.meta.url)
+  const text = readFileSync(self, 'utf8')
+  const start = text.indexOf(BEGIN)
+  const end = text.indexOf(END)
+  if (start < 0 || end < 0 || end < start) throw new Error('ANCHOR_MARKERS_MISSING')
+
+  const rows = testFilesOnDisk().map((name) => `  { name: '${name}', sha256: '${digestOf(join(TESTS_DIR, name))}' },`)
+  const beginLine = `${BEGIN} ---------------------------------------------------`
+  const endLine = `${END} -----------------------------------------------------`
+  const body = [
+    beginLine,
+    '// Everything between the BEGIN and END markers is rewritten by `--write`. Do not hand-edit: the',
+    '// whole value of this file is that its contents are a recorded fact about the tests, and the',
+    '// script below is the only thing that is allowed to decide what that fact is.',
+    '/** @type {readonly {name: string, sha256: string}[]} */',
+    'export const APPROVED_TEST_FILES = Object.freeze([',
+    ...rows,
+    '])',
+    endLine,
+  ].join('\n')
+
+  const after = text.indexOf('\n', end)
+  const tail = after < 0 ? '' : text.slice(after)
+  writeFileSync(self, text.slice(0, start) + body + tail)
+  return rows.length
+}
+
+// Run `--write` only when executed directly, never when imported by a gate.
+const invokedDirectly = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]
+if (invokedDirectly) {
+  if (!process.argv.includes('--write')) {
+    console.error('usage: node scripts/approved-tests.mjs --write')
+    process.exit(2)
+  }
+  const count = writeAnchor()
+  console.log(`ANCHOR_WRITTEN files=${count}`)
+}

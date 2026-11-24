@@ -56,7 +56,7 @@
 | G5 | 模型目录自动读取 + 即刻落盘 | ✅ 已验证 | `stateDir()/models.json` |
 | G6 | 额度/用量/每日快照 | ✅ 已验证 | `stats`/`daily` 子命令；快照文案为「每日额度快照（非签到）」 |
 | G7 | Web 控制台 18 条 exact 路由 + `/marvis` prefix | ✅ 已验证 | `tests/v2-web-*.test.mjs` |
-| G8 | 客户端 UI：胶囊 + 五面板设置页 | ✅ 已验证 | `tests/client.test.mjs` 28 条；`settings.section` order=34、`conversation.input.model.label` priority=-1 |
+| G8 | 客户端 UI：胶囊 + 五面板设置页 | ✅ 已验证 | `tests/client.test.mjs` 28 条；`settings.section` order=34、`conversation.input.model.label` priority=-1。**范围：仅 gateway provider**（见 N8） |
 | G9 | CLI（doctor/wallet/models/accounts/stats/daily/…） | ✅ 已验证 | `tests/v2-bin*.test.mjs`；退出码 0–6 |
 
 ---
@@ -72,6 +72,7 @@
 | N5 | 积分 → 人民币换算 | 无公开汇率 |
 | N6 | `marvis` 与 `marvis-cloud` 自动互相 fallback | 能力集不同（N2/N3），静默切换会让用户以为有工具能力却实际没有 |
 | N7 | 卸载 Marvis 后云端 provider 继续工作 | 依赖 `beacon_napi.node`；出票能力随卸载消失 |
+| N8 | 客户端 UI（输入框胶囊 + 设置页五面板）跟随 `marvis-cloud` | 胶囊与面板的数据全部来自 gateway 路由：`src/client/selection.ts:100` 的 `shouldShowPill()` 只在 `activeProviderId === "marvis"` 时为真，`src/web-routes-console.ts:86` 的 `modelsPayload()` 硬编码 `provider: { id: "marvis" }` 并列出 gateway 模型目录，余额/额度面板读的是 gateway 缓存的 wallet。选中云端 provider 时胶囊不显示、设置页仍列 gateway 模型。**这不是待修的缺陷**：把胶囊改成对云端也返回真只会渲染一张空面板，所以 v0.7 的边界是「UI 为 gateway-only」 |
 
 ---
 
@@ -97,7 +98,7 @@
 | 额度展示 | 积分 | token 额度 + 每日预算 + 预估可用天数 |
 | 限流/冷却 | 有 | 有（+ 预算门在连接前拦截；v0.7.1 起 **两个 provider 都受同一预算门约束**） |
 | 签到 | 有 | ❌ 无接口 |
-| 客户端 UI | 设置页 + 胶囊 | 设置页 + 胶囊（同层，DSH 原生 slot） |
+| 客户端 UI | 设置页 + 胶囊 | 设置页 + 胶囊（同层，DSH 原生 slot；仅 gateway provider，见 N8） |
 | 失败注入仿真 | 无 | 6 场景独立进程仿真 + net-guard |
 | 可复现证据链 | 无 | 每波证据文件 + 负向对照 |
 

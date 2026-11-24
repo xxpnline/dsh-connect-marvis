@@ -181,4 +181,80 @@ test('D121 STATE_DEFAULTS includes the limiter/accounts/usage defaults', () => {
   assert.deepEqual(STATE_DEFAULTS.usage.days, {})
 })
 
+test("D122 withStateLock retries through a Windows sharing-violation EPERM", async () => {
+  const dir = tmpDir()
+  const lock = join(dir, "state.lock")
+  // Windows can answer open("wx") with EPERM while the previous holder is still unlinking the lock
+  // (measured: 165 EPERM in 9,944 contended opens). That is contention, not a hard error, so the
+  // lock must retry instead of throwing. Drive it deterministically: fail the first two opens with
+  // EPERM, then let the real open succeed.
+  const real = await import("node:fs")
+  let failuresLeft = 2
+  let opens = 0
+  const fsShim = {
+    chmodSync: real.chmodSync,
+    closeSync: real.closeSync,
+    existsSync: real.existsSync,
+    fsyncSync: real.fsyncSync,
+    mkdirSync: real.mkdirSync,
+    readFileSync: real.readFileSync,
+    renameSync: real.renameSync,
+    statSync: real.statSync,
+    unlinkSync: real.unlinkSync,
+    writeSync: real.writeSync,
+    openSync: (...args) => {
+      opens += 1
+      if (failuresLeft > 0) {
+        failuresLeft -= 1
+        throw Object.assign(new Error("EPERM: operation not permitted, open " + args[0]), { code: "EPERM" })
+      }
+      return real.openSync(...args)
+    },
+  }
+  const sleeps = []
+  const value = await withStateLock(lock, async () => "survived", {
+    fs: fsShim,
+    sleep: async (ms) => { sleeps.push(ms) },
+    timeoutMs: 5000,
+  })
+  assert.equal(value, "survived")
+  assert.equal(failuresLeft, 0)
+  assert.ok(opens >= 3, "the lock retried after each EPERM")
+  assert.equal(sleeps.length, 2, "two retries before success")
+  assert.equal(existsSync(lock), false, "the lock was released")
+})
+
+test("D123 an EPERM that never clears still times out instead of spinning", async () => {
+  const dir = tmpDir()
+  const lock = join(dir, "state.lock")
+  const real = await import("node:fs")
+  let opens = 0
+  const fsShim = {
+    chmodSync: real.chmodSync,
+    closeSync: real.closeSync,
+    existsSync: real.existsSync,
+    fsyncSync: real.fsyncSync,
+    mkdirSync: real.mkdirSync,
+    readFileSync: real.readFileSync,
+    renameSync: real.renameSync,
+    statSync: real.statSync,
+    unlinkSync: real.unlinkSync,
+    writeSync: real.writeSync,
+    openSync: (path) => {
+      opens += 1
+      // The lock never becomes observable to stat, so it can never look stale: EPERM has to be
+      // treated as contention and time out, never as "reclaim me".
+      throw Object.assign(new Error("EPERM: operation not permitted, open " + path), { code: "EPERM" })
+    },
+  }
+  let t = 1000
+  const now = () => t
+  const sleep = async () => { t += 1000 }
+  await assert.rejects(
+    () => withStateLock(lock, async () => "never", { fs: fsShim, now, sleep, timeoutMs: 500 }),
+    (e) => e.code === CODES.STATE_LOCK_TIMEOUT,
+  )
+  assert.ok(opens >= 2, "it retried before giving up")
+})
+
 // ---- end of generated suite ----
