@@ -56,17 +56,19 @@ test('R102 resolveCredential falls back to deps.resolveToken without accounts', 
   assert.equal(c.account, null)
 })
 test('R103 resolveCredential picks the next non-benched account', async () => {
-  const store = new AccountStore({ home: tmpDir(), env: {}, now: () => NOW })
+  const store = new AccountStore({ home: tmpDir(), env: {} })
   const a1 = await addAccount(store, 'A', 'tok-a')
   await addAccount(store, 'B', 'tok-b')
-  await store.bench(a1.id, 1000)
+  // 100_000ms, not 1_000ms: this test only needs "a1 is benched right now". A one-second bench would
+  // silently expire on a loaded machine and the failure would blame the product for being slow.
+  await store.bench(a1.id, 100000)
   const c = await adapterWith(store).resolveCredential()
   assert.equal(c.token, 'tok-b')
 })
 test('R104 resolveCredential throws NO_ACCOUNT when all accounts are benched', async () => {
-  const store = new AccountStore({ home: tmpDir(), env: {}, now: () => NOW })
+  const store = new AccountStore({ home: tmpDir(), env: {} })
   const a1 = await addAccount(store, 'A', 'tok-a')
-  await store.bench(a1.id, 1000)
+  await store.bench(a1.id, 100000)
   await assert.rejects(() => adapterWith(store).resolveCredential(), (e) => e.code === CODES.NO_ACCOUNT && /all accounts are benched/.test(e.message))
 })
 test('R105 resolveCredential surfaces a deps.resolveToken failure', async () => {
@@ -75,26 +77,33 @@ test('R105 resolveCredential surfaces a deps.resolveToken failure', async () => 
   await assert.rejects(() => adapterWith(store, {}, { resolveToken: () => { throw e } }).resolveCredential(), (err) => err === e)
 })
 test('R106 rotateAccount benches the failing id and activates the next', async () => {
-  const store = new AccountStore({ home: tmpDir(), env: {}, now: () => NOW })
+  const store = new AccountStore({ home: tmpDir(), env: {} })
   const a1 = await addAccount(store, 'A', 'tok-a')
   const a2 = await addAccount(store, 'B', 'tok-b')
   const adapter = adapterWith(store)
   const credential = { account: a1, token: a1.token }
   const error = new MarvisError(CODES.AUTH, 'bad token')
+  // Bracketed, not banded: the bench is written somewhere inside [before, after], so these two
+  // bounds pin the window to exactly 1000ms regardless of how long this test itself takes to run.
+  // A "+/-(5000)" band here measured the machine and failed at 18.6s of duration under load.
+  const before = Date.now()
   const result = await adapter.rotateAccount(credential, error, { benchAuthMs: 1000 })
+  const after = Date.now()
+  const benchedUntil = (await store.list()).find((x) => x.id === a1.id).benchedUntil
   assert.equal(result.account.id, a2.id)
   assert.equal(result.token, 'tok-b')
-  assert.ok((await store.list()).find((x) => x.id === a1.id).benchedUntil > Date.now())
+  assert.ok(benchedUntil - before >= 1000, `benched ${benchedUntil - before}ms from before the call, expected about 1000ms`)
+  assert.ok(benchedUntil - after <= 1000, `benched ${benchedUntil - after}ms from the call returning, expected about 1000ms`)
   assert.equal((await store.active()).id, a2.id)
 })
 test('R107 rotateAccount returns null when no alternative remains', async () => {
-  const store = new AccountStore({ home: tmpDir(), env: {}, now: () => NOW })
+  const store = new AccountStore({ home: tmpDir(), env: {} })
   const a1 = await addAccount(store, 'A', 'tok-a')
   const result = await adapterWith(store).rotateAccount({ account: a1 }, new MarvisError(CODES.AUTH), { benchAuthMs: 1000 })
   assert.equal(result, null)
 })
 test('R108 rotateAccount is disabled when autoSwitch is false', async () => {
-  const store = new AccountStore({ home: tmpDir(), env: {}, now: () => NOW })
+  const store = new AccountStore({ home: tmpDir(), env: {} })
   const a1 = await addAccount(store, 'A', 'tok-a')
   await addAccount(store, 'B', 'tok-b')
   const result = await adapterWith(store, { autoSwitch: false }).rotateAccount({ account: a1 }, new MarvisError(CODES.AUTH), {})

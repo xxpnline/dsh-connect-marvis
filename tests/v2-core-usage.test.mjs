@@ -599,7 +599,12 @@ test("U165 concurrent recordTurnUsage calls serialize under one lock", async () 
 const dir = tmpDir('marvis-usage-')
   const config = normalizeConfig({ stateDir: dir, budgetDailyTokens: 1000, ...{} })
   const file = usagePath({ home: dir, config })
-  await Promise.all(Array.from({ length: 20 }, (_, i) => recordTurnUsage({ file, tokens: { input: 1, output: i % 2 }, now: NOW })))
+  // The invariant is "all twenty land", not "in under five seconds". Twenty contenders on one
+  // lock file, under a machine also running a gate matrix, is exactly when the production deadline
+  // is the wrong thing to measure; the default stays pinned by D130.
+  await Promise.all(
+    Array.from({ length: 20 }, (_, i) => recordTurnUsage({ file, tokens: { input: 1, output: i % 2 }, now: NOW, timeoutMs: 120_000 })),
+  )
   const state = readUsage({ home: dir, config })
   assert.equal(state.days['2026-11-24'].input, 20)
   assert.equal(state.budget.usedTokens, 30)

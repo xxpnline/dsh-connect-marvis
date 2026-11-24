@@ -245,13 +245,26 @@ interface RecordTurnUsageOptions {
   tokens?: TokenTriple
   accountId?: string
   now?: number
+  /**
+   * Lock deadline. Omitted means the production default (5s), which is the right answer for one
+   * finished turn. A caller that batches many concurrent writes into one file — a test proving
+   * serialization, for instance — must say so explicitly: otherwise it is asserting either the
+   * invariant or the machine's idle-ness, depending on load.
+   */
+  timeoutMs?: number
 }
 
 /**
  * Add one finished turn to `usage.json` and to today's budget, under the usage lock.
  * `cost = input + cached + output` (cached is counted on purpose).
  */
-export async function recordTurnUsage({ file, tokens = {}, accountId, now = Date.now() }: RecordTurnUsageOptions) {
+export async function recordTurnUsage({
+  file,
+  tokens = {},
+  accountId,
+  now = Date.now(),
+  timeoutMs,
+}: RecordTurnUsageOptions) {
   const input = num(tokens.input ?? tokens.inputTokens)
   const cached = num(tokens.cacheRead ?? tokens.cacheReadTokens)
   const output = num(tokens.output ?? tokens.outputTokens)
@@ -275,7 +288,7 @@ export async function recordTurnUsage({ file, tokens = {}, accountId, now = Date
       next.updatedAt = new Date(now).toISOString()
       return next
     },
-    { lockPath: `${file}.lock` },
+    { lockPath: `${file}.lock`, timeoutMs },
   )
   return { date, cost, input, cached, output }
 }

@@ -111,9 +111,12 @@ test('D113 withStateLock releases the lock when the callback throws', async () =
 test('D114 withStateLock serializes concurrent writers', async () => {
   const lock = join(tmpDir(), 'state.lock')
   const order = []
+  // The invariant here is ORDER, not the deadline. Under a loaded machine the 15ms timer below can
+  // take seconds to fire, and inheriting the 5s default turned "did they serialize?" into "was this
+  // box idle?" — the same mistake S01 made. The 5s default is pinned by D130 instead.
   await Promise.all([
-    withStateLock(lock, async () => { await new Promise((r) => setTimeout(r, 15)); order.push('first') }),
-    withStateLock(lock, async () => { order.push('second') }),
+    withStateLock(lock, async () => { await new Promise((r) => setTimeout(r, 15)); order.push('first') }, { timeoutMs: 120000 }),
+    withStateLock(lock, async () => { order.push('second') }, { timeoutMs: 120000 }),
   ])
   assert.deepEqual(order, ['first', 'second'])
 })
@@ -130,10 +133,12 @@ test('D115 withStateLock times out on a live lock', async () => {
   )
   unlinkSync(lock)
 })
-test('D116 withStateLock reclaims a stale lock', async () => {
+test('D116 withStateLock reclaims a lock whose holder is gone', async () => {
   const dir = tmpDir()
   const lock = join(dir, 'state.lock')
-  writeFileSync(lock, '{}')
+  // A stale mtime alone is not enough to reclaim: the writer has to be provably dead. This lock
+  // names a pid that cannot be running, which is the only shape a crashed holder leaves behind.
+  writeFileSync(lock, JSON.stringify({ pid: 999999, at: 1, token: 'dead-holder' }))
   const old = Date.now() - 60000
   utimesSync(lock, new Date(old), new Date(old))
   const value = await withStateLock(lock, async () => 'reclaimed', { staleMs: 30000 })
@@ -400,13 +405,14 @@ test("D125 a lock that vanished before stat is retried at once, never unlinked",
 test("D126 a lock replaced after being judged stale is not deleted", async () => {
   const dir = tmpDir()
   const lock = join(dir, "state.lock")
-  writeFileSync(lock, JSON.stringify({ pid: 1, at: 1 }))
+  writeFileSync(lock, JSON.stringify({ pid: 999999, at: 1 }))
   const events = []
   let entered = false
   let opens = 0
   let stats = 0
   const fsShim = {
     mkdirSync: () => {},
+    readFileSync: () => JSON.stringify({ pid: 999999, at: 1, token: "dead-holder" }),
     openSync: () => {
       opens += 1
       events.push("open")
@@ -480,12 +486,13 @@ test("D128 a lock that is always gone at stat still hits the deadline", async ()
 test("D129 a stale verdict that keeps changing identity still hits the deadline", async () => {
   const dir = tmpDir()
   const lock = join(dir, "state.lock")
-  writeFileSync(lock, JSON.stringify({ pid: 1, at: 1 }))
+  writeFileSync(lock, JSON.stringify({ pid: 999999, at: 1 }))
   let opens = 0
   let stats = 0
   let t = 100_000
   const fsShim = {
     mkdirSync: () => {},
+    readFileSync: () => JSON.stringify({ pid: 999999, at: 1, token: "dead-holder" }),
     openSync: () => {
       opens += 1
       t += 100
@@ -513,6 +520,96 @@ test("D129 a stale verdict that keeps changing identity still hits the deadline"
   )
   assert.ok(stats >= 4, "it re-stat'ed before acting")
   assert.ok(opens <= 20, `it stopped at the deadline instead of livelocking (opened ${opens} times)`)
+})
+
+// D130: the default deadline is a real 5 s, and it is a deadline rather than a spin count.
+//
+// S01 passes an explicit wide deadline because it measures serialization; that would silently stop
+// covering the default if nothing else pinned it. This test pins the default: a lock that is
+// continuously held must be given up on after about five seconds of *wall clock*, and the observable
+// is elapsed time, not the number of open() calls (a spin count would let a future change to
+// LOCK_SPIN_ATTEMPTS silently stretch or collapse the policy).
+test("D130 the default lock deadline is about five seconds of wall clock", async () => {
+  const dir = tmpDir()
+  const lock = join(dir, "state.lock")
+  writeFileSync(lock, JSON.stringify({ pid: 1, at: Date.now() }), "utf8")
+  const real = await import("node:fs")
+  const started = Date.now()
+  await assert.rejects(
+    () => withStateLock(lock, () => "never", { fs: real }),
+    (e) => e.code === CODES.STATE_LOCK_TIMEOUT,
+  )
+  const elapsed = Date.now() - started
+  assert.ok(elapsed >= 4500, `gave up after ${elapsed}ms, expected to wait out the ~5000ms default`)
+  assert.ok(elapsed <= 20000, `gave up after ${elapsed}ms, expected to wait out the ~5000ms default`)
+  assert.equal(existsSync(lock), true, "a live lock is never reclaimed")
+})
+
+// D131: a stale mtime is not a death certificate.
+//
+// A critical section can legitimately outlive staleMs (fsync on a busy Windows box, a large state
+// file, a paused process). Reclaiming on mtime alone therefore hands the section to a second
+// writer while the first is still inside. Measured on this machine as 19 of 20 concurrent
+// increments landing, with one section lasting 35 s against a 30 s deadline. The holder pid is
+// the evidence mtime cannot supply, so a live one must always win.
+test("D131 a stale lock whose holder is alive is never reclaimed", async () => {
+  const dir = tmpDir()
+  const lock = join(dir, "state.lock")
+  writeFileSync(lock, JSON.stringify({ pid: process.pid, at: 1, token: "live-holder" }))
+  const old = Date.now() - 600_000
+  utimesSync(lock, new Date(old), new Date(old))
+  const events = []
+  let t = 1_000_000
+  const now = () => (t += 200)
+  const fsShim = {
+    mkdirSync: () => {},
+    readFileSync: () => JSON.stringify({ pid: process.pid, at: 1, token: "live-holder" }),
+    openSync: () => {
+      events.push("open")
+      throw Object.assign(new Error("EEXIST: file already exists"), { code: "EEXIST" })
+    },
+    writeSync: () => 0,
+    closeSync: () => {},
+    unlinkSync: () => { events.push("unlink") },
+    statSync: () => ({ mtimeMs: 1_000, ino: 5 }),
+  }
+  await assert.rejects(
+    () => withStateLock(lock, () => "never", { fs: fsShim, now, sleep: async () => {}, staleMs: 30_000, timeoutMs: 1_000 }),
+    (e) => e.code === CODES.STATE_LOCK_TIMEOUT,
+  )
+  assert.ok(events.includes("open"), "it kept trying")
+  assert.ok(!events.includes("unlink"), "a live holder's lock must never be unlinked")
+})
+
+// D132: release removes this acquisition's lock, not whatever is at that path.
+//
+// After a holder is reclaimed, a second writer creates its own lock at the same path. When the
+// first writer then finishes, a blind unlink deletes the second writer's lock and a third writer
+// walks in beside it. Reading the token back is the only way to distinguish the two.
+test("D132 release does not unlink a lock that a different acquisition now owns", async () => {
+  const dir = tmpDir()
+  const lock = join(dir, "state.lock")
+  const events = []
+  let held = false
+  let reads = 0
+  const identity = JSON.stringify({ pid: 424242, at: 2, token: "someone-else" })
+  const fsShim = {
+    mkdirSync: () => {},
+    readFileSync: () => {
+      reads += 1
+      // While the callback runs the file is ours; by release time it belongs to someone else.
+      return held ? identity : JSON.stringify({ pid: process.pid, at: 1, token: "mine" })
+    },
+    openSync: () => 7,
+    writeSync: () => 0,
+    closeSync: () => {},
+    unlinkSync: () => { events.push("unlink") },
+    statSync: () => ({ mtimeMs: 1_000, ino: 5 }),
+  }
+  const value = await withStateLock(lock, () => { held = true; return "done" }, { fs: fsShim, now: () => 100_000 })
+  assert.equal(value, "done")
+  assert.ok(reads >= 1, "the release path read the file back before deciding")
+  assert.ok(!events.includes("unlink"), "a lock owned by another acquisition must survive our release")
 })
 
 // ---- end of generated suite ----
