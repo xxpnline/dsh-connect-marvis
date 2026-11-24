@@ -60,7 +60,13 @@ interface PluginContext {
 
 export function apply(ctx: PluginContext, rawConfig: unknown): void {
   // Explicit config wins; MARVIS_GATEWAY_* only supplies defaults when a field is absent.
-  const config = normalizeConfig({ ...envDefaults(process.env), ...(rawConfig && typeof rawConfig === 'object' ? rawConfig : {}) })
+  const merged = { ...envDefaults(process.env), ...(rawConfig && typeof rawConfig === 'object' ? rawConfig : {}) }
+  const config = normalizeConfig(merged)
+  // `cloudEnabled` is deliberately NOT part of the frozen normalizeConfig field table, so the
+  // normalised object never carries it — reading the switch from `config` would silently ignore
+  // the documented `cloudEnabled: false` and only the env var would work. Read it from the
+  // merged raw input instead. (tests/index.test.mjs U60 pins this.)
+  const cloud = cloudEnabled(merged)
   const home = dshHome()
   const locale = resolveLocale({ configLocale: config.locale, home })
   const adapter = new MarvisAdapter({ config: config as AdapterCtorOptions['config'], home, locale })
@@ -110,7 +116,7 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
     )
     // Second provider: cloud-only path. Registered separately so a failure here can never
     // take down the local gateway provider above (and vice versa).
-    if (cloudEnabled(config)) {
+    if (cloud) {
       const cloudAdapter = new CloudAdapter({ locale })
       try {
         track(ctx.llm.registerAdapter([CLOUD_PROVIDER_ID], cloudAdapter))
