@@ -50,10 +50,12 @@ function makeCtx({ withEffect = true } = {}) {
   return { ctx, disposed, effects, disposers, events, registered }
 }
 
-test('U57 apply releases all three registrations through ctx.effect', () => {
+test('U57 apply releases all six registrations through ctx.effect', () => {
+  // Three registrations for the gateway provider plus three for the cloud provider
+  // (PLAN-CLOUD-V2 §1: the cloud path is a second provider, not a fallback inside the first).
   const { ctx, disposed, disposers, registered } = makeCtx()
   apply(ctx, {})
-  assert.equal(registered.length, 3)
+  assert.equal(registered.length, 6)
   assert.deepEqual(disposed, [], 'nothing disposed while the plugin is active')
   assert.equal(typeof ctx.effect, 'function')
 
@@ -61,9 +63,11 @@ test('U57 apply releases all three registrations through ctx.effect', () => {
   const disposer = disposers[0]
   assert.equal(typeof disposer, 'function')
   disposer()
-  assert.deepEqual(disposed.sort(), ['adapter', 'discovery', 'providers'])
+  assert.deepEqual(disposed.sort(), [
+    'adapter', 'adapter', 'discovery', 'discovery', 'providers', 'providers',
+  ])
   disposer()
-  assert.equal(disposed.length, 3, 'releasing twice is a no-op')
+  assert.equal(disposed.length, 6, 'releasing twice is a no-op')
 })
 
 test('U58 apply falls back to ctx.on("dispose") when ctx.effect is unavailable', () => {
@@ -72,7 +76,9 @@ test('U58 apply falls back to ctx.on("dispose") when ctx.effect is unavailable',
   assert.equal(events.length, 1)
   assert.equal(events[0].event, 'dispose')
   events[0].cb()
-  assert.deepEqual(disposed.sort(), ['adapter', 'discovery', 'providers'])
+  assert.deepEqual(disposed.sort(), [
+    'adapter', 'adapter', 'discovery', 'discovery', 'providers', 'providers',
+  ])
 })
 
 test('U59 a failing later registration releases the earlier ones and rethrows', () => {

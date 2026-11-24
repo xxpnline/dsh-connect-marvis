@@ -13,6 +13,7 @@
 import { readFileSync, existsSync, mkdirSync, rmSync, copyFileSync, readdirSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { join, resolve, dirname } from 'node:path'
+import { HISTORICAL_FLOOR, mapFloorProblems } from './map-floor.mjs'
 
 const ROOT = process.cwd()
 const MAP_PATH = join(ROOT, 'docs', 'MIGRATION-MAP.json')
@@ -20,7 +21,7 @@ const LIB = join(ROOT, 'lib')
 
 // ---- argument parsing (order-independent) --------------------------------
 let from = '.v2-out/cutover'
-let expect = 31
+let expect = null // defaults to the migration map's runtimeTotal (see below)
 let backup = process.env.MARVIS_BACKUP_TAR || resolve(ROOT, '..', 'lib-v051-before-cutover.tar')
 const argv = process.argv.slice(2)
 for (let i = 0; i < argv.length; i++) {
@@ -33,13 +34,17 @@ for (let i = 0; i < argv.length; i++) {
 const SRC = resolve(ROOT, from)
 const backupAbs = resolve(backup)
 
-if (!Number.isSafeInteger(expect) || expect <= 0) {
-  console.error('INVALID_EXPECT')
-  process.exit(1)
-}
+// NOTE: the `expect` guard must run AFTER the map is read, because the default value comes
+// from `map.runtimeTotal`. Validating first made the documented default invocation fail with
+// INVALID_EXPECT (caught by GATE0-CLOUD-REVIEW R6).
 
 // ---- map guards -----------------------------------------------------------
 const map = JSON.parse(readFileSync(MAP_PATH, 'utf8'))
+if (expect === null) expect = map.runtimeTotal
+if (!Number.isSafeInteger(expect) || expect < HISTORICAL_FLOOR) {
+  console.error(`REFUSE_PROMOTE_PARTIAL invalid expect=${expect}`)
+  process.exit(1)
+}
 if (map.runtimeTotal !== expect || !Array.isArray(map.entries) || map.entries.length !== expect) {
   console.error(`REFUSE_PROMOTE_PARTIAL runtimeTotal=${map.runtimeTotal} entries=${map.entries?.length} expect=${expect}`)
   process.exit(1)
@@ -49,13 +54,14 @@ if (!map.entries.every((e) => e.status === 'ported')) {
   process.exit(1)
 }
 
-const names = map.entries.map((e) => {
-  const f = basenameFromFrom(e.from)
-  return /^[^*]+\.js$/.test(f) ? f : `${f.replace(/\.js$/, '')}.js`
-})
+const names = map.entries.map((e) => basenameFromFrom(e.from))
 function basenameFromFrom(from) {
   const parts = String(from).split(/[\\/]/)
-  return parts[parts.length - 1]
+  const last = parts[parts.length - 1]
+  // TS sources must map onto their emitted `.js` name: without stripping the extension the
+  // cloud modules became `cloud-credentials.ts.js` and promotion failed (GATE0-CLOUD-REVIEW
+  // R6). The client glob keeps its wildcard so the caller can special-case it.
+  return last.replace(/\.tsx?$/, '.js')
 }
 if (names.length !== expect || new Set(names).size !== expect) {
   console.error(`REFUSE_PROMOTE_PARTIAL names=${names.length} unique=${new Set(names).size}`)

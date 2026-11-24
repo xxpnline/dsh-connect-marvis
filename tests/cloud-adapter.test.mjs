@@ -1,0 +1,434 @@
+/**
+ * C-ADP01..C-ADP34: the cloud adapter's translation and stream shape.
+ *
+ * The stream contract is the fragile part: DSH's validator requires every `block-start` to be
+ * closed by a matching `block-end`, `usage` before `finish`, and `finish` last with an object
+ * reason. These tests drive the adapter through an injected fetch so the real generator runs
+ * without touching the network.
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+import { CLOUD_PROVIDER_ID, CloudAdapter, cloudModelIds } from '../.v2-test/targets/cloud-adapter.js'
+import { CODES } from '../.v2-test/targets/errors.js'
+
+const credentials = {
+  accessToken: 'mv_test_token_0000000000000001',
+  openid: 'openid-test-0000000000000001',
+  guid: 'guid-test-0000000000000000000001',
+  qimei36: 'guid-test-0000000000000000000001',
+  loginType: 'WX',
+  refreshToken: '',
+  expiresAt: 0,
+  nickname: 'tester',
+  source: 'direct',
+  cookieDb: 'C:/fake/Cookies',
+}
+
+const ticket = {
+  uskey: 'u'.repeat(504),
+  addonVersion: '1.60.3200.327',
+  ticket: {
+    conversationId: 'conv_0123456789abcdef0123456789abcdef',
+    responseId: 'resp_0123456789abcdef0123456789abcdef',
+    nonce: '11111111-2222-3333-4444-555555555555',
+    model: 'main-auto',
+  },
+}
+
+/** Build an adapter whose HTTP layer is a queue of canned responses. */
+function adapterWith(responses, options = {}) {
+  const calls = []
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, body: JSON.parse(init.body) })
+    const next = responses.shift()
+    if (!next) throw new Error('no canned response left')
+    if (next instanceof Error) throw next
+    return next
+  }
+  const adapter = new CloudAdapter({
+    credentials: () => credentials,
+    fetchImpl,
+    // Never touch the real beacon addon in tests.
+    mint: () => ticket,
+    // Never touch the real renewal endpoint in tests.
+    refresh: async () => ({ ok: false, expiresInSeconds: 0, accessToken: credentials.accessToken, tokenChanged: false }),
+    ...options,
+  })
+  return { adapter, calls }
+}
+
+function chatResponse(payload, status = 200) {
+  return new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } })
+}
+
+/** Collect the whole generator into an array. */
+async function drain(gen) {
+  const out = []
+  for await (const chunk of gen) out.push(chunk)
+  return out
+}
+
+test('C-ADP01 the provider id is marvis-cloud', () => {
+  assert.equal(CLOUD_PROVIDER_ID, 'marvis-cloud')
+})
+
+test('C-ADP02 the advertised model ids match the catalogue', () => {
+  assert.deepEqual(cloudModelIds(), [
+    'main-auto',
+    'deepseek-v4-pro-external',
+    'hy3',
+    'hy3-preview-agent',
+    'HY-Vision-2.0-instruct',
+    'hunyuan-turbos-vision',
+    'venus-vision-llm',
+  ])
+})
+
+test('C-ADP03 providerInfo reports a localized name and description', () => {
+  const zh = new CloudAdapter({ credentials: () => credentials, locale: 'zh-CN' }).providerInfo('marvis-cloud')
+  assert.equal(zh.id, 'marvis-cloud')
+  assert.match(zh.name, /云端/)
+  assert.match(zh.description, /不需要本地/)
+
+  const en = new CloudAdapter({ credentials: () => credentials, locale: 'en' }).providerInfo('marvis-cloud')
+  assert.match(en.name, /Cloud/)
+  assert.match(en.description, /no local Marvis client/)
+})
+
+test('C-ADP04 listModels exposes every catalogue entry with a context window', async () => {
+  const { adapter } = adapterWith([])
+  const models = await adapter.listModels('marvis-cloud')
+  assert.equal(models.length, 7)
+  for (const model of models) {
+    assert.equal(model.provider, 'marvis-cloud')
+    assert.ok(model.context.contextWindow > 0, model.id)
+    assert.ok(model.defaultMaxTokens > 0, model.id)
+  }
+})
+
+test('C-ADP05 resolveModel keeps the conservative output ceiling', async () => {
+  const { adapter } = adapterWith([])
+  const model = await adapter.resolveModel('marvis-cloud', 'main-auto')
+  assert.equal(model.id, 'main-auto')
+  assert.equal(model.context.contextWindow, 1000000)
+  assert.equal(model.defaultMaxTokens, 32000)
+})
+
+test('C-ADP06 prepareCall returns a model plus a stream function', async () => {
+  const { adapter } = adapterWith([])
+  const prepared = await adapter.prepareCall('marvis-cloud', 'main-auto')
+  assert.equal(prepared.model.id, 'main-auto')
+  assert.equal(typeof prepared.stream, 'function')
+})
+
+test('C-ADP07 text-only content blocks collapse to a plain string', () => {
+  const { adapter } = adapterWith([])
+  const result = adapter.toCloudContent([{ type: 'text', text: 'hello' }])
+  assert.equal(result.content, 'hello')
+  assert.equal(result.hasImage, false)
+})
+
+test('C-ADP08 multiple text blocks become an array of text parts', () => {
+  const { adapter } = adapterWith([])
+  const result = adapter.toCloudContent([{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }])
+  assert.deepEqual(result.content, [{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }])
+})
+
+test('C-ADP09 reasoning blocks are dropped from prompt material', () => {
+  const { adapter } = adapterWith([])
+  const result = adapter.toCloudContent([{ type: 'reasoning', text: 'thinking' }, { type: 'text', text: 'answer' }])
+  assert.equal(result.content, 'answer')
+})
+
+test('C-ADP10 an inline base64 image becomes a data URL', () => {
+  const { adapter } = adapterWith([])
+  const result = adapter.toCloudContent([{ type: 'image', data: 'AAAA', mimeType: 'image/jpeg' }])
+  assert.equal(result.hasImage, true)
+  assert.deepEqual(result.content, [{ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,AAAA' } }])
+})
+
+test('C-ADP11 an image that already carries a data URL is not double-prefixed', () => {
+  const { adapter } = adapterWith([])
+  const result = adapter.toCloudContent([{ type: 'image', data: 'data:image/png;base64:AAAA' }])
+  assert.equal(result.content[0].image_url.url, 'data:image/png;base64:AAAA')
+})
+
+test('C-ADP12 a durable attachment reference is skipped rather than forwarded as garbage', () => {
+  const { adapter } = adapterWith([])
+  const result = adapter.toCloudContent([{ type: 'image', attachment: { id: 'att_1' } }, { type: 'text', text: 'see image' }])
+  assert.equal(result.hasImage, false)
+  assert.equal(result.content, 'see image')
+})
+
+test('C-ADP13 toCloudMessages folds the system prompt into the first user turn', () => {
+  // Gate0 R4-2: the endpoint 403s (4100406) on a role:"system" turn containing a persona
+  // phrase and rejects two system turns with 3000101, so the adapter folds every system
+  // fragment into the first user turn instead of sending a system message at all.
+  const { adapter } = adapterWith([])
+  const messages = adapter.toCloudMessages({
+    system: 'be brief',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+  })
+  assert.equal(messages.length, 1)
+  assert.equal(messages[0].role, 'user')
+  assert.equal(messages[0].content, 'be brief\n\nhi')
+})
+
+test('C-ADP13b system blocks inside messages are folded too, never emitted as system', () => {
+  const { adapter } = adapterWith([])
+  const messages = adapter.toCloudMessages({
+    messages: [
+      { role: 'system', content: [{ type: 'text', text: 'You are an AI agent' }] },
+      { role: 'user', content: [{ type: 'text', text: 'hello' }] },
+    ],
+  })
+  assert.equal(messages.filter((m) => m.role === 'system').length, 0)
+  assert.equal(messages[0].content, 'You are an AI agent\n\nhello')
+})
+
+test('C-ADP13c two system sources join with a blank line, in order', () => {
+  const { adapter } = adapterWith([])
+  const messages = adapter.toCloudMessages({
+    system: 'first',
+    messages: [
+      { role: 'system', content: [{ type: 'text', text: 'second' }] },
+      { role: 'user', content: [{ type: 'text', text: 'q' }] },
+    ],
+  })
+  assert.equal(messages.length, 1)
+  assert.equal(messages[0].content, 'first\n\nsecond\n\nq')
+})
+
+test('C-ADP13d a system prompt with no user turn creates one', () => {
+  const { adapter } = adapterWith([])
+  const messages = adapter.toCloudMessages({ system: 'only system', messages: [] })
+  assert.equal(messages.length, 1)
+  assert.equal(messages[0].role, 'user')
+  assert.equal(messages[0].content, 'only system')
+})
+
+test('C-ADP14 a tool-result message becomes a role:tool message with its call id', () => {
+  const { adapter } = adapterWith([])
+  const messages = adapter.toCloudMessages({
+    messages: [
+      { role: 'user', content: [{ type: 'text', text: 'what time' }] },
+      { role: 'user', content: [{ type: 'tool-result', toolCallId: 'call_1', content: [{ type: 'text', text: '12:00' }] }] },
+    ],
+  })
+  const tool = messages.find((m) => m.role === 'tool')
+  assert.ok(tool)
+  assert.equal(tool.tool_call_id, 'call_1')
+  assert.equal(tool.content, '12:00')
+})
+
+test('C-ADP15 an assistant message with tool-call blocks carries structured tool_calls', () => {
+  const { adapter } = adapterWith([])
+  const messages = adapter.toCloudMessages({
+    messages: [
+      { role: 'assistant', content: [{ type: 'tool-call', id: 'call_9', name: 'get_time', arguments: '{"tz":"UTC"}' }] },
+    ],
+  })
+  assert.equal(messages[0].role, 'assistant')
+  assert.equal(messages[0].tool_calls[0].id, 'call_9')
+  assert.equal(messages[0].tool_calls[0].function.name, 'get_time')
+  assert.equal(messages[0].tool_calls[0].function.arguments, '{"tz":"UTC"}')
+})
+
+test('C-ADP16 empty assistant content is null when tool calls are present', () => {
+  const { adapter } = adapterWith([])
+  const messages = adapter.toCloudMessages({
+    messages: [{ role: 'assistant', content: [{ type: 'tool-call', id: 'c', name: 'n', arguments: '{}' }] }],
+  })
+  assert.equal(messages[0].content, null)
+})
+
+test('C-ADP17 toCloudTools maps DSH tool schemas onto OpenAI functions', () => {
+  const { adapter } = adapterWith([])
+  const tools = adapter.toCloudTools([
+    { name: 'get_time', description: 'now', parameters: { type: 'object', properties: { tz: { type: 'string' } } } },
+  ])
+  assert.equal(tools.length, 1)
+  assert.equal(tools[0].type, 'function')
+  assert.equal(tools[0].function.name, 'get_time')
+  assert.deepEqual(tools[0].function.parameters.properties.tz, { type: 'string' })
+})
+
+test('C-ADP18 tools without a name are dropped, and a missing schema defaults to an object', () => {
+  const { adapter } = adapterWith([])
+  const tools = adapter.toCloudTools([{ description: 'nameless' }, { name: 'ok' }])
+  assert.equal(tools.length, 1)
+  assert.deepEqual(tools[0].function.parameters, { type: 'object', properties: {} })
+})
+
+test('C-ADP19 a non-array tools value yields an empty list', () => {
+  const { adapter } = adapterWith([])
+  assert.deepEqual(adapter.toCloudTools(undefined), [])
+  assert.deepEqual(adapter.toCloudTools('nope'), [])
+})
+
+test('C-ADP20 a text-only response emits start/delta/end, usage, then finish', async () => {
+  const { adapter } = adapterWith([
+    chatResponse({
+      choices: [{ message: { content: '你好' }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 20, completion_tokens: 3 },
+    }),
+  ])
+  const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] }))
+  assert.deepEqual(chunks.map((c) => c.type), ['block-start', 'text-delta', 'block-end', 'usage', 'finish'])
+  assert.equal(chunks[1].text, '你好')
+  assert.equal(chunks[3].usage.inputTokens, 20)
+  assert.deepEqual(chunks[4].reason, { kind: 'stop' })
+})
+
+test('C-ADP21 reasoning is emitted in its own block before text', async () => {
+  const { adapter } = adapterWith([
+    chatResponse({ choices: [{ message: { reasoning_content: 'thinking', content: 'answer' }, finish_reason: 'stop' }] }),
+  ])
+  const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
+  assert.deepEqual(chunks.map((c) => c.type), [
+    'block-start', 'reasoning-delta', 'block-end',
+    'block-start', 'text-delta', 'block-end',
+    'finish',
+  ])
+  assert.equal(chunks[0].blockType, 'reasoning')
+  assert.equal(chunks[3].blockType, 'text')
+})
+
+test('C-ADP22 every block-start is closed by a matching block-end of the same type', async () => {
+  const { adapter } = adapterWith([
+    chatResponse({ choices: [{ message: { reasoning_content: 'r', content: 'c' }, finish_reason: 'stop' }] }),
+  ])
+  const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
+  const open = []
+  for (const chunk of chunks) {
+    if (chunk.type === 'block-start') open.push({ index: chunk.index, blockType: chunk.blockType })
+    if (chunk.type === 'block-end') {
+      const last = open.pop()
+      assert.ok(last, `block-end ${chunk.index} with nothing open`)
+      assert.equal(chunk.index, last.index)
+      assert.equal(chunk.block.type, last.blockType)
+    }
+  }
+  assert.equal(open.length, 0)
+})
+
+test('C-ADP23 block indexes increase from zero without gaps', async () => {
+  const { adapter } = adapterWith([
+    chatResponse({ choices: [{ message: { reasoning_content: 'r', content: 'c' }, finish_reason: 'stop' }] }),
+  ])
+  const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
+  const starts = chunks.filter((c) => c.type === 'block-start').map((c) => c.index)
+  assert.deepEqual(starts, [0, 1])
+})
+
+test('C-ADP24 a tool-call response opens a tool-call block and finishes with tool-calls', async () => {
+  const { adapter } = adapterWith([
+    chatResponse({
+      choices: [{
+        message: { content: null, tool_calls: [{ id: 'call_x', type: 'function', function: { name: 'get_time', arguments: '{}' } }] },
+        finish_reason: 'tool_calls',
+      }],
+    }),
+  ])
+  const chunks = await drain(adapter.stream({
+    model: 'main-auto',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'time?' }] }],
+    tools: [{ name: 'get_time', parameters: { type: 'object', properties: {} } }],
+  }))
+  assert.deepEqual(chunks.map((c) => c.type), ['block-start', 'tool-call-delta', 'block-end', 'finish'])
+  assert.equal(chunks[0].blockType, 'tool-call')
+  assert.equal(chunks[1].id, 'call_x')
+  assert.equal(chunks[1].name, 'get_time')
+  assert.equal(chunks[2].block.type, 'tool-call')
+  assert.equal(chunks[2].block.arguments, '{}')
+  assert.deepEqual(chunks[3].reason, { kind: 'tool-calls' })
+})
+
+test('C-ADP25 an empty body is not a success: it finishes with EMPTY_RESPONSE', async () => {
+  const { adapter } = adapterWith([chatResponse({ choices: [{ message: { content: '' }, finish_reason: 'stop' }] })])
+  const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
+  assert.equal(chunks.length, 1)
+  assert.equal(chunks[0].type, 'finish')
+  assert.equal(chunks[0].reason.kind, 'error')
+  assert.equal(chunks[0].reason.failure.code, CODES.EMPTY_RESPONSE)
+})
+
+test('C-ADP26 finish_reason length maps to max-tokens', async () => {
+  const { adapter } = adapterWith([chatResponse({ choices: [{ message: { content: 'cut' }, finish_reason: 'length' }] })])
+  const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
+  assert.deepEqual(chunks.at(-1).reason, { kind: 'max-tokens' })
+})
+
+test('C-ADP27 an unknown model fails with CONFIG before any request is sent', async () => {
+  const { adapter, calls } = adapterWith([])
+  const chunks = await drain(adapter.stream({ model: 'deepseek-v4-1-flash-261017', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
+  assert.equal(chunks[0].reason.kind, 'error')
+  assert.equal(chunks[0].reason.failure.code, CODES.CONFIG)
+  assert.equal(calls.length, 0)
+})
+
+test('C-ADP28 an image on a non-vision model fails with CONFIG before any request', async () => {
+  const { adapter, calls } = adapterWith([])
+  const chunks = await drain(adapter.stream({
+    model: 'main-auto',
+    messages: [{ role: 'user', content: [{ type: 'image', data: 'AAAA', mimeType: 'image/png' }] }],
+  }))
+  assert.equal(chunks[0].reason.failure.code, CODES.CONFIG)
+  assert.match(String(chunks[0].reason.failure.message), /HY-Vision-2\.0-instruct/)
+  assert.equal(calls.length, 0)
+})
+
+test('C-ADP29 an already-aborted signal finishes as aborted without a request', async () => {
+  const { adapter, calls } = adapterWith([])
+  const controller = new AbortController()
+  controller.abort()
+  const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }], signal: controller.signal }))
+  assert.equal(chunks[0].reason.kind, 'aborted')
+  assert.equal(calls.length, 0)
+})
+
+test('C-ADP30 a transport error finishes with TRANSPORT and marks the provider code', async () => {
+  const { adapter } = adapterWith([new Error('recv failed with error: 10054')])
+  const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
+  const finish = chunks.at(-1)
+  assert.equal(finish.reason.kind, 'error')
+  assert.equal(finish.reason.failure.code, CODES.TRANSPORT)
+  assert.equal(finish.reason.failure.providerCode, CODES.TRANSPORT)
+})
+
+test('C-ADP31 the aborted finish never carries a providerCode', async () => {
+  const { adapter } = adapterWith([])
+  const controller = new AbortController()
+  controller.abort()
+  const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }], signal: controller.signal }))
+  assert.equal('providerCode' in chunks[0].reason.failure, false)
+})
+
+test('C-ADP32 the request body never exceeds the model ceiling', async () => {
+  const { adapter, calls } = adapterWith([chatResponse({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] })])
+  await drain(adapter.stream({
+    model: 'main-auto',
+    maxTokens: 999999,
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }],
+  }))
+  assert.equal(calls[0].body.max_completion_tokens, 32000)
+})
+
+test('C-ADP33 a vision model receives the image as a data URL', async () => {
+  const { adapter, calls } = adapterWith([chatResponse({ choices: [{ message: { content: 'red' }, finish_reason: 'stop' }] })])
+  await drain(adapter.stream({
+    model: 'HY-Vision-2.0-instruct',
+    messages: [{ role: 'user', content: [{ type: 'image', data: 'AAAA', mimeType: 'image/png' }] }],
+  }))
+  const content = calls[0].body.messages[0].content
+  assert.equal(Array.isArray(content), true)
+  assert.equal(content[0].type, 'image_url')
+  assert.match(content[0].image_url.url, /^data:image\/png;base64,AAAA$/)
+})
+
+test('C-ADP34 an invalid JSON body finishes with EMPTY_RESPONSE rather than throwing', async () => {
+  const { adapter } = adapterWith([new Response('not json', { status: 200 })])
+  const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
+  assert.equal(chunks.at(-1).reason.failure.code, CODES.EMPTY_RESPONSE)
+})

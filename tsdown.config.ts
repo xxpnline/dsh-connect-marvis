@@ -1,6 +1,7 @@
 import { defineConfig } from 'tsdown'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { mapFloorProblems } from './scripts/map-floor.mjs'
 
 const HOST_PEERS = [
   '@deepseek-ai/schemastery',
@@ -50,15 +51,20 @@ for (const e of MAP.entries) {
 }
 
 // Cutover guard: never let a partial entry set clean the real lib/ directory.
-// Runtime set = 30 node modules + 1 client wildcard = 31. Every entry must be
-// ported; a partial map or any pending/deferred entry must refuse before clean:true.
+// Every entry must be ported; a partial map or any pending/deferred entry must refuse
+// before clean:true. The size floor lives in scripts/map-floor.mjs so every gate agrees:
+// the set may grow, but it may never shrink below the approved high-water mark.
 const OUT_ABS = resolve(process.cwd(), OUT)
 const LIB_ABS = resolve(process.cwd(), 'lib')
 if (OUT_ABS === LIB_ABS) {
   const nodeCount = Object.keys(nodeEntries).length
   const clientCount = MAP.entries.filter((e) => e.to.includes('*')).length
   const allPorted = MAP.entries.every((e) => e.status === 'ported')
-  if (MAP.runtimeTotal !== 31 || nodeCount + clientCount !== 31 || !allPorted) {
+  if (
+    mapFloorProblems(MAP).length > 0 ||
+    nodeCount + clientCount !== MAP.runtimeTotal ||
+    !allPorted
+  ) {
     throw new Error('REFUSE_CLEAN_LIB_PARTIAL_ENTRY')
   }
 }

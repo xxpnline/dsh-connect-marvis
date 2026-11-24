@@ -7,6 +7,11 @@
  *  - `registerAdapter(['marvis'], adapter)`
  *  - `registerConfigurableProviders([...])` with `settingsPath: []`
  *  - `registerModelDiscovery('marvis', ...)` for the settings model picker
+ *
+ * v0.7 adds a SECOND provider, `marvis-cloud`, which talks to the cloud chat endpoint
+ * directly and therefore keeps working with the local client closed. It is registered
+ * independently (its own adapter, namespace and discovery) so the `marvis` gateway path
+ * above stays byte-identical.
  */
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -17,6 +22,8 @@ import { listModels } from './models.js'
 import { resolveLocale } from './i18n.js'
 import { maskToken } from './tokens.js'
 import { registerWebRoutes } from './web-routes.js'
+import { CloudAdapter, CLOUD_PROVIDER_ID } from './cloud-adapter.js'
+import { cloudEnabled, CLOUD_SETTINGS_NAMESPACE } from './cloud-config.js'
 
 export const name = 'dsh-connect-marvis'
 export const inject = ['llm']
@@ -24,6 +31,7 @@ export { Config }
 
 export const PROVIDER_ID = 'marvis'
 export const SETTINGS_NAMESPACE = 'marvis'
+export { CLOUD_PROVIDER_ID, CLOUD_SETTINGS_NAMESPACE }
 
 function dshHome(): string {
   return process.env.DSH_HOME || join(homedir(), '.dsh')
@@ -100,6 +108,36 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
         })),
       ),
     )
+    // Second provider: cloud-only path. Registered separately so a failure here can never
+    // take down the local gateway provider above (and vice versa).
+    if (cloudEnabled(config)) {
+      const cloudAdapter = new CloudAdapter({ locale })
+      try {
+        track(ctx.llm.registerAdapter([CLOUD_PROVIDER_ID], cloudAdapter))
+        track(
+          ctx.llm.registerConfigurableProviders([
+            {
+              provider: CLOUD_PROVIDER_ID,
+              displayName: cloudAdapter.providerInfo(CLOUD_PROVIDER_ID).name,
+              settingsNs: CLOUD_SETTINGS_NAMESPACE,
+              settingsPath: [],
+            },
+          ]),
+        )
+        track(
+          ctx.llm.registerModelDiscovery(CLOUD_SETTINGS_NAMESPACE, async () =>
+            (await cloudAdapter.listModels(CLOUD_PROVIDER_ID)).map((model) => ({
+              id: model.id,
+              name: model.name,
+              ...(model.description ? { description: model.description } : {}),
+            })),
+          ),
+        )
+      } catch (err) {
+        // A duplicate namespace or a broken catalogue must not disable the gateway provider.
+        ctx.logger?.debug?.('marvis-cloud registration failed', err instanceof Error ? err.message : String(err))
+      }
+    }
   } catch (err) {
     disposeAll()
     throw err

@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto'
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { HISTORICAL_FLOOR, mapFloorProblems } from './map-floor.mjs'
 
 const ROOT = process.cwd()
 const MAP_PATH = join(ROOT, 'docs', 'MIGRATION-MAP.json')
@@ -50,7 +51,7 @@ try {
 } catch {
   fail('MAP_UNREADABLE')
 }
-if (map.runtimeTotal !== 31) fail('MANIFEST_INCOMPLETE')
+if (mapFloorProblems(map).length > 0) fail('MANIFEST_INCOMPLETE ' + mapFloorProblems(map).join('; '))
 if (!Array.isArray(map.entries) || map.entries.length !== map.runtimeTotal) fail('MANIFEST_INCOMPLETE')
 
 // Module name from the `to` field (basename, strip .ts/.tsx). Wildcard client
@@ -63,7 +64,7 @@ function moduleName(entry) {
 
 const entries = map.entries.map((e) => ({ ...e, name: moduleName(e) }))
 const names = entries.map((e) => e.name)
-if (new Set(names).size !== 31 || names.includes('client') === false) fail('MANIFEST_INCOMPLETE')
+if (new Set(names).size !== map.runtimeTotal || names.includes('client') === false) fail('MANIFEST_INCOMPLETE')
 
 function sha256(file) {
   return createHash('sha256').update(readFileSync(file)).digest('hex')
@@ -92,7 +93,7 @@ for (const e of entries) {
     sha256: sha256(abs),
   }
 }
-if (Object.keys(modules).length !== 31) fail('MANIFEST_INCOMPLETE')
+if (Object.keys(modules).length !== map.runtimeTotal) fail('MANIFEST_INCOMPLETE')
 
 // The client entry stays the V0 scaffold until V3 migrates the real bundle, so
 // only V3/cutover may treat the built client.js as the runtime client.
