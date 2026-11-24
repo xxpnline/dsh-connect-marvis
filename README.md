@@ -1,14 +1,40 @@
 # dsh-connect-marvis
 
-把本机的 **Marvis** 注册为 DeepSeek Harness 的 LLM provider（`marvis`）。Provider 通过
-Marvis 桌面端本地 gateway（默认 `ws://127.0.0.1:10123/?token=…`）走真实的
-`conversations.create` / `agent.run` 协议，流式回传 ag_ui 事件；token 由 CDP 自动发现并缓存。
+把 **Marvis** 注册为 DeepSeek Harness 的 LLM provider。v0.7.0 起提供**两个独立 provider**：
+
+| provider | 前置条件 | 链路 | 能力 |
+|---|---|---|---|
+| `marvis` | 本地 Marvis 客户端**必须运行** | 本机 gateway `ws://127.0.0.1:10123` → `conversations.create` / `agent.run`，流式回传 ag_ui 事件 | 完整 Agent（工具、MCP、知识库、四个管家） |
+| `marvis-cloud` | 客户端**可以完全不运行**，但本机必须**曾登录过** | `node:sqlite` 读 Cookies → `beacon_napi.node` 出票 → HTTPS 直连云端 | 纯推理（文本、推理链、视觉、`tool_calls`） |
+
+两者 namespace 独立、**互不 fallback**（能力集不同，静默切换会让人以为有工具能力却实际没有）。
+云端 provider 可用 `MARVIS_CLOUD_ENABLED=0` 或 config `cloudEnabled: false` 关闭。
 
 - 零运行时依赖：只用 `node:` 内置模块 + 全局 `fetch`/`WebSocket`，没有任何
   `@deepseek-ai/*` 裸 import，因此不受 profile 里 peer 版本漂移影响。
 - 适配器实现运行中 DSH（0.2.2-rc.5）实际调用的 `prepareCall()` / `stream()` 契约，
   `model.context = { contextWindow }`。
-- 真实运行证据：`../.dsh-tmp/marvis-plan/artifacts/`（M1–M5、E2E、gateway 探针）。
+- 真实运行证据：`../.dsh-tmp/marvis-plan/artifacts/`、`../.plan-review/artifacts/v2/`。
+
+## 「Marvis 不开也能用」
+
+这是 v0.7.0 的核心新增能力，实测于 Marvis 客户端**全部进程关闭**的状态：
+
+```bash
+tasklist /FI "IMAGENAME eq Marvis.exe" /NH      # No tasks are running
+tasklist /FI "IMAGENAME eq MarvisHost.exe" /NH  # No tasks are running
+# 10123 / 9222 均无监听
+"$DSH" "$BIN" --profile <指向 marvis-cloud 的 profile> "只回复两个字：云通"
+# 云通
+```
+
+链路三步：`node:sqlite` 只读打开客户端落盘的 `electron_data/Network/Cookies`（`value` 列是明文，
+`encrypted_value` 长度为 0）→ 用安装目录里的 `beacon_napi.node` 现算 uskey 票据 →
+`fetch` 直连 `yybadaccess.3g.qq.com`。**不需要 Python、不需要 CDP、不需要 UAC、不需要客户端运行。**
+
+边界（诚实列出，详见 `docs/CAPABILITIES-v0.7.md`）：前提是本机曾登录过；`accessToken` 有绝对寿命
+（实测约 53 分钟量级，靠 refresh 接口滑动续期 7200s）；依赖安装目录里的 `beacon_napi.node`
+（完全卸载后出票能力消失）；云端接口不是公开契约。
 
 ## 客户端 UI（v0.4 控制台）
 
@@ -111,16 +137,22 @@ node lib/bin.js version
 
 ## 安全边界
 
-- 不修改 Marvis 安装目录、不写注册表、不读浏览器 cookie。
-- token 只出现在内存与用户级缓存 `<DSH_HOME>/marvis-token.json`（0600）；日志/JSON 一律
-  8 位前缀掩码（形如 `fb18396d****(36)`），截图与文档同规则。
+- 不修改 Marvis 安装目录、不写注册表。
+- `marvis` 的 token 只出现在内存与用户级缓存 `<DSH_HOME>/marvis-token.json`（0600）；
+  日志/JSON 一律 8 位前缀掩码（形如 `fb18396d****(36)`），截图与文档同规则。
+- `marvis-cloud` 的凭据只从客户端 Cookies 读取，**不复制、不落盘、不打印**；测试夹具使用同形状
+  假值，泄漏扫描（`audit/spikes/leak-scan.mjs`）在 `lib/ docs/ src/` 上 `TOKEN_VALUE_HITS=0`，
+  注入指纹的负向对照会报红并 exit 1。
 - 鉴权失败判据：HTTP 401、WS 建连失败、ack 超时（≥10s）。关闭码只作兜底：1005（服务端
   无状态拒绝握手）归 `MARVIS_AUTH`，其余关闭码（含正常收尾的 1006）归 `MARVIS_TRANSPORT`；
   实测坏 token 根本没建连，好 token 关闭码为 1006。
 - 额度护栏在建立任何 socket 之前检查（`socketsOpened=0`），不足时直接 `QUOTA`。
+- 云端请求的 `User-Agent` 带 DSH 归因（`deepseek-harness/<version>`），版本号从 `package.json`
+  读取，不手写——`tests/cloud-client.test.mjs` C-CLI03b 钉死这一点。
 
 ## 文档
 
+- [能力对照清单 v0.7（含「Marvis 不开也能用」）](docs/CAPABILITIES-v0.7.md)
 - [安装与升级](docs/INSTALL.md)
 - [使用与排错](docs/USAGE.md)
 - [配置项](docs/CONFIG.md)
@@ -145,15 +177,20 @@ node lib/bin.js version
 
 ## 状态
 
-v0.1 的 M1–M6 全绿（unit 70）；v0.2 的 P1–P5 已全部合入（限流/预算/状态文件、多账号与 auth 单次换号、
-用量/快照、6 场景仿真、`--out` 必填与帧数来源标注）；v0.3 的 U1–U4 已全部合入（三条只读路由、
-输入框胶囊、模型标签替换槽、每日额度快照与 SVG 趋势、浏览器级验收脚本）；v0.4 已合入五 tab 控制台、
-10 条读写路由、主题 token 修复、本机登录账号识别（`identity` / `whoami`）；v0.5 已合入账号池控制台
-（勾选 / 全选 / 批量测试 / 重新检测本机账号 / 导出导入 / 活动记录）；v0.5.1 把换号从硬编码规则升级为可编辑策略
-（`autoSwitch`、`switchOnAuth` / `switchOnQuota` / `switchOnRateLimit`、`maxSwitchesPerCall`、按错误码 bench 时长），
-预检阶段最多换 N 次、收到第一帧后永不换号，每次切换写入活动记录；路由增至 19 条（7 读 + 9 写 + 元路由 + 404）。
-当前版本 `0.5.1`，unit `222` 通过 / `0` 失败（v0.1 基线 70 + v0.2 的 33 + v0.3 的 31 + v0.4 的 47 + v0.5 的 21 + v0.5.1 的 20），
-E2E `6/6`，integration `8/8`，仿真 `SIM_PASS 6/6`。
-MUST 6 的 REST 分支未验证，按 SPEC 允许的静态 fallback 交付；Marvis 无推理强度（不建议伪造），
-详见 `docs/VERDICT-v0.3.md` 的已知限制。
+当前版本 **`0.7.0`**，`node --test tests/*.test.mjs` → **1436 tests / 1435 pass / 0 fail / 1 skip**；
+两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`SCANNED_NODE_FILES 37`）；
+`verify:entries --wave lib` → `RUNTIME_TOTAL 38/38`、`NODE_MODULES_OK 37/37`。
+
+版本沿革：v0.1 M1–M6（unit 70）；v0.2 P1–P5（限流/预算/状态文件、多账号、用量/快照、6 场景仿真）；
+v0.3 U1–U4（只读路由、输入框胶囊、模型标签槽、额度快照与 SVG 趋势）；v0.4 五 tab 控制台 +
+10 条读写路由 + `identity`；v0.5 账号池控制台；v0.5.1 换号策略化；v0.6.0 全量 TypeScript 化 +
+真实 SSE 客户端 + 四道防假绿闸；**v0.7.0 新增 `marvis-cloud` provider（客户端可全关）**。
+
+防假绿闸（v0.7.0）：`verify:map`（批准集合锚定在 `scripts/approved-modules.mjs` 代码里）、
+`verify:coverage`（每个批准模块必须有直测或声明的可达间接测试）、`verify:surface`
+（37 模块 × 259 个导出绑定）、`verify:gates`（11 组攻击 × 5 道闸，全绿才算过）。
+构建产物 `lib/` 提交进仓库且构建幂等（`pnpm build` 后 `git status lib` 应为空）。
+
+已知限制与主动不做项见 `docs/CAPABILITIES-v0.7.md` §3/§4；Gate 0 边界限制见
+`../.plan-review/artifacts/v2/GATE0-CLOUD.md` §9。
 实现状态总表见 `../.dsh-tmp/marvis-plan/STATUS.md`。
