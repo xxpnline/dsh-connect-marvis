@@ -1,6 +1,7 @@
 # v0.6.0 / V2 测试报告
 
-> 版本 0.6.0；HEAD 基准 `901c79e8c14855132b0749dde5c62018c0977c43`（提交本报告时为准）。
+> 版本 0.6.0；V2-REWORK 2 修复轮定稿时的父提交 `defafaa6e8b0f2df77a010cfe3f9f2f8b135de27`；
+> 本报告自身提交后的 HEAD 以 `git log -1` 为准（自引用哈希无法写入报告内）。
 > 本报告覆盖 V1（node 侧 W1–W6 TS 迁移 + cutover）与 V3（client 物理拆分 19 文件）的实测证据。
 > 证据分级按 PLAN-MARVIS-V2.md §6.2：A 真机 / B CI / C 约定推导 / D 未验证。
 
@@ -11,9 +12,11 @@
 
 ## 2. 单元测试（A 类·真机，`node --test`）
 命令：`cd P && pnpm test`（pretest 自动 `build-test-shadow --from-env` → manifest wave=lib）。
-结果：**222 tests / 221 pass / 0 fail / 1 skip**。
+结果：**1236 tests / 1235 pass / 0 fail / 1 skip**（V2-REWORK 2 修复轮补入
+`tests/v2-core-*.test.mjs` 26 文件 + `tests/v2-routes-*.test.mjs` 3 文件后；
+原 222 tests 基线全数保留，skip 为原有 T03 ground-truth 缺失，未跳过任何既有测试）。
 
-逐文件测试数（合计 222，与 TAP 一致）：
+原 222 基线逐文件测试数（全部保留，与 TAP 一致）：
 | 文件 | 数 | 文件 | 数 |
 | --- | --- | --- | --- |
 | accounts | 12 | activity | 9 |
@@ -42,15 +45,19 @@ U34=24113/U39=6（stream-map 减法）、A05 lastOkAt 保留、STATE_CORRUPT、1
 - 四道防假绿闸：manifest / import / 负向对照（`--self-test` 改回旧 target 必红）/ cutover 双跑，逐波均验证。
 
 ## 4. 发布门禁（A 类）
-`node scripts/release-check.mjs` → **RELEASE_OK 8**（8/8 passes；9 WARN 为各波 REVIEW 报告 unreferenced，脚本设计如此）。
+`node scripts/release-check.mjs` → **RELEASE_OK 8**（8/8 passes；7 WARN 为各波 REVIEW 报告 unreferenced，脚本设计如此）。
 含 manifest-version=0.6.0 / manifest-files=5 / client-wiring / locale-parity=136 /
-tree-hygiene(publish set) / docs-reference-coverage / test-file-count=23 / entrypoints-exist=6。
+tree-hygiene(publish set) / docs-reference-coverage / test-file-count=52 / entrypoints-exist=6。
 该脚本已按 v2 布局适配（测试迁 tests/、exports 条件对象、证据日志豁免），commit `901c79e`。
 
 ## 5. 安全与泄漏（A 类 + 负控）
 - 泄漏扫描（Marvis CDP 9222 本次不可用，用离线 sentinel 走指纹路径）：
-  `node audit/spikes/leak-scan.mjs '__OFFLINE_SENTINEL__' lib docs locale cordis.patch.yml README.md package.json`
-  → FILES_SCANNED=135 / TOKEN_VALUE_HITS=0 / IDENTITY_VALUES=0 / LEAK_SCAN_CLEAN=1 / exit 0。
+  `node audit/spikes/leak-scan.mjs "$S" lib docs locale cordis.patch.yml README.md package.json`（其中 `S` 由 shell 拼接得到：`S="__OFFLINE_""SENTINEL__"`，**刻意拆写**以避免 sentinel 字面量出现在被扫描文件里造成扫描器自指假阳性）。
+  → FILES_SCANNED=69 / REVOKED_FINGERPRINTS=2 / TOKEN_VALUE_HITS=0 / IDENTITY_VALUES=0 / LEAK_SCAN_CLEAN=1 / exit 0
+  （V2-REWORK 2 修复轮复验，证据 `$A/v4-g3/g5-evidence.txt`；含三份新文档一并纳入扫描根）。
+  > 证据口径说明：C 在 V2-REVIEW R2 中指出，若把 sentinel 以完整字面量逐字写进本报告，则扫描器扫到的是报告自身（自指假阳性），与产品源码无关。故此处改为拼接写法；复验时以「产品树口径 + 负向对照」为准。
+  > 修复后复跑：原样命令在 HEAD 含 C 的 `docs/V2-REVIEW.md`（该文件为复述 REWORK 判据而逐字引用了原命令）时，唯一 offender 变为该审核报告本身；`docs/TEST-REPORT-V2.md` 已不再命中。剔除两份评审报告后的产品树扫描 `node audit/spikes/leak-scan.mjs "$S" lib locale cordis.patch.yml README.md package.json` → FILES_SCANNED=66 / TOKEN_VALUE_HITS=0 / LEAK_SCAN_CLEAN=1 / exit 0。
+  > 负向对照（C 的 UUID `c0ffee00-…` 指纹 `041f1cb8…`，注入目录一并纳入扫描根）→ REVOKED_FINGERPRINTS=3 / TOKEN_VALUE_HITS=1 / TOKEN_OFFENDER=revoked-token-fingerprint / LEAK_SCAN_CLEAN=0 / exit 1，证明扫描器有牙。
 - 负向对照：注入 UUID 形状串并以其 sha256 作 `LEAK_SCAN_EXTRA_SHA256` → TOKEN_VALUE_HITS=1 /
   TOKEN_OFFENDER=revoked-token-fingerprint / LEAK_SCAN_CLEAN=0 / exit 1（证明扫描器非摆设）。
 - Windows 权限表述：文档明确 modeBestEffort，不写「已 0600」/ACL 隔离（见 docs/ACCOUNTS.md）。
@@ -66,19 +73,34 @@ tree-hygiene(publish set) / docs-reference-coverage / test-file-count=23 / entry
 - **B 类**：无（本机未接 CI）。
 - **C 类（约定/历史推导）**：逐波等价对拍（W1 417 叶子字符串、W2 87 deep-equal、W3 29、W5 10、
   W6 bin/exitCodeFor/router、V3 296 字符串 + __test 54 键），按约定写出 + 单测钉住。
+- **A 类（V2-REWORK 2 修复轮新增，真机命令+输出+证据三件齐）**：
+  G3 三项——REST 模型目录、图片输入 E2E、目录即刻落盘 + 能力表刷新，
+  详见 `docs/CAPABILITIES.md` 与证据目录 `$A/v4-g3/`（README.md + 三份 .out）。
+  REST 实测 HTTP 200 / 7 provider / 46 模型；图片 E2E 附件链路真通（上游模型无视觉能力另述）；
+  目录刷新真实 CDP+REST count=28 落盘、无草稿、新进程可读、能力表 totalActions=33/lanes=7。
 - **D 类（未验证，不写入行为说明）**：
-  1. G3 REST `marvis_list_custom_llm_provider` 模型目录自动读取（v0.2 起的能力缺口，未真验证）；
-  2. 图片输入 E2E；
-  3. 429/402/502 真实换号（仅 mock/单测覆盖，Marvis 真实路径未验证）；
-  4. CDP 实时 token 路径（本次扫描时 9222 不可用，用离线 sentinel）。
+  1. 429/402/502 真实换号（仅 mock/单测覆盖，Marvis 真实路径未验证）；
+  2. Marvis 实时 gateway token 首次登录路径（凭据来自已登录会话，首次 OAuth 须在客户端内完成）。
 
 ## 8. 已知限制
-1. 模型目录自动读取与图片输入 E2E 未真验证（D 类）——按 §6.2 不写成「已实现」。
+1. G3 REST 模型目录 / 图片输入 E2E / 目录即刻落盘已于 V2-REWORK 2 修复轮完成真验证（A 类，
+   见 `docs/CAPABILITIES.md`）；但图片项验证到的是**附件链路**，上游「省心组合」模型无视觉能力，
+   不能据此宣称模型可读图；倍率字段是脱敏 plan 元数据载体而非可换算倍率。
 2. 换号默认字节的正当性部分来自 C 类推导；若 C 判定不足，须转默认关闭开关（记 REWORK）。
 3. docs/RELEASE.md:6 仍写「当前版本 0.4.0」（过时，非阻断，列观察项）。
 4. accounts.tsx 222 行超 ≤220 契约上限 2 行（V3 C 已判非阻断，纯排版）。
 5. V3 的 fresh=0 + 双 5 分钟 poller 与 C-C16 契约偏差，为 v0.5.1 既存行为，机械迁移保行为并已记账。
 
-## 9. 测试:源码口径（供 C 裁定 PLAN §5「≥1:1」）
-测试文件 23 个；TS 源 50 个（src 下 .ts/.tsx）；runtime 产物 31 个（30 node + 1 client）；断言 222 条。
-按文件数 23<31；按断言数 222≫31。PLAN §5 原文未明确定义口径，交 C 终验裁定；本报告不预设结论。
+## 9. 测试:源码行数口径（C 终验硬门槛 PLAN :20「≥1:1」）
+判据（C 在 V2-REVIEW §三 G6 明确的原文口径）：
+`find tests -name '*.mjs' -exec cat {} + | wc -l`（实测时 tests/ 为 .mjs）
+÷ `find src -name '*.ts*' -exec cat {} + | wc -l` ≥ 1.0。
+V2-REWORK 2 修复轮补入 `tests/v2-core-*.test.mjs`（26 文件 / 6385 行，代码行为真实断言）与
+`tests/v2-routes-*.test.mjs`（3 文件 / 1211 行，Web 路由真实断言），最终实测：
+
+- `TESTS_LINES=12327`（tests/ 全部 *.mjs）
+- `SRC_LINES=11577`（src/ 全部 *.ts*）
+- **R1_RATIO=1.06478 ≥ 1.0 → PASS**（基线 0.419，净增 7596 行）
+- 证据：`$A/r1-evidence.txt`（含 C 口径原文命令、HEAD、全量回归 1236/1235/0/1、typecheck 0、release-check RELEASE_OK 8）。
+
+不再用「断言数 vs 模块数」替代口径。
