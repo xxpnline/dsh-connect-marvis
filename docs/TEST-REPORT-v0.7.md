@@ -27,15 +27,22 @@ netstat -ano | grep ':9222 .*LISTENING'          → 无输出
 结果：**1440 tests / 1439 pass / 0 fail / 1 skip**（`v07-live/26-full-tests.tap` 是 v0.7.0 时点的 1437；v0.7.1 补 C-ADP44–46 三条预算/账本测试后为 1440）。
 
 v0.7.1 返工尾声（R6）新增 **D122/D123** 两条锁竞争测试（Windows EPERM，见 `docs/GATE-DESIGN.md`
-"Three real defects the gate work exposed" 第 1 节），当时基线为
+"Four real defects the gate work exposed" 第 1 节），当时基线为
 **1442 tests / 1441 pass / 0 fail / 1 skip**；两份通过数下限由 1439 上调至 1441。
 
 随后追查第六道闸的间歇性 `BASELINE_NOT_GREEN` 又修出第二个锁缺陷（活锁被当成陈旧锁回收导致丢更新，
-见同文件第 2 节），新增 **D124/D125** 两条（基线 1444/1443、下限 1443）；再往下追出第三处
+见同文件第 2 节），新增 **D124/D125** 两条（基线 1444/1443、下限 1443）；再往下追出第三、第四处
 （`gone` 分支仍会 unlink、以及无排队导致的饥饿），补 **D126/D127** 两条并改写 D117/D122/D123/D124/D125 的等待断言（基线 1446/1445、下限 1445）；
 最后给 `gone` 与 `stale` 两条无休眠分支各补一条截止期测试 **D128/D129**，当前基线为
 **1448 tests / 1447 pass / 0 fail / 1 skip**，两份通过数下限 1445 → 1447。
 上段 1440/1439、中段 1442/1441、1444/1443 与 1446/1445 都是各自时点的真实数字，不追溯改写。
+
+此后把攻击矩阵按 C 的建议提到 `--jobs 8`，又暴露两处**与产品无关但同样会误导读者的红**：一是矩阵
+`rm -r` 清理副本时撞上 Windows 共享冲突（`EPERM … gate-attack\A-delete-one-module…`），在第一道闸
+之前就让整轮退出 1；二是 `tests/v2-routes-validation.test.mjs` 的 V23 用 `setTimeout(…, 5)` 假定第一次
+`/summary` 读已经进到 `getWallet`，八套并发下不成立。前者改 `rmTree()`（重试 + 重命名旁路），后者改
+`waitFor()` 等可观测事件。断言数量不变，基线仍为 **1448 tests / 1447 pass / 0 fail / 1 skip**，锚点因内容
+变更重写；`--jobs 8` 连跑四次 18/18 全绿。
 
 构成：v0.6.0 基线 1236 + v0.7.0 新增 201（云端 200 + `tests/index.test.mjs` 的 U60）+ v0.7.1 新增 3（C-ADP44/45/46 预算门与用量账本）= 1440。
 云端部分逐文件：
