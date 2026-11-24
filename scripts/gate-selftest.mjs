@@ -57,19 +57,63 @@ function freshCopy(tag) {
   return dir
 }
 
+/**
+ * Run one gate and keep its output.
+ *
+ * It used to spawn with `stdio: 'ignore'` and return only the exit code. That made a red
+ * baseline unreproducible by construction: the matrix could say a copy was not green but never
+ * which gate or why — the same "evidence that cannot be checked" defect this matrix exists to
+ * catch. Output is captured, and a red baseline quotes the failing gate's tail.
+ */
 function runGate(dir, argv) {
   return new Promise((done) => {
-    const child = spawn(process.execPath, argv, { cwd: dir, stdio: 'ignore' })
+    const child = spawn(process.execPath, argv, { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] })
+    let out = ''
+    child.stdout.on('data', (chunk) => { out += chunk })
+    child.stderr.on('data', (chunk) => { out += chunk })
     const timer = setTimeout(() => child.kill('SIGKILL'), 180_000)
-    child.on('error', () => {
+    child.on('error', (err) => {
       clearTimeout(timer)
-      done(1)
+      done({ code: 1, out: `${out}\nspawn failed: ${err.message}` })
     })
     child.on('close', (code) => {
       clearTimeout(timer)
-      done(code ?? 1)
+      done({ code: code ?? 1, out })
     })
   })
+}
+
+/** Last few lines of a gate's output, for a report that names the actual reason. */
+function tail(text, lines = 8) {
+  const kept = text.trim().split('\n').slice(-lines).join('\n')
+  return kept || '(no output)'
+}
+
+/**
+ * The reason a suite gate went red, in the terms a reader needs: which tests failed.
+ *
+ * `tail()` is right for a one-line gate refusal but useless for TAP: the failing test lines sit
+ * far above the summary, so "1 test(s) failed" was all the report ever said. Keep the `not ok`
+ * lines explicitly.
+ */
+function failureDetail(text) {
+  const lines = text.split('\n')
+  const out = []
+  for (let i = 0; i < lines.length; i += 1) {
+    if (lines[i].startsWith('not ok ') || lines[i].startsWith('TEST_GATE_FAIL')) {
+      out.push(lines[i])
+      if (lines[i + 1]?.trim() === '---') {
+        let j = i + 2
+        while (j < lines.length && lines[j].trim() !== '...') {
+          out.push(lines[j])
+          j += 1
+          if (j - i > 24) break
+        }
+      }
+    }
+  }
+  if (out.length > 0) return out.slice(0, 40).join('\n')
+  return tail(text)
 }
 
 // Gates MUST stay serial within one copy: `build-test-shadow` and `verify-tests` both write
@@ -78,9 +122,12 @@ function runGate(dir, argv) {
 // worse than a slow one, because a red then proves nothing. Parallelism happens across COPIES
 // instead, where the trees genuinely do not overlap.
 async function runAll(dir) {
-  const exits = []
-  for (const [, argv] of GATES) exits.push(await runGate(dir, argv))
-  return exits
+  const runs = []
+  for (const [name, argv] of GATES) {
+    const result = await runGate(dir, argv)
+    runs.push({ name, ...result })
+  }
+  return runs
 }
 
 function editMap(dir, mutate) {
@@ -399,14 +446,36 @@ let cleanBaseline = null
  */
 async function runAttack(attack) {
   const dir = freshCopy(attack.name.replace(/[^A-Za-z0-9]+/g, '-').slice(0, 40))
+  const tag = attack.name.replace(/[^A-Za-z0-9]+/g, '-').slice(0, 40)
+  // Keep the full output of any gate that goes red. A failing gate that reports only its own
+  // conclusion ("1 test failed") is exactly the kind of evidence this matrix refuses to accept,
+  // so the raw log has to outlive the throwaway copy.
+  const dump = (phase, runs) => {
+    for (const run of runs) {
+      if (run.code === 0) continue
+      const path = resolve(WORK, `fail-${tag}-${phase}-${run.name}.log`)
+      mkdirSync(WORK, { recursive: true })
+      writeFileSync(path, run.out)
+      console.error(`GATE_LOG ${path}`)
+    }
+  }
   try {
     const baseline = await runAll(dir)
-    if (baseline.some((code) => code !== 0)) {
-      return { line: `BASELINE_NOT_GREEN for "${attack.name}": ${JSON.stringify(baseline)}`, failed: true }
+    const baselineExits = baseline.map((r) => r.code)
+    const notGreen = baseline.filter((r) => r.code !== 0)
+    if (notGreen.length > 0) {
+      dump('baseline', notGreen)
+      const detail = notGreen.map((r) => `${r.name} exit=${r.code}:\n${failureDetail(r.out)}`).join('\n---\n')
+      return {
+        line: `BASELINE_NOT_GREEN for "${attack.name}": ${JSON.stringify(baselineExits)}\n${detail}`,
+        failed: true,
+      }
     }
 
     attack.apply(dir)
-    const exits = await runAll(dir)
+    const after = await runAll(dir)
+    dump('attack', after)
+    const exits = after.map((r) => r.code)
     const red = GATES.filter((_, i) => exits[i] !== 0).map(([name]) => name)
     const missed = attack.expect.filter((name) => !red.includes(name))
 
@@ -414,12 +483,13 @@ async function runAttack(attack) {
       return { line: `SLIPPED ${attack.name} -> NO GATE CAUGHT IT ${JSON.stringify(exits)}`, failed: true }
     }
     if (missed.length > 0) {
+      const detail = after.filter((r) => r.code !== 0).map((r) => `${r.name} exit=${r.code}:\n${failureDetail(r.out)}`).join('\n---\n')
       return {
-        line: `PARTIAL ${attack.name} -> caught by ${red.join(',')} but expected ${missed.join(',')} ${JSON.stringify(exits)}`,
+        line: `PARTIAL ${attack.name} -> caught by ${red.join(',')} but expected ${missed.join(',')} ${JSON.stringify(exits)}\n${detail}`,
         failed: true,
       }
     }
-    return { line: `PASS ${attack.name} -> ${red.join(',')} ${JSON.stringify(exits)}`, failed: false, baseline }
+    return { line: `PASS ${attack.name} -> ${red.join(',')} ${JSON.stringify(exits)}`, failed: false, baseline: baselineExits }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -452,6 +522,15 @@ for (const result of results) {
   cleanBaseline ??= result.baseline ?? null
 }
 
+// The throwaway copies go away; the red-gate logs must not. Deleting them here would recreate the
+// "red with no reason" defect one line after recording it.
+if (existsSync(WORK)) {
+  const keepDir = resolve(WORK, '..', 'gate-attack-logs')
+  for (const entry of readdirSync(WORK).filter((n) => n.startsWith('fail-'))) {
+    mkdirSync(keepDir, { recursive: true })
+    cpSync(resolve(WORK, entry), resolve(keepDir, entry))
+  }
+}
 rmSync(WORK, { recursive: true, force: true })
 
 if (failures > 0) {
