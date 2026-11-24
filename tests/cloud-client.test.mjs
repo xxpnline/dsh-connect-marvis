@@ -13,11 +13,14 @@ import {
   CLOUD_BASE_URL,
   CLOUD_CHAT_PATH,
   CLOUD_MAX_OUTPUT_TOKENS,
+  CLOUD_MIN_OUTPUT_TOKENS,
   CLOUD_USER_AGENT,
   CloudClient,
   buildHeaders,
   classifyCloudError,
   foldSystemIntoUser,
+  parseSseLine,
+  readSse,
   toCloudUsage,
 } from '../.v2-test/targets/cloud-client.js'
 import { CODES } from '../.v2-test/targets/errors.js'
@@ -279,7 +282,20 @@ test('C-CLI24 a plain request is non-streaming and capped at 32000', async () =>
   await client(fetchImpl).post({ model: 'main-auto', messages: [{ role: 'user', content: 'hi' }], maxTokens: 128000 }, buildHeaders(credentials, ticket))
   const body = fetchImpl.calls[0].body
   assert.equal(body.stream, false)
+  assert.equal(body.stream_options, undefined)
   assert.equal(body.max_completion_tokens, 32000)
+})
+
+test('C-CLI24b stream:true asks for SSE and requests usage in the trailing frame', async () => {
+  const fetchImpl = fakeFetch([jsonResponse(200, { choices: [] })])
+  await client(fetchImpl).post(
+    { model: 'main-auto', messages: [{ role: 'user', content: 'hi' }], stream: true },
+    buildHeaders(credentials, ticket),
+  )
+  const body = fetchImpl.calls[0].body
+  assert.equal(body.stream, true)
+  // Without include_usage the endpoint omits usage entirely on the streaming path.
+  assert.deepEqual(body.stream_options, { include_usage: true })
 })
 
 test('C-CLI25 a smaller maxTokens is honoured, a missing one defaults to the ceiling', async () => {
@@ -409,4 +425,162 @@ test('C-CLI36 missing or non-object usage yields undefined', () => {
   assert.equal(toCloudUsage(null), undefined)
   assert.equal(toCloudUsage(undefined), undefined)
   assert.equal(toCloudUsage('nope'), undefined)
+})
+
+// ---- server-sent events ----------------------------------------------------
+
+/** Build an SSE response from raw lines (no automatic framing added). */
+function sseResponse(lines, init = {}) {
+  const body = lines.join('\n')
+  return new Response(body, { status: 200, headers: { 'content-type': 'text/plain; charset=utf-8' }, ...init })
+}
+
+test('C-SSE01 blank lines, comments and non-data lines are ignored', () => {
+  assert.equal(parseSseLine(''), null)
+  assert.equal(parseSseLine('   '), null)
+  assert.equal(parseSseLine(': keep-alive'), null)
+  assert.equal(parseSseLine('event: message'), null)
+  assert.equal(parseSseLine('data:'), null)
+})
+
+test('C-SSE02 a text frame yields only content', () => {
+  const delta = parseSseLine('data: {"choices":[{"index":0,"delta":{"content":"好"}}]}')
+  assert.equal(delta.content, '好')
+  assert.equal(delta.reasoning, undefined)
+  assert.equal(delta.finishReason, undefined)
+})
+
+test('C-SSE03 a reasoning frame is separated from content', () => {
+  const delta = parseSseLine('data: {"choices":[{"index":0,"delta":{"reasoning_content":"想一下"}}]}')
+  assert.equal(delta.reasoning, '想一下')
+  assert.equal(delta.content, undefined)
+})
+
+test('C-SSE04 tool-call deltas carry index, id, name and an arguments fragment', () => {
+  const first = parseSseLine(
+    'data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"get_time","arguments":"{}"}}]}}]}',
+  )
+  assert.deepEqual(first.toolCalls, [{ index: 0, id: 'call_1', name: 'get_time', argumentsDelta: '{}' }])
+
+  const fragment = parseSseLine('data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\\"a\\":1}"}}]}}]}')
+  assert.deepEqual(fragment.toolCalls, [{ index: 0, argumentsDelta: '{"a":1}' }])
+})
+
+test('C-SSE05 the terminal frame carries finish_reason and the usage frame carries usage', () => {
+  const stop = parseSseLine('data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}')
+  assert.equal(stop.finishReason, 'stop')
+
+  const usage = parseSseLine('data: {"choices":[],"usage":{"prompt_tokens":13,"completion_tokens":2,"total_tokens":15}}')
+  assert.deepEqual(usage.usage, { prompt_tokens: 13, completion_tokens: 2, total_tokens: 15 })
+})
+
+test('C-SSE06 [DONE] is recognised even though the endpoint never sends it', () => {
+  assert.deepEqual(parseSseLine('data: [DONE]'), { done: true })
+})
+
+test('C-SSE07 a truncated frame is ignored rather than thrown', () => {
+  assert.equal(parseSseLine('data: {"choices":[{"index":0,"delta":{"content":"x'), null)
+})
+
+test('C-SSE08 readSse reassembles frames split across chunk boundaries', async () => {
+  // The transport splits mid-JSON; the reader must not lose or duplicate a frame.
+  const frames = [
+    'data: {"choices":[{"index":0,"delta":{"content":"你"}}]}\n',
+    'data: {"choices":[{"index":0,"delta":{"content":"好"}}]}\n',
+    'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n',
+    'data: {"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":2}}\n',
+  ]
+  const chunks = [frames[0].slice(0, 20), frames[0].slice(20) + frames[1], frames[2] + frames[3]]
+  const stream = new ReadableStream({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk))
+      controller.close()
+    },
+  })
+  const out = []
+  for await (const delta of readSse(new Response(stream, { headers: { 'content-type': 'text/plain' } }))) out.push(delta)
+  assert.equal(out.map((d) => d.content).filter(Boolean).join(''), '你好')
+  assert.equal(out.at(-2).finishReason, 'stop')
+  assert.equal(out.at(-1).usage.prompt_tokens, 5)
+})
+
+test('C-SSE09 readSse stops at [DONE] and ignores anything after it', async () => {
+  const body = 'data: {"choices":[{"index":0,"delta":{"content":"a"}}]}\ndata: [DONE]\ndata: {"choices":[{"index":0,"delta":{"content":"b"}}]}\n'
+  const out = []
+  for await (const delta of readSse(new Response(body, { headers: { 'content-type': 'text/plain' } }))) out.push(delta)
+  assert.equal(out.map((d) => d.content).filter(Boolean).join(''), 'a')
+  assert.equal(out.at(-1).done, true)
+})
+
+test('C-SSE10 readSse yields a final frame that arrived without a trailing newline', async () => {
+  const body = 'data: {"choices":[{"index":0,"delta":{"content":"a"}}]}\ndata: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}'
+  const out = []
+  for await (const delta of readSse(new Response(body, { headers: { 'content-type': 'text/plain' } }))) out.push(delta)
+  assert.equal(out.at(-1).finishReason, 'stop')
+})
+
+test('C-SSE11 readSse stops when the signal aborts mid-stream', async () => {
+  const controller = new AbortController()
+  const stream = new ReadableStream({
+    start(c) {
+      c.enqueue(new TextEncoder().encode('data: {"choices":[{"index":0,"delta":{"content":"a"}}]}\n'))
+      // Abort after the first frame: the generator must return instead of hanging.
+      controller.abort()
+      c.close()
+    },
+  })
+  const out = []
+  for await (const delta of readSse(new Response(stream, { headers: { 'content-type': 'text/plain' } }), controller.signal)) out.push(delta)
+  assert.ok(out.length <= 1)
+})
+
+// ---- output-ceiling fallback (Gate0 R2 N6: this branch had no regression guard) ----
+
+test('C-CLI37 a 3000100 rejection halves the ceiling once and retries', async () => {
+  const fetchImpl = fakeFetch([
+    jsonResponse(400, { code: 3000100, msg: 'max input token error' }),
+    jsonResponse(200, { choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] }),
+  ])
+  const response = await client(fetchImpl).post(
+    { model: 'main-auto', messages: [{ role: 'user', content: 'hi' }], maxTokens: 32000 },
+    buildHeaders(credentials, ticket),
+  )
+  assert.equal(response.status, 200)
+  assert.equal(fetchImpl.calls.length, 2)
+  assert.equal(fetchImpl.calls[0].body.max_completion_tokens, 32000)
+  // Exactly half, and never below the floor.
+  assert.equal(fetchImpl.calls[1].body.max_completion_tokens, 16000)
+  // The retry must keep the rest of the request intact.
+  assert.equal(fetchImpl.calls[1].body.model, fetchImpl.calls[0].body.model)
+  assert.deepEqual(fetchImpl.calls[1].body.messages, fetchImpl.calls[0].body.messages)
+})
+
+test('C-CLI38 halving stops at CLOUD_MIN_OUTPUT_TOKENS and retries at most once', async () => {
+  const fetchImpl = fakeFetch([
+    jsonResponse(400, { code: 3000100, msg: 'max input token error' }),
+    jsonResponse(400, { code: 3000100, msg: 'max input token error' }),
+  ])
+  await assert.rejects(
+    () =>
+      client(fetchImpl).post(
+        { model: 'main-auto', messages: [{ role: 'user', content: 'hi' }], maxTokens: 32000 },
+        buildHeaders(credentials, ticket),
+      ),
+    (err) => err.code === CODES.CONTEXT_WINDOW_EXCEEDED,
+  )
+  // One original + one retry; no loop.
+  assert.equal(fetchImpl.calls.length, 2)
+})
+
+test('C-CLI39 a request already at the floor is not retried', async () => {
+  const fetchImpl = fakeFetch([jsonResponse(400, { code: 3000100, msg: 'max input token error' })])
+  await assert.rejects(
+    () =>
+      client(fetchImpl).post(
+        { model: 'main-auto', messages: [{ role: 'user', content: 'hi' }], maxTokens: CLOUD_MIN_OUTPUT_TOKENS },
+        buildHeaders(credentials, ticket),
+      ),
+    (err) => err.code === CODES.CONTEXT_WINDOW_EXCEEDED,
+  )
+  assert.equal(fetchImpl.calls.length, 1)
 })

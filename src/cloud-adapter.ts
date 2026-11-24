@@ -10,7 +10,7 @@
  * is last and its `reason` is an object.
  */
 import { CODES, MarvisError, toFailure } from './errors.js'
-import { CloudClient, CLOUD_MAX_OUTPUT_TOKENS, toCloudUsage } from './cloud-client.js'
+import { CloudClient, CLOUD_MAX_OUTPUT_TOKENS, readSse, toCloudUsage } from './cloud-client.js'
 import type { CloudMessage, CloudTool, CloudToolCall, RawUsage, Ticket } from './cloud-client.js'
 import { readCredentials } from './cloud-credentials.js'
 import type { CloudCredentials } from './cloud-credentials.js'
@@ -424,6 +424,10 @@ export class CloudAdapter {
           maxTokens,
           ...(typeof options.temperature === 'number' ? { temperature: options.temperature } : {}),
           ...(options.signal ? { signal: options.signal } : {}),
+          // Ask for server-sent events so the caller sees text as it is produced instead of
+          // waiting for the whole answer. The endpoint answers with `text/plain` rather than
+          // `text/event-stream`, so the branch below keys off both.
+          stream: true,
         },
         headers,
       )
@@ -432,57 +436,175 @@ export class CloudAdapter {
       return
     }
 
+    const contentType = response.headers.get('content-type') ?? ''
+    const streaming = /event-stream|text\/plain/i.test(contentType)
+
     let payload: {
       choices?: Array<{ message?: { content?: string | null; reasoning_content?: string | null; tool_calls?: CloudToolCall[] }; finish_reason?: string | null }>
       usage?: RawUsage
     }
-    try {
-      payload = (await response.json()) as typeof payload
-    } catch (err) {
-      yield* finishError(new MarvisError(CODES.EMPTY_RESPONSE, { detail: 'response was not valid JSON', cause: err }))
+    if (!streaming) {
+      // A non-streaming body still arrives when a proxy strips the SSE framing; keep the
+      // whole-answer path so those deployments keep working.
+      try {
+        payload = (await response.json()) as typeof payload
+      } catch (err) {
+        yield* finishError(new MarvisError(CODES.EMPTY_RESPONSE, { detail: 'response was not valid JSON', cause: err }))
+        return
+      }
+
+      const choice = payload.choices?.[0]
+      const reasoning = typeof choice?.message?.reasoning_content === 'string' ? choice.message.reasoning_content : ''
+      const text = typeof choice?.message?.content === 'string' ? choice.message.content : ''
+      const toolCalls = Array.isArray(choice?.message?.tool_calls) ? choice.message.tool_calls : []
+
+      if (!text && !reasoning && toolCalls.length === 0) {
+        yield* finishError(new MarvisError(CODES.EMPTY_RESPONSE, { detail: 'response had no content, reasoning or tool calls' }))
+        return
+      }
+
+      let index = 0
+      if (reasoning) {
+        const at = index++
+        yield { type: 'block-start', index: at, blockType: 'reasoning' }
+        yield { type: 'reasoning-delta', index: at, text: reasoning }
+        yield { type: 'block-end', index: at, block: { type: 'reasoning', text: reasoning } }
+      }
+      if (text) {
+        const at = index++
+        yield { type: 'block-start', index: at, blockType: 'text' }
+        yield { type: 'text-delta', index: at, text }
+        yield { type: 'block-end', index: at, block: { type: 'text', text } }
+      }
+      for (const call of toolCalls) {
+        const at = index++
+        const id = typeof call?.id === 'string' && call.id ? call.id : `call_${at}`
+        const name = typeof call?.function?.name === 'string' ? call.function.name : ''
+        const args = typeof call?.function?.arguments === 'string' ? call.function.arguments : ''
+        // The stream invariant requires an open 'tool-call' block around the delta, and
+        // block-end must close the same type it opened (invariant.ts validateDelta).
+        yield { type: 'block-start', index: at, blockType: 'tool-call' }
+        yield { type: 'tool-call-delta', index: at, id, ...(name ? { name } : {}), argumentsDelta: args }
+        yield { type: 'block-end', index: at, block: { type: 'tool-call', id, name, arguments: args } }
+      }
+
+      const usage = toCloudUsage(payload.usage)
+      if (usage) yield { type: 'usage', usage }
+
+      const finishReason = String(choice?.finish_reason ?? '')
+      const reason = toolCalls.length > 0 || finishReason === 'tool_calls'
+        ? { kind: 'tool-calls' as const }
+        : finishReason === 'length'
+          ? { kind: 'max-tokens' as const }
+          : { kind: 'stop' as const }
+      finished = true
+      yield { type: 'finish', reason }
       return
     }
 
-    const choice = payload.choices?.[0]
-    const reasoning = typeof choice?.message?.reasoning_content === 'string' ? choice.message.reasoning_content : ''
-    const text = typeof choice?.message?.content === 'string' ? choice.message.content : ''
-    const toolCalls = Array.isArray(choice?.message?.tool_calls) ? choice.message.tool_calls : []
+    // ---- streaming path -----------------------------------------------------
+    const reasoningParts: string[] = []
+    const textParts: string[] = []
+    const calls = new Map<number, { id: string; name: string; args: string; at: number }>()
+    let openReasoningAt = -1
+    let openTextAt = -1
+    let nextIndex = 0
+    let finishReason = ''
+    let usage: DshTokenUsage | undefined
+    let sawFrame = false
 
-    if (!text && !reasoning && toolCalls.length === 0) {
+    // Blocks must be closed on every exit path, including a mid-stream transport failure,
+    // or DSH's validator rejects the turn after the text has already been shown.
+    const closeBlocks = function* (this: void): Generator<CloudStreamChunk> {
+      if (openReasoningAt >= 0) {
+        yield { type: 'block-end', index: openReasoningAt, block: { type: 'reasoning', text: reasoningParts.join('') } }
+        openReasoningAt = -1
+      }
+      if (openTextAt >= 0) {
+        yield { type: 'block-end', index: openTextAt, block: { type: 'text', text: textParts.join('') } }
+        openTextAt = -1
+      }
+      for (const call of calls.values()) {
+        yield { type: 'block-end', index: call.at, block: { type: 'tool-call', id: call.id, name: call.name, arguments: call.args } }
+      }
+      calls.clear()
+    }
+
+    try {
+      for await (const frame of readSse(response, options.signal)) {
+        sawFrame = true
+        if (frame.usage) usage = toCloudUsage(frame.usage) ?? usage
+        if (frame.reasoning) {
+          reasoningParts.push(frame.reasoning)
+          if (openReasoningAt < 0) {
+            openReasoningAt = nextIndex++
+            yield { type: 'block-start', index: openReasoningAt, blockType: 'reasoning' }
+          }
+          yield { type: 'reasoning-delta', index: openReasoningAt, text: frame.reasoning }
+        }
+        if (frame.content) {
+          textParts.push(frame.content)
+          if (openTextAt < 0) {
+            // Reasoning precedes the answer; close it first so blocks never interleave.
+            if (openReasoningAt >= 0) {
+              yield { type: 'block-end', index: openReasoningAt, block: { type: 'reasoning', text: reasoningParts.join('') } }
+              openReasoningAt = -1
+            }
+            openTextAt = nextIndex++
+            yield { type: 'block-start', index: openTextAt, blockType: 'text' }
+          }
+          yield { type: 'text-delta', index: openTextAt, text: frame.content }
+        }
+        if (frame.toolCalls) {
+          for (const delta of frame.toolCalls) {
+            let call = calls.get(delta.index)
+            if (!call) {
+              if (openReasoningAt >= 0) {
+                yield { type: 'block-end', index: openReasoningAt, block: { type: 'reasoning', text: reasoningParts.join('') } }
+                openReasoningAt = -1
+              }
+              if (openTextAt >= 0) {
+                yield { type: 'block-end', index: openTextAt, block: { type: 'text', text: textParts.join('') } }
+                openTextAt = -1
+              }
+              call = { id: delta.id ?? `call_${nextIndex}`, name: '', args: '', at: nextIndex++ }
+              calls.set(delta.index, call)
+              yield { type: 'block-start', index: call.at, blockType: 'tool-call' }
+            }
+            if (delta.id) call.id = delta.id
+            if (delta.name) call.name = delta.name
+            if (delta.argumentsDelta) call.args += delta.argumentsDelta
+            yield {
+              type: 'tool-call-delta',
+              index: call.at,
+              id: call.id,
+              ...(delta.name ? { name: delta.name } : {}),
+              argumentsDelta: delta.argumentsDelta ?? '',
+            }
+          }
+        }
+        if (frame.finishReason) finishReason = frame.finishReason
+        if (frame.done) break
+      }
+    } catch (err) {
+      yield* closeBlocks()
+      yield* finishError(err)
+      return
+    }
+
+    if (!sawFrame) {
+      yield* finishError(new MarvisError(CODES.EMPTY_RESPONSE, { detail: 'the stream produced no frames' }))
+      return
+    }
+    if (reasoningParts.length === 0 && textParts.length === 0 && calls.size === 0) {
+      yield* closeBlocks()
       yield* finishError(new MarvisError(CODES.EMPTY_RESPONSE, { detail: 'response had no content, reasoning or tool calls' }))
       return
     }
 
-    let index = 0
-    if (reasoning) {
-      const at = index++
-      yield { type: 'block-start', index: at, blockType: 'reasoning' }
-      yield { type: 'reasoning-delta', index: at, text: reasoning }
-      yield { type: 'block-end', index: at, block: { type: 'reasoning', text: reasoning } }
-    }
-    if (text) {
-      const at = index++
-      yield { type: 'block-start', index: at, blockType: 'text' }
-      yield { type: 'text-delta', index: at, text }
-      yield { type: 'block-end', index: at, block: { type: 'text', text } }
-    }
-    for (const call of toolCalls) {
-      const at = index++
-      const id = typeof call?.id === 'string' && call.id ? call.id : `call_${at}`
-      const name = typeof call?.function?.name === 'string' ? call.function.name : ''
-      const args = typeof call?.function?.arguments === 'string' ? call.function.arguments : ''
-      // The stream invariant requires an open 'tool-call' block around the delta, and
-      // block-end must close the same type it opened (invariant.ts validateDelta).
-      yield { type: 'block-start', index: at, blockType: 'tool-call' }
-      yield { type: 'tool-call-delta', index: at, id, ...(name ? { name } : {}), argumentsDelta: args }
-      yield { type: 'block-end', index: at, block: { type: 'tool-call', id, name, arguments: args } }
-    }
-
-    const usage = toCloudUsage(payload.usage)
+    yield* closeBlocks()
     if (usage) yield { type: 'usage', usage }
-
-    const finishReason = String(choice?.finish_reason ?? '')
-    const reason = toolCalls.length > 0 || finishReason === 'tool_calls'
+    const reason = calls.size > 0 || finishReason === 'tool_calls'
       ? { kind: 'tool-calls' as const }
       : finishReason === 'length'
         ? { kind: 'max-tokens' as const }

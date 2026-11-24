@@ -67,6 +67,8 @@ export interface ChatRequest {
   maxTokens?: number
   temperature?: number
   signal?: AbortSignal
+  /** Ask for server-sent events. The adapter always sets this; JSON stays the default. */
+  stream?: boolean
 }
 
 /** Build the 15 headers the endpoint requires (CLOUD-FACTS §4). */
@@ -206,8 +208,11 @@ export class CloudClient {
     const body: Record<string, unknown> = {
       model: request.model,
       messages: request.messages,
-      stream: false,
+      stream: request.stream === true,
     }
+    // Streaming responses carry usage in a trailing frame with `choices: []`; without this
+    // flag the endpoint omits it entirely and the adapter would report zero tokens.
+    if (body.stream) body.stream_options = { include_usage: true }
     if (request.tools?.length) {
       body.tools = request.tools
       // Without an explicit tool_choice the model inlines a fake XML call into reasoning
@@ -337,3 +342,115 @@ export function toCloudUsage(usage: RawUsage | null | undefined): DshTokenUsage 
 
 export { buildBusInfo }
 export type { Ticket, TicketContext }
+
+// ---- server-sent events ----------------------------------------------------
+
+/** One decoded SSE frame. Frames are sparse: most carry only one of these fields. */
+export interface SseDelta {
+  content?: string
+  reasoning?: string
+  toolCalls?: Array<{ index: number; id?: string; name?: string; argumentsDelta?: string }>
+  finishReason?: string
+  usage?: RawUsage
+  /** `[DONE]` marker. The endpoint never sends it, but a proxy in front of it might. */
+  done?: boolean
+}
+
+interface SseFrame {
+  choices?: Array<{
+    delta?: {
+      content?: string | null
+      reasoning_content?: string | null
+      tool_calls?: Array<{ index?: number; id?: string; function?: { name?: string; arguments?: string } }>
+    }
+    finish_reason?: string | null
+  }>
+  usage?: RawUsage
+}
+
+/**
+ * Decode one SSE line. Returns null for comments, blank separators and unparsable frames.
+ *
+ * The endpoint streams `data: {...}` with no `event:` names and — verified on the wire —
+ * never sends `[DONE]`; the stream simply ends after the usage frame (CLOUD-FACTS §4.1).
+ * Callers must therefore terminate on `finish_reason` or on stream end, never by waiting
+ * for a sentinel that will not arrive.
+ */
+export function parseSseLine(line: string): SseDelta | null {
+  const trimmed = line.trim()
+  if (trimmed.length === 0 || trimmed.startsWith(':')) return null
+  if (!trimmed.startsWith('data:')) return null
+  const payload = trimmed.slice(5).trim()
+  if (payload.length === 0) return null
+  if (payload === '[DONE]') return { done: true }
+
+  let frame: SseFrame
+  try {
+    frame = JSON.parse(payload) as SseFrame
+  } catch {
+    // A truncated tail frame is normal when the socket is cut; ignore it and let the
+    // accumulated content decide the outcome.
+    return null
+  }
+
+  const delta: SseDelta = {}
+  const choice = frame.choices?.[0]
+  const inner = choice?.delta
+  if (typeof inner?.content === 'string' && inner.content.length > 0) delta.content = inner.content
+  if (typeof inner?.reasoning_content === 'string' && inner.reasoning_content.length > 0) {
+    delta.reasoning = inner.reasoning_content
+  }
+  if (Array.isArray(inner?.tool_calls) && inner.tool_calls.length > 0) {
+    delta.toolCalls = inner.tool_calls.map((call, fallback) => ({
+      index: typeof call?.index === 'number' ? call.index : fallback,
+      ...(typeof call?.id === 'string' && call.id ? { id: call.id } : {}),
+      ...(typeof call?.function?.name === 'string' && call.function.name ? { name: call.function.name } : {}),
+      ...(typeof call?.function?.arguments === 'string' && call.function.arguments
+        ? { argumentsDelta: call.function.arguments }
+        : {}),
+    }))
+  }
+  if (typeof choice?.finish_reason === 'string' && choice.finish_reason.length > 0) {
+    delta.finishReason = choice.finish_reason
+  }
+  if (frame.usage && typeof frame.usage === 'object') delta.usage = frame.usage
+  return delta
+}
+
+/** Read an SSE response body frame by frame, honouring `signal`. */
+export async function* readSse(response: Response, signal?: AbortSignal): AsyncGenerator<SseDelta> {
+  const body = response.body
+  if (!body) return
+  const reader = body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  try {
+    for (;;) {
+      if (signal?.aborted) return
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      for (;;) {
+        const breakAt = buffer.indexOf('\n')
+        if (breakAt < 0) break
+        const line = buffer.slice(0, breakAt)
+        buffer = buffer.slice(breakAt + 1)
+        const parsed = parseSseLine(line)
+        if (parsed === null) continue
+        yield parsed
+        if (parsed.done) return
+      }
+    }
+    // Flush a final line that arrived without a trailing newline.
+    const tail = parseSseLine(buffer)
+    if (tail !== null) yield tail
+  } finally {
+    // Releasing the lock lets an aborted stream be collected; cancelling is best-effort
+    // because the reader may already be closed by the transport.
+    try {
+      await reader.cancel()
+    } catch {
+      /* already closed */
+    }
+  }
+}
