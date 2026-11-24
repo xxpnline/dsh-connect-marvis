@@ -1,0 +1,62 @@
+// The approved export surface — the second anchor that a writable file cannot move.
+//
+// ATTACK W (review round 3) emptied a module body in place: same path, same count, same status.
+// The name list in `approved-modules.mjs` cannot see that, because the module is still there and
+// still called `cloud-refresh`. This table pins WHAT each approved module must export, so
+// hollowing one out is a mismatch rather than a silent success.
+//
+// ATTACK M2 (swap a module for an equal-count filler) and ATTACK Y (delete the feature and lower
+// the high-water mark) both change this table's answer too: a filler exports different names, and
+// a deleted module exports nothing at all.
+//
+// Regenerating this table is a source change and therefore a reviewable diff. That friction is
+// deliberate: it is the only thing standing between "the gates are green" and "the gates mean
+// something". Use `node scripts/print-export-surface.mjs` to print the current surface when a
+// legitimate change needs it.
+//
+// `Object.freeze` is applied per array so a gate cannot mutate it in place.
+
+/**
+ * Exported binding names per approved runtime module, sorted. Generated from the built `lib/`
+ * output at v0.7.0 and verified against it by `scripts/verify-export-surface.mjs`.
+ * @type {Readonly<Record<string, readonly string[]>>}
+ */
+export const APPROVED_EXPORT_SURFACE = Object.freeze({
+  "accounts": Object.freeze(["ACCOUNTS_FILE", "AUTH_BENCH_MS", "AccountStore", "default"]),
+  "activity": Object.freeze(["ACTIVITY_FILE", "ACTIVITY_KINDS", "DENIED_KEYS", "MAX_BYTES", "activityPath", "appendActivity", "readActivity", "scrubText"]),
+  "adapter": Object.freeze(["MarvisAdapter", "resetConversationCache"]),
+  "bin": Object.freeze(["VERSION", "doctorReport", "exitCodeFor", "loadConfig", "main", "parseArgs", "runAccounts"]),
+  "budget": Object.freeze(["checkBudget", "readBudget", "todayKey", "usagePath"]),
+  "capabilities": Object.freeze(["ACTION_COUNT", "ACTION_META", "LANE_ACTIONS", "OBSERVED_ACTIONS", "RISK_LEVELS", "VERIFIED_ACTIONS", "assertCoverage", "lanes", "riskBreakdown"]),
+  "cdp": Object.freeze(["discoverServicePorts", "evaluate", "listTargets", "pickPageTarget"]),
+  "cloud-adapter": Object.freeze(["CLOUD_PROVIDER_ID", "CloudAdapter", "cloudModelIds"]),
+  "cloud-beacon": Object.freeze(["BEACON_APP_KEY", "beaconLoginType", "buildBusInfo", "loadBeaconAddon", "mintTicket", "newTicketContext", "resetBeaconState"]),
+  "cloud-client": Object.freeze(["CLOUD_BASE_URL", "CLOUD_CHAT_PATH", "CLOUD_MAX_OUTPUT_TOKENS", "CLOUD_MIN_OUTPUT_TOKENS", "CLOUD_USER_AGENT", "CloudClient", "buildBusInfo", "buildHeaders", "classifyCloudError", "foldSystemIntoUser", "parseSseLine", "readSse", "toCloudUsage"]),
+  "cloud-config": Object.freeze(["CLOUD_PROVIDER", "CLOUD_SETTINGS_NAMESPACE", "cloudEnabled"]),
+  "cloud-credentials": Object.freeze(["COOKIE_NAMES", "defaultAddonRoots", "defaultCookieDb", "findBeaconAddon", "maskSecret", "readCredentials", "summarizeCredentials"]),
+  "cloud-models": Object.freeze(["CLOUD_DEFAULT_MODEL_ID", "CLOUD_MODELS", "CLOUD_MODEL_MAX_TOKENS", "REJECTED_UPSTREAM_IDS", "findCloudModel", "resolveCloudModel"]),
+  "cloud-refresh": Object.freeze(["REFRESH_ACCESS_KEY", "REFRESH_BUSINESS_ID", "REFRESH_PATH", "parseRefreshResponse", "refreshBody", "refreshHeaders", "refreshNonce", "refreshSignature", "refreshToken", "shouldRefresh"]),
+  "config": Object.freeze(["Config", "DEFAULTS", "envDefaults", "normalizeConfig"]),
+  "daily": Object.freeze(["CHECKIN_EVIDENCE", "CHECKIN_REASON", "buildDailySnapshot", "dailyDir", "writeDailySnapshot"]),
+  "errors": Object.freeze(["CODES", "DSH_CODES", "MarvisError", "RETRYABLE_CODES", "codeForStatus", "dshCodeFor", "fromGatewayError", "messageFor", "toFailure"]),
+  "flatten": Object.freeze(["blocksToText", "flatten", "truncate"]),
+  "gateway": Object.freeze(["Gateway", "checkHealth"]),
+  "i18n": Object.freeze(["LOCALES", "localeFromIntl", "localeFromSettings", "resolveLocale", "t"]),
+  "identity": Object.freeze(["decodeNickname", "loginTypeName", "maskValue", "parseCookie", "readIdentity", "requireIdentity", "summarizeIdentity", "tokenTtlSec"]),
+  "index": Object.freeze(["CLOUD_PROVIDER_ID", "CLOUD_SETTINGS_NAMESPACE", "Config", "PROVIDER_ID", "SETTINGS_NAMESPACE", "apply", "describe", "inject", "name"]),
+  "limiter": Object.freeze(["Limiter", "accountEntry", "admit", "backoffFor", "commitAdmission", "createLimiterStore", "recordFailure", "recordSuccess"]),
+  "models": Object.freeze(["CONTEXT_WINDOW", "DEFAULT_MAX_TOKENS", "DEFAULT_MODEL_ID", "catalogPath", "clearCachedCatalog", "defaultModel", "describeProvider", "listModels", "readCachedCatalog", "refreshModelCatalog", "resolveModel"]),
+  "pool": Object.freeze(["DEFAULT_BENCH_AUTH_MS", "DEFAULT_BENCH_QUOTA_MS", "DEFAULT_BENCH_RATE_LIMIT_MS", "DEFAULT_POLICY", "POLICY_SCHEMA", "POOL_POLICY_FILE", "benchMsFor", "describeCandidates", "normalizePolicy", "policyPath", "readPolicy", "switchableOn", "writePolicy"]),
+  "protocol": Object.freeze(["ackError", "ackOk", "ackPayload", "belongsToTurn", "gatewayUrl", "healthUrl", "isAck", "isEvent", "makeRequest", "sameTurn", "textDelta", "toTokenUsage"]),
+  "snapshots": Object.freeze(["SNAPSHOTS_FILE", "emptySnapshots", "readSnapshotPoints", "readSnapshots", "recordSnapshot", "snapshotsPath"]),
+  "state-store": Object.freeze(["STATE_DEFAULTS", "readState", "stateDir", "updateState", "withStateLock", "writeState"]),
+  "stream-map": Object.freeze(["createStreamMapper"]),
+  "tokens": Object.freeze(["accountFingerprint", "cachePath", "identityPath", "login", "maskToken", "readCache", "readRememberedIdentity", "rememberIdentity", "resolveToken", "writeCache"]),
+  "usage": Object.freeze(["STATE_DEFAULTS", "USAGE_FILE", "checkBudget", "checkBudgetFile", "dayKey", "emptyUsageState", "fetchUsageLogs", "mergeUsageLogs", "normalizeUsageLogs", "readUsage", "recordTurnUsage", "rememberWallet", "summarizeUsage", "usagePath", "writeUsageFile"]),
+  "wallet": Object.freeze(["assertQuota", "getWallet", "normalizeWallet", "peekWalletCache", "resetWalletCache", "summarizeWallet"]),
+  "web-routes": Object.freeze(["ROUTE_PATHS", "WEB_ROUTE_PREFIX", "createWebRoutes", "registerWebRoutes", "resetSummaryInflight"]),
+  "web-routes-actions": Object.freeze(["ACTION_PATHS", "detectMachineAccount", "maskAccount", "policyPath", "readBody", "readPolicy", "runAction"]),
+  "web-routes-console": Object.freeze(["ABSENT_CAPABILITIES", "SNAPSHOT_STALE_MS", "WALLET_STALE_MS", "buildChecks", "canWrite", "capabilitiesPayload", "diagnosticsPayload", "modelsPayload", "newestSnapshotAt", "poolPayload", "summarizeChecks"]),
+  "web-routes-util": Object.freeze(["DAYS_MAX", "DAYS_MIN", "TRANSPORT_CODES", "cacheStamp", "errorObject", "failure", "isLoopback", "parseDays", "safeMessage", "sanitizeParam", "sendJson", "warning"]),
+  "web-routes-views": Object.freeze(["accountsView", "budgetView", "limiterView", "walletView"]),
+})

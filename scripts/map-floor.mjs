@@ -15,8 +15,9 @@
 // used to pass all four gates. Every runtime source module must be accounted for, and every map
 // entry must have a source file. Both directions are checked here so every gate agrees.
 
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
+import { APPROVED_RUNTIME_MODULES, APPROVED_RUNTIME_TOTAL, INDIRECTLY_TESTED_MODULES } from './approved-modules.mjs'
 
 /** Lowest runtime set ever approved: v0.6.0's 30 node modules + 1 client bundle. */
 export const HISTORICAL_FLOOR = 31
@@ -115,6 +116,26 @@ export function mapFloorProblems(map, options = {}) {
   }
   if (map.entries.length !== total) {
     problems.push(`entries ${map.entries.length} != runtimeTotal ${total}`)
+  }
+
+  // The anchor: the approved set lives in `approved-modules.mjs`, not in the map. Comparing by
+  // NAME (not count) is what catches a same-count swap (ATTACK M2) and a delete-the-feature edit
+  // that also lowers the high-water mark (ATTACK Y). `approvedRuntimeTotal` must agree with the
+  // code anchor too, so lowering it in the JSON alone is a mismatch rather than a new truth.
+  const mappedNames = new Set(runtimeEntries(map).map((e) => basename(e.to).replace(/\.tsx?$/, '')))
+  const approvedNames = new Set(APPROVED_RUNTIME_MODULES)
+  const removed = [...approvedNames].filter((n) => !mappedNames.has(n))
+  const added = [...mappedNames].filter((n) => !approvedNames.has(n))
+  if (removed.length > 0) {
+    problems.push(`approved modules missing from the map: ${removed.join(', ')} (the approved set is anchored in scripts/approved-modules.mjs)`)
+  }
+  if (added.length > 0) {
+    problems.push(`map modules that are not approved: ${added.join(', ')} (add them to scripts/approved-modules.mjs in the same commit)`)
+  }
+  if (!Number.isNaN(floor) && floor !== APPROVED_RUNTIME_TOTAL) {
+    problems.push(
+      `approvedRuntimeTotal ${floor} != ${APPROVED_RUNTIME_TOTAL} (${APPROVED_RUNTIME_MODULES.length} approved modules + client bundle in scripts/approved-modules.mjs)`
+    )
   }
 
   const unmapped = unmappedSources(map, root)
