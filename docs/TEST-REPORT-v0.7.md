@@ -1,0 +1,169 @@
+# v0.7.0 测试报告（`marvis-cloud` provider）
+
+> 版本 `0.7.0`。本报告的实测基线提交见 `git log -1`（报告内不自引用自身哈希）。
+> 证据分级按 `PLAN-MARVIS-V2.md` §6.2：**A 真机 / B CI / C 约定推导 / D 未验证**。
+> 所有数字均为本报告写作时亲手复跑所得；原始输出在 `../.plan-review/artifacts/v2/v07-live/`。
+
+## 1. 范围与前置状态
+
+本报告只覆盖 v0.7.0 新增的 `marvis-cloud` provider（硬目标：本地 Marvis 客户端完全不运行时仍可对话）。
+v0.6.0 的 V1/V3 证据见 `TEST-REPORT-V2.md`，本轮未改动那部分代码。
+
+**硬目标的前置状态**（每一轮真机测试前后同屏确认）：
+
+```
+tasklist /FI "IMAGENAME eq Marvis.exe" /NH      → No tasks are running
+tasklist /FI "IMAGENAME eq MarvisHost.exe" /NH  → No tasks are running
+netstat -ano | grep ':10123 .*LISTENING'         → 无输出
+netstat -ano | grep ':9222 .*LISTENING'          → 无输出
+```
+
+证据：`v07-live/00-precondition.txt`。
+
+## 2. 单元测试（A 类·真机）
+
+命令：`node --test --test-reporter=tap tests/*.test.mjs`
+
+结果：**1436 tests / 1435 pass / 0 fail / 1 skip**（`v07-live/26-full-tests.tap`）。
+
+构成：v0.6.0 基线 1236 + v0.7.0 新增 200。新增部分逐文件：
+
+| 文件 | 用例数 | 覆盖 |
+| --- | --- | --- |
+| `tests/cloud-adapter.test.mjs` | 46 | ContentBlock→OpenAI 转换、system 折叠、tool-call 三态块、SSE 逐帧、JSON 回退、空响应、usage |
+| `tests/cloud-beacon.test.mjs` | 22 | busInfo 字段顺序、addon 三方法校验、init 缓存、uskey 256/504/524/4096 边界 |
+| `tests/cloud-client.test.mjs` | 52 | 15 头、MarvisExt、错误分类（含 4100406/3000100/4130001）、请求体 clamp、折叠重试、SSE 解析、UA 版本 |
+| `tests/cloud-config.test.mjs` | 14 | 开关优先级、五种 falsy、env 空串、非对象输入 |
+| `tests/cloud-credentials.test.mjs` | 24 | Cookies 读取、明文/加密列、缺字段、只读打开、掩码 |
+| `tests/cloud-models.test.mjs` | 22 | 7 槽位集合、与 rejected 不相交、maxTokens≠contextWindow、别名共享上游、frozen |
+| `tests/cloud-refresh.test.mjs` | 20 | 签名公式、nonce 四位数、headers、expires_in 容错、token 不轮换、shouldRefresh 四态 |
+
+`1 skip` 是 v0.1 起就存在的 T03（ground-truth 缺失），不是本轮新增跳过。
+
+## 3. 类型检查与构建（A 类·真机）
+
+| 命令 | 结果 | 证据 |
+| --- | --- | --- |
+| `npx tsc -p tsconfig.node.json --noEmit` | exit 0 | `v07-live/27-tsc-node.txt` |
+| `npx tsc -p tsconfig.client.json --noEmit` | exit 0 | `v07-live/28-tsc-client.txt` |
+| `pnpm build` | `ENTRIES_OK 3/3` / `PILOT_MODULES 3/3` / `CLIENT_WRAPPER_OK` / `NO_STATIC_HOST_IMPORTS` / `SCANNED_NODE_FILES 37` | `v07-live/29-build.txt` |
+| `node scripts/verify-entry-artifacts.mjs --wave lib` | `WAVE lib ENTRIES 37` / `NODE_MODULES_OK 37/37` / `RUNTIME_TOTAL 38/38` | `v07-live/24-wave.txt` |
+
+构建幂等：`pnpm build` 前后 `git status --porcelain lib` 均为空——提交进仓库的 `lib/` 与源码一致。
+
+## 4. 防假绿闸（A 类·真机）
+
+| 闸 | 命令 | 结果 | 证据 |
+| --- | --- | --- | --- |
+| 迁移表 | `node scripts/verify-migration-map.mjs` | `MIGRATION_MAP 38/38 ported=38 pending=0 deferred=0` | `v07-live/21-map.txt` |
+| 测试可达 | `node scripts/verify-test-reachability.mjs` | `TEST_COVERAGE approved=37 direct=28 exempt=9 reached=37` / `TEST_COVERAGE_OK` | `v07-live/22-coverage.txt` |
+| 导出面 | `node scripts/verify-export-surface.mjs` | `EXPORT_SURFACE modules=37 bindings=259` / `EXPORT_SURFACE_OK` | `v07-live/23-surface.txt` |
+| 攻击矩阵 | `node scripts/gate-selftest.mjs` | `GATE_SELFTEST_OK attacks=11 gates=5 baseline=[0,0,0,0,0]` | `v07-live/20-gate-selftest.txt` |
+
+攻击矩阵逐组结果（`[map, shadow, promote, coverage, surface]`，1 = exit≠0）：
+
+```
+A delete one module, map untouched                        [1,1,1,1,1]
+B delete one module + lower approvedRuntimeTotal          [1,1,1,1,1]
+C remove approvedRuntimeTotal                             [1,1,1,0,0]
+D same-count swap cloud-refresh -> filler                 [1,1,1,0,1]
+E empty a module body in place                            [0,0,0,0,1]
+F delete whole cloud provider + floor 31 (ATTACK Y)       [1,1,1,1,1]
+G delete a module test file only                          [0,0,0,1,0]
+H add unapproved module with no test                      [1,1,1,0,0]
+I add an unapproved export to a module                    [0,0,0,0,1]
+J point a map entry at a nonexistent source               [1,1,1,0,0]
+K mark a module deferred                                  [1,1,1,0,0]
+```
+
+判定口径：不是"五闸全红"才算抓住（删测试文件与 tsdown 无关，强求耦合反而错），而是
+**至少一道抓住、且预期抓它的那道在红名单里**；"全绿"才是失败。攻击 F 就是审核端第三轮
+提出的 ATTACK Y（删光云端能力 + 水位降到 31），现在五闸全红。
+
+## 5. 硬目标真机验证（A 类·真机）
+
+### 5.1 两轮对话（Marvis 全关）
+
+```
+MARVIS_STATE_DIR=<isolated> dsh --profile marvis-cloud-e2e "只回复两个字：云通"
+→ stdout: 云通        exit 0
+
+MARVIS_STATE_DIR=<isolated> dsh --profile marvis-cloud-e2e "回答一个加法：17+25 等于多少？只给数字"
+→ stdout: 42          exit 0
+```
+
+证据：`v07-live/10-run1.out`、`v07-live/11-run2.out`（stderr 均为空）。
+
+### 5.2 流式（TTFT 分离测量）
+
+只看正文会低估流式效果——上游先吐 reasoning 再吐正文。分别计时：
+
+```
+FIRST_REASONING_MS 2521     ← 首个推理增量，比总时长早 3.9 秒
+FIRST_TEXT_MS      5677
+TOTAL_MS           6403
+REASONING_DELTAS   294
+TEXT_DELTAS        40
+TEXT_LEN           212
+FINISH {"kind":"stop"}
+```
+
+证据：`v07-live/13-stream-split.txt`；探针 `H:/DeepSeek Harness/.dsh-tmp/cloud-cap/stream/measure2.mjs`
+直接 `import` 产品的 `lib/cloud-adapter.js`（不是另写一套）。
+
+### 5.3 tool_calls（标准形状，经产品适配器）
+
+```
+BLOCK_START index=0 blockType=reasoning
+BLOCK_END   index=0 block={"type":"reasoning","text":"The user wants me to use the get_time tool."}
+BLOCK_START index=1 blockType=tool-call
+BLOCK_END   index=1 block={"type":"tool-call","id":"call_00_z6kv…","name":"get_time","arguments":"{}"}
+USAGE {"inputTokens":26,"outputTokens":33,"cacheReadTokens":256,"reasoningTokens":11}
+FINISH {"kind":"tool-calls"}
+```
+
+证据：`v07-live/15-tools-shape.txt`。`finish.reason` 是对象 `{kind:'tool-calls'}`（符合
+`src/stream-map.ts` 契约），tool-call 块有独立的 `block-start`/`block-end` 包裹。
+
+## 6. 泄漏扫描（A 类·真机）
+
+```
+node audit/spikes/leak-scan.mjs "__OFFLINE_SENTINEL_V7__" lib docs locale cordis.patch.yml README.md package.json src
+→ FILES_SCANNED=212  TOKEN_VALUE_HITS=0  LEAK_SCAN_CLEAN=1  exit 0
+```
+
+负向对照（证明扫描器有牙）：向临时目录写入一个 UUID 形状的 token 指纹后
+
+```
+→ TOKEN_VALUE_HITS=1  TOKEN_OFFENDER revoked-token-fingerprint  LEAK_SCAN_CLEAN=0  exit 1
+```
+
+证据：`v07-live/25-leak.txt`。测试夹具里的凭据全部是同形状假值
+（`oTESTONLYopenidvalue0000000000` / `mv_TESTONLYtokenvalue000000000` / `0000…TEST`），
+仓库内不含真实 openid / token / guid。
+
+## 7. 测试:源码行数比（C 的硬门槛 ≥1:1）
+
+```
+find tests -name '*.mjs' -exec cat {} + | wc -l   → 14600
+find src -name '*.ts*' -exec cat {} + | wc -l     → 13422
+ratio                                              → 1.0878
+```
+
+## 8. 已知限制与未验证（D 类）
+
+| # | 项 | 状态 |
+| --- | --- | --- |
+| D1 | 插件端到端图片输入 | 上游视觉已实测（base64 PNG → 正确描述），但插件 `toCloudContent` 只接受内联 base64；DSH durable attachment 无法解引用，端到端未跑 |
+| D2 | 多轮 `toolHistory` 重放 | 单轮 `tools` 已验证；`assistant(tool_calls)` + `role:"tool"` 的完整往返未在真实会话跑过 |
+| D3 | >2h 无人值守续期 | 续期接口已验证（`expires_in=7200`、token 不轮换），但 accessToken 绝对寿命未测到边界 |
+| D4 | 云端接口版本稳定性 | 非公开契约，实测客户端 `1.60.3200.327` |
+| D5 | `hy3` 等非默认槽位完整链路 | 仅验证 `content` 返回 200，未验证流式 chunk 序列与 usage |
+
+这五项**不是"能"**，不计入通过项。
+
+## 9. 与 v0.6.0 的回归关系
+
+v0.6.0 的 1236 条测试在本轮**一条未删、一条未改断言**（除 `tests/v2-core-index.test.mjs` 的
+X201–X207 因注册次数 3→6 而按 provider id 重写定位方式，`tests/index.test.mjs` 的 U57/U58
+本来就是 6 次）。`pnpm test` 全绿即证明 gateway provider 未被云端 provider 的加入破坏。

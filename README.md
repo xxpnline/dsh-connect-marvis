@@ -170,6 +170,7 @@ node lib/bin.js version
 - [能力矩阵](docs/CAPABILITY-MATRIX.md)
 - [验收结论](docs/VERDICT.md)
 - [与 workbuddy 的能力对照](docs/DIFF-vs-workbuddy.md)
+- [测试报告 v0.7（云端 provider，含真机证据）](docs/TEST-REPORT-v0.7.md)
 - [测试报告 v0.2（真实/仿真分界）](docs/TEST-REPORT-v0.2.md)
 - [验收结论 v0.2（七维自评）](docs/VERDICT-v0.2.md)
 - [与 workbuddy 的 v0.2 能力对照](docs/DIFF-vs-workbuddy-v0.2.md)
