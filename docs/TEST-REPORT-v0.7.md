@@ -1,6 +1,6 @@
 # v0.7.0 测试报告（`marvis-cloud` provider）
 
-> 版本 `0.7.0`。本报告的实测基线提交见 `git log -1`（报告内不自引用自身哈希）。
+> 版本 `0.7.1`。本报告的实测基线提交见 `git log -1`（报告内不自引用自身哈希）。
 > 证据分级按 `PLAN-MARVIS-V2.md` §6.2：**A 真机 / B CI / C 约定推导 / D 未验证**。
 > 所有数字均为本报告写作时亲手复跑所得；原始输出在 `../.plan-review/artifacts/v2/v07-live/`。
 
@@ -24,14 +24,14 @@ netstat -ano | grep ':9222 .*LISTENING'          → 无输出
 
 命令：`node --test --test-reporter=tap tests/*.test.mjs`
 
-结果：**1437 tests / 1436 pass / 0 fail / 1 skip**（`v07-live/26-full-tests.tap`）。
+结果：**1440 tests / 1439 pass / 0 fail / 1 skip**（`v07-live/26-full-tests.tap` 是 v0.7.0 时点的 1437；v0.7.1 补 C-ADP44–46 三条预算/账本测试后为 1440）。
 
-构成：v0.6.0 基线 1236 + v0.7.0 新增 201（云端 200 + `tests/index.test.mjs` 的 U60）。
+构成：v0.6.0 基线 1236 + v0.7.0 新增 201（云端 200 + `tests/index.test.mjs` 的 U60）+ v0.7.1 新增 3（C-ADP44/45/46 预算门与用量账本）= 1440。
 云端部分逐文件：
 
 | 文件 | 用例数 | 覆盖 |
 | --- | --- | --- |
-| `tests/cloud-adapter.test.mjs` | 46 | ContentBlock→OpenAI 转换、system 折叠、tool-call 三态块、SSE 逐帧、JSON 回退、空响应、usage |
+| `tests/cloud-adapter.test.mjs` | 49 | ContentBlock→OpenAI 转换、system 折叠、tool-call 三态块、SSE 逐帧、JSON 回退、空响应、usage、**预算门在 HTTP 前拦截（C-ADP44）**、**账本记账（C-ADP45）**、无 config 跳过（C-ADP46） |
 | `tests/cloud-beacon.test.mjs` | 22 | busInfo 字段顺序、addon 三方法校验、init 缓存、uskey 256/504/524/4096 边界 |
 | `tests/cloud-client.test.mjs` | 52 | 15 头、MarvisExt、错误分类（含 4100406/3000100/4130001）、请求体 clamp、折叠重试、SSE 解析、UA 版本 |
 | `tests/cloud-config.test.mjs` | 14 | 开关优先级、五种 falsy、env 空串、非对象输入 |

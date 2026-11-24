@@ -4,7 +4,7 @@
 所有"能"都指向可复跑的命令与原始输出；没有证据的项一律列在 §4「未验证」。
 
 采集时间：2026-11-24 13:58 (+0800)
-基线提交：`268afb6`（`v2-develop`），版本 `0.7.0`
+基线提交：`d04e916`（`v2-develop`），版本 `0.7.1`
 运行环境：DSH `0.2.2-rc.5` / node `24.21.0` / Windows `10.0.26300` / Marvis 客户端 `1.60.3200.327`
 
 ---
@@ -40,6 +40,10 @@
 | C10 | 7 个槽位的实际路由 | ✅ 已验证 | `main-auto`→`default`、`deepseek-v4-pro-external`→`deepseek-v4-1-flash-261017`、`hy3`→`hy3`、`hy3-preview-agent`→`deepseek-v4-flash-ga-260731`、`HY-Vision-2.0-instruct`→同名、`hunyuan-turbos-vision`→`HY-Vision-2.0-instruct`、`venus-vision-llm`→`default` |
 | C11 | system prompt 折叠（绕过内容过滤） | ✅ 已验证 | `src/cloud-adapter.ts` `toCloudMessages`/`#foldSystemPrefix`；`tests/cloud-adapter.test.mjs` C-ADP13/13b/13c/13d |
 | C12 | 输出上限自适应降级 | ✅ 已验证 | `src/cloud-client.ts` 3000100 → 减半重试，`CLOUD_MIN_OUTPUT_TOKENS=2048` |
+| C13 | 日预算门（与 gateway 同语义） | ✅ 已验证（v0.7.1） | `src/cloud-adapter.ts` 在 `ensureFreshCredentials()` 之前调 `checkBudgetFile`，fail-closed；`tests/cloud-adapter.test.mjs` C-ADP44 断言预算耗尽时 `calls.length===0` |
+| C14 | 用量账本（`stats`/`daily` 不漏记） | ✅ 已验证（v0.7.1） | 成功轮次先 `recordTurnUsage` 再发 `usage` chunk；C-ADP45 断言 `input=18`（274−256）、`cached=256`、`output=42`、`budget.usedTokens=316` |
+
+> **v0.7.0 的缺陷与 v0.7.1 的修复**：v0.7.0 的云端 provider **既不做日预算检查、也不写用量账本**——`stats`/`daily` 会漏记每一次云端对话，且只要改用云 provider 就能绕过日预算。本节 2.2 曾把「预算门在连接前拦截」列为优于 workbuddy 的能力，而当时云端路径并没有它。v0.7.1 修的是实现（C13/C14），不是文档措辞。
 
 ### 2.2 gateway provider（v0.1–v0.6，未改动）
 
@@ -91,7 +95,7 @@
 | 客户端关闭可用 | ❌ 需服务端 | ✅ `marvis-cloud` 可脱离客户端（前提：曾登录） |
 | 模型目录 | 随刷新自动读取 | gateway 走目录读取；cloud 为**静态 7 槽位**（上游 `/v1/models` 不存在） |
 | 额度展示 | 积分 | token 额度 + 每日预算 + 预估可用天数 |
-| 限流/冷却 | 有 | 有（+ 预算门在连接前拦截） |
+| 限流/冷却 | 有 | 有（+ 预算门在连接前拦截；v0.7.1 起 **两个 provider 都受同一预算门约束**） |
 | 签到 | 有 | ❌ 无接口 |
 | 客户端 UI | 设置页 + 胶囊 | 设置页 + 胶囊（同层，DSH 原生 slot） |
 | 失败注入仿真 | 无 | 6 场景独立进程仿真 + net-guard |
