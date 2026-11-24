@@ -1,7 +1,12 @@
-# 安装与升级（v0.4）
+# 安装与升级（v0.7）
 
 本插件是 DSH bundle：一个 `package.json` + `cordis.patch.yml` + `lib/`，没有运行时依赖。
-v0.4 的客户端是五个 tab（总览 / 账号池 / 模型 / 能力 / 诊断），host 侧注册 provider `marvis`。
+v0.7 的客户端是五个 tab（总览 / 账号池 / 模型 / 能力 / 诊断），host 侧注册**两个** provider：
+`marvis`（走本机 gateway，客户端必须运行）与 `marvis-cloud`（走云端，客户端可以全关）。
+
+`plugin add` 的正确参数顺序是 `dsh plugin --profile <name> add <dir|tarball>`——`plugin` 必须在
+`--profile` 之前。写成 `dsh --profile <name> plugin add ...` 时，`plugin`/`add`/包名会被当成
+**任务文本**，dsh 静默跑一轮对话并 exit 0，看起来装成功了其实什么都没装。
 
 ## 先选安装路径
 
@@ -113,6 +118,20 @@ Web profile 把 `@deepseek-ai/dsh-headless` 换成 `@deepseek-ai/dsh-web-app`。
     provider: marvis
     model: default
 ```
+
+想用「Marvis 客户端不用开」的云端通道，把 `provider` 换成 `marvis-cloud`、`model` 换成
+`main-auto`（或 `hy3` / `HY-Vision-2.0-instruct` 等，见 `CAPABILITIES-v0.7.md` §2.1）：
+
+```yaml
+- id: agent-default-model
+  name: "@deepseek-ai/dsh-agent-default-model"
+  config:
+    provider: marvis-cloud
+    model: main-auto
+```
+
+两个 provider 独立注册，装一次插件两者都有；选哪个由 `agent-default-model` 或会话里的模型选择器决定。
+`marvis-cloud` 不需要客户端运行，但要求**本机曾登录过** Marvis（凭据来自客户端落盘的 Cookies）。
 
 缺这段时新会话不会默认用 Marvis（可能仍走内置 DeepSeek）；如果显式选了 `marvis` 而插件没加载，
 才会报 `NO_ADAPTER`。
