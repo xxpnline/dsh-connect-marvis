@@ -179,7 +179,7 @@ node lib/bin.js version
 ## 状态
 
 当前版本 **`0.7.1`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1448 tests / 1447 pass / 0 fail / 1 skip**
-（v0.7.1 首次落盘时为 1440/1439；随后修三个 Windows 文件锁缺陷新增 D122–D129 八条，两份通过数下限
+（v0.7.1 首次落盘时为 1440/1439；随后修四个 Windows 文件锁缺陷新增 D122–D129 八条，两份通过数下限
 1439→1441→1443→1444→1445→1447，历史数不追溯改写）；
 两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`SCANNED_NODE_FILES 37`）；
 `verify:entries --wave lib` → `RUNTIME_TOTAL 38/38`、`NODE_MODULES_OK 37/37`。

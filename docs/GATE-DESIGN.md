@@ -69,7 +69,7 @@ are gone; the remaining ones are a multi-file, digest-bearing, review-visible ch
 `scripts/approved-tests.mjs` is therefore the thing to read during review — an entry there means
 "the tests changed", and the reviewer's job is to confirm the change was a test improvement.
 
-## Three real defects the gate work exposed
+## Four real defects the gate work exposed
 
 None of these was found by reading the code. All three were found because the matrix went red for a
 reason nobody could see, and chasing *that* turned out to be worth more than the matrix itself.
@@ -107,18 +107,26 @@ The fix replaces the boolean with four states:
 `unknown` is the whole point. Reclaiming it is a guess, and that guess is what let two writers in at
 once. Waiting costs at most one `STATE_LOCK_TIMEOUT`; guessing costs a silently dropped update.
 
-`gone` is the subtler half, and it is the reason the tri-state fix was not enough. The first version
-treated `ENOENT` as stale, on the theory that "the holder released it". But if the holder released it,
-a **third** process may already have created a fresh lock at that path; unlinking on `gone` deletes
-that process's live lock. The matrix kept catching S01 at `92 !== 100` after the tri-state fix for
-exactly this reason. `gone` now means "go back to `open`", nothing else.
-
 `stale` also earns a second stat before acting: between the stat that judged the lock stale and the
 unlink that acts on it, another process may reclaim it and create a new one. The identity check
 (`ino` and `mtimeMs` unchanged) is what makes the reclaim safe. D124 pins the unreadable-live path,
-D125 the vanished path, and D126 the changed-identity path.
+D126 the changed-identity path.
 
-### 3. A file lock with no queue starves its waiters
+### 3. The vanished half: `gone` also unlinked, and deleted a fresh lock
+
+Three states were still not enough, and the way they failed is the same mistake wearing a friendlier
+face. The first version treated `ENOENT` as stale, on the theory that "the holder released it, so
+there is nothing to delete". But if the holder released it, a **third** process may already have
+created a fresh lock at that path; unlinking on `gone` deletes *that* process's live lock, and two
+writers enter together. The matrix kept catching S01 at `92 !== 100` after the tri-state fix for
+exactly this reason — a bigger loss than the first defect, from a branch that looked harmless because
+the file it deleted was momentarily absent.
+
+`gone` now means "go back to `open`", nothing else: no unlink, no reclaim, just retry. D125 originally
+asserted the opposite ("a lock that vanished before stat is still reclaimed at once") — that test was
+pinning the bug, so it was rewritten rather than kept, and D126 covers the identity case.
+
+### 4. A file lock with no queue starves its waiters
 
 The correctness fixes above made the lock mutually exclusive, and then S01 started failing the other
 way: `MARVIS_STATE_LOCK_TIMEOUT` after 17 seconds under full-suite load. The cause was not slow I/O —
@@ -151,9 +159,9 @@ when `sleep()` was called; under a spinning implementation the deadline could ne
 would hang the file instead of failing the assertion. Both now advance the clock on each attempt. A
 mutation that hangs the suite proves nothing — it just stalls the run.
 
-### What these three cost, and why it is a gate lesson
+### What these four cost, and why it is a gate lesson
 
-All three defects sat behind a **red baseline with no message**. The matrix ran its gates with
+All four defects sat behind a **red baseline with no message**. The matrix ran its gates with
 `stdio: 'ignore'`, so a failure surfaced as `BASELINE_NOT_GREEN for "K mark a module deferred":
 [0,0,0,0,0,1]` — a position, not a cause. Three lessons went into the code:
 
