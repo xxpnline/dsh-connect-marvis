@@ -178,7 +178,7 @@ node lib/bin.js version
 
 ## 状态
 
-当前版本 **`0.7.0`**，`node --test tests/*.test.mjs` → **1436 tests / 1435 pass / 0 fail / 1 skip**；
+当前版本 **`0.7.0`**，`node --test tests/*.test.mjs` → **1437 tests / 1436 pass / 0 fail / 1 skip**；
 两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`SCANNED_NODE_FILES 37`）；
 `verify:entries --wave lib` → `RUNTIME_TOTAL 38/38`、`NODE_MODULES_OK 37/37`。
 
