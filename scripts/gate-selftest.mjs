@@ -17,7 +17,7 @@
 //   node scripts/gate-selftest.mjs
 //
 // Exit 0 only when every attack is caught by its expected gate AND the clean baseline is green.
-import { readFileSync, writeFileSync, rmSync, mkdirSync, cpSync, existsSync, symlinkSync, readdirSync } from 'node:fs'
+import { readFileSync, writeFileSync, rmSync, mkdirSync, cpSync, existsSync, symlinkSync, readdirSync, renameSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { resolve } from 'node:path'
 import ts from 'typescript'
@@ -39,9 +39,40 @@ const GATES = [
   ['verify-tests', ['scripts/verify-tests.mjs', '--quiet']],
 ]
 
+/**
+ * Remove a throwaway tree, tolerating the Windows sharing violations that `rm -r` hits when a gate
+ * still holds a handle on something inside it (a test runner's temp file, a junction, an antivirus
+ * scan). `maxRetries` alone was not enough under `--jobs 8`: the copy of A failed with
+ * `EPERM: operation not permitted, rm …A-delete-one-module-map-untouched` and took the whole matrix
+ * down before it ran a single gate, which reads exactly like a product failure. Renaming first
+ * works because Windows will move a directory entry that it will not delete, and the retry then
+ * operates on a name nothing else knows about.
+ */
+function rmTree(dir, attempts = 6) {
+  for (let i = 0; i < attempts; i += 1) {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 })
+      return
+    } catch (err) {
+      const code = err && typeof err === 'object' ? err.code : undefined
+      const retriable = code === 'EPERM' || code === 'EBUSY' || code === 'ENOTEMPTY' || code === 'EACCES'
+      if (!retriable || i === attempts - 1) throw err
+      try {
+        const aside = `${dir}.stale-${process.pid}-${i}`
+        renameSync(dir, aside)
+        rmSync(aside, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 })
+        return
+      } catch {
+        // The rename lost a race too; wait a little and try the plain removal again.
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100 * (i + 1))
+    }
+  }
+}
+
 function freshCopy(tag) {
   const dir = resolve(WORK, tag)
-  rmSync(dir, { recursive: true, force: true })
+  rmTree(dir)
   mkdirSync(dir, { recursive: true })
   // `.v2-test` holds the shadow targets the tests import; without it every test file fails to
   // resolve and the test gate would be red for the wrong reason. `locale` is read by
@@ -594,7 +625,7 @@ async function runAttack(attack) {
     }
     return { line: `PASS ${attack.name} -> ${red.join(',')} ${JSON.stringify(exits)}`, failed: false, baseline: baselineExits }
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    rmTree(dir)
   }
 }
 
@@ -634,7 +665,7 @@ if (existsSync(WORK)) {
     cpSync(resolve(WORK, entry), resolve(keepDir, entry))
   }
 }
-rmSync(WORK, { recursive: true, force: true })
+rmTree(WORK)
 
 if (failures > 0) {
   console.error(`GATE_SELFTEST_FAIL ${failures}`)
