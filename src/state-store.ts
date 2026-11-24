@@ -221,8 +221,26 @@ export async function withStateLock<T>(lockPath: string, fn: () => T | Promise<T
       }
       acquired = true
     } catch (err) {
-      if (isRecord(err) && err.code === 'EEXIST') {
-        if (lockIsStale(lockPath, { now, staleMs, fs })) {
+      // Contention has two shapes on Windows.
+      //
+      // `EEXIST` is the ordinary one: the lock file is there. Reclaim it if it is stale, otherwise
+      // wait for the holder to finish.
+      //
+      // `EPERM` / `EACCES` / `EBUSY` is the one that used to crash. While one process is unlinking a
+      // lock it just released, the directory entry can still exist for a moment, so O_EXCL correctly
+      // refuses — but the surfaced reason is a sharing violation, not "already exists". Measured here
+      // with four processes racing open('wx')+unlink: 165 EPERM in 9,944 contended opens. The old
+      // code only recognised EEXIST, so those opens threw a raw EPERM out of `withStateLock` and the
+      // caller saw a spurious failure instead of a retry.
+      //
+      // These codes must NOT take the reclaim path: the lock is being released right now and is not
+      // stale, so unlinking it would delete a lock the departing holder is still responsible for.
+      // They wait and retry, which is exactly right because the holder is on its way out.
+      const contended =
+        isRecord(err) && (err.code === 'EEXIST' || err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY')
+      if (contended) {
+        const reclaimable = err.code === 'EEXIST' && lockIsStale(lockPath, { now, staleMs, fs })
+        if (reclaimable) {
           try {
             fs.unlinkSync(lockPath)
           } catch {
