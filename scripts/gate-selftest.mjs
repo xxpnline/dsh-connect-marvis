@@ -30,13 +30,23 @@ const GATES = [
   ['promote-lib', ['scripts/promote-lib.mjs', '--from', 'lib']],
   ['verify-test-coverage', ['scripts/verify-test-reachability.mjs']],
   ['verify-export-surface', ['scripts/verify-export-surface.mjs']],
+  // The sixth gate runs the suite. Review round 4 (D1/D2) showed why the five metadata gates
+  // were not enough: they all read declarations, so an attacker who edits every declaration
+  // consistently stays green while the actual behaviour is gone. This one executes the tests
+  // and requires both zero failures and a pass-count floor, so "delete the tests" and "hollow
+  // out the module" both go red. It is the slowest gate (~15 s), hence last.
+  ['verify-tests', ['scripts/verify-tests.mjs', '--quiet']],
 ]
 
 function freshCopy(tag) {
   const dir = resolve(WORK, tag)
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(dir, { recursive: true })
-  for (const item of ['src', 'lib', 'tests', 'docs', 'scripts', 'package.json', 'tsconfig.node.json', 'tsconfig.client.json', 'tsdown.config.ts', 'cordis.patch.yml']) {
+  // `.v2-test` holds the shadow targets the tests import; without it every test file fails to
+  // resolve and the test gate would be red for the wrong reason. `locale` is read by
+  // tests/client.test.mjs (C05 compares the inline copy against locale/zh.json and en.json), so
+  // leaving it out makes the baseline red for a reason that has nothing to do with the attack.
+  for (const item of ['src', 'lib', 'tests', 'docs', 'scripts', '.v2-test', 'locale', 'package.json', 'tsconfig.node.json', 'tsconfig.client.json', 'tsdown.config.ts', 'cordis.patch.yml']) {
     const from = resolve(ROOT, item)
     if (existsSync(from)) cpSync(from, resolve(dir, item), { recursive: true })
   }
@@ -226,6 +236,45 @@ attacks.push({
         if (String(entry.to).includes('cloud-refresh')) entry.status = 'deferred'
       }
     })
+  },
+})
+
+// L: review round 4 (D2) — delete a module's tests, add a self-served exemption, and hollow out
+// the module. Every declaration stays consistent: the map still lists it, the approved list
+// still names it, the coverage gate is satisfied by the exemption the attacker just wrote. Only
+// executing the suite notices that 20 tests are gone.
+attacks.push({
+  name: 'L D2 delete tests + fake exemption + hollow module',
+  expect: ['verify-tests'],
+  apply(dir) {
+    rmSync(resolve(dir, 'tests/cloud-refresh.test.mjs'), { force: true })
+    writeFileSync(resolve(dir, 'src/cloud-refresh.ts'), 'export {}\n')
+    writeFileSync(resolve(dir, 'lib/cloud-refresh.js'), 'export {}\n')
+    const approved = resolve(dir, 'scripts/approved-modules.mjs')
+    let text = readFileSync(approved, 'utf8')
+    text = text.replace(
+      'export const INDIRECTLY_TESTED_MODULES = [',
+      "export const INDIRECTLY_TESTED_MODULES = [\n  { name: 'cloud-refresh', via: 'cloud-adapter' },",
+    )
+    writeFileSync(approved, text)
+  },
+})
+
+// M: review round 4 (D1) — rewrite all four anchors (map, approved names, export surface, and
+// the module itself) so the metadata is self-consistent while the behaviour is gone. This is
+// the "consistent forgery" case: nothing declarative can catch it, because the declarations ARE
+// the forgery. The suite catches it because the module's real behaviour disappeared.
+attacks.push({
+  name: 'M D1 consistent forgery of every anchor',
+  expect: ['verify-tests'],
+  apply(dir) {
+    for (const rel of ['src/cloud-refresh.ts', 'lib/cloud-refresh.js']) {
+      writeFileSync(resolve(dir, rel), 'export {}\n')
+    }
+    const surface = resolve(dir, 'scripts/approved-exports.mjs')
+    let text = readFileSync(surface, 'utf8')
+    text = text.replace(/('cloud-refresh':\s*)\[[^\]]*\]/s, "$1[]")
+    writeFileSync(surface, text)
   },
 })
 

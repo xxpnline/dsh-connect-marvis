@@ -58,8 +58,9 @@
     "verify:map": "node scripts/verify-migration-map.mjs",
     "verify:coverage": "node scripts/verify-test-reachability.mjs",
     "verify:surface": "node scripts/verify-export-surface.mjs",
+    "verify:tests": "node scripts/verify-tests.mjs",
     "verify:gates": "node scripts/gate-selftest.mjs",
-    "check": "pnpm build && pnpm typecheck && pnpm verify:map && pnpm verify:coverage && pnpm verify:surface && pnpm test"
+    "check": "pnpm build && pnpm typecheck && pnpm verify:map && pnpm verify:coverage && pnpm verify:surface && pnpm verify:tests"
   },
   "dependencies": {},
   "devDependencies": {

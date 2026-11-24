@@ -17,6 +17,7 @@ import type { CloudCredentials } from './cloud-credentials.js'
 import { CLOUD_MODELS, CLOUD_DEFAULT_MODEL_ID, resolveCloudModel } from './cloud-models.js'
 import type { CloudModel } from './cloud-models.js'
 import { shouldRefresh, refreshToken } from './cloud-refresh.js'
+import { checkBudgetFile, recordTurnUsage, usagePath } from './usage.js'
 import type { DshFailure } from './errors.js'
 import type { DshTokenUsage } from './protocol.js'
 
@@ -127,6 +128,13 @@ export interface CloudAdapterOptions {
   /** Injectable for tests: skips the real renewal round-trip. */
   refresh?: (credentials: CloudCredentials) => Promise<{ ok: boolean; expiresInSeconds: number; accessToken: string; tokenChanged: boolean }>
   locale?: 'zh-CN' | 'en'
+  /**
+   * Normalised config + home, only for the local daily budget gate and the usage ledger.
+   * Both are optional so unit tests can construct the adapter without a state directory;
+   * when `config` is absent the gate and the ledger are skipped entirely.
+   */
+  config?: Record<string, unknown>
+  home?: string
 }
 
 const LOCALE_NAME = { 'zh-CN': 'Marvis 云端（免客户端）', en: 'Marvis Cloud (client-free)' }
@@ -140,6 +148,9 @@ export class CloudAdapter {
   readonly #client: CloudClient
   readonly #refresh: (credentials: CloudCredentials) => Promise<{ ok: boolean; expiresInSeconds: number; accessToken: string; tokenChanged: boolean }>
   readonly #locale: 'zh-CN' | 'en'
+  /** Local daily budget gate + usage ledger; absent when no config was injected (unit tests). */
+  readonly #config: Record<string, unknown> | undefined
+  readonly #home: string | undefined
   /** Last credential snapshot (diagnostics only). */
   #lastCredentials: CloudCredentials | null = null
 
@@ -152,6 +163,8 @@ export class CloudAdapter {
     })
     this.#refresh = options.refresh ?? ((credentials) => refreshToken(credentials))
     this.#locale = options.locale ?? 'en'
+    this.#config = options.config
+    this.#home = options.home
   }
 
   providerInfo(provider: string) {
@@ -344,6 +357,33 @@ export class CloudAdapter {
     return out
   }
 
+  /**
+   * Local daily budget gate. Same fail-closed semantics as the gateway path
+   * (`src/adapter.ts` calls `checkBudgetFile` before opening any socket), so a cloud turn
+   * cannot spend past the budget just because it does not go through the local gateway.
+   */
+  async checkBudget(): Promise<void> {
+    if (!this.#config) return
+    await checkBudgetFile({ home: this.#home, config: this.#config })
+  }
+
+  /** Add this turn's tokens to the shared usage ledger (`usage.json`). */
+  async recordUsage(usage: DshTokenUsage | undefined): Promise<void> {
+    if (!this.#config || !usage) return
+    try {
+      await recordTurnUsage({
+        file: usagePath({ home: this.#home, config: this.#config }),
+        tokens: {
+          input: usage.inputTokens,
+          cacheRead: usage.cacheReadTokens,
+          output: usage.outputTokens,
+        },
+      })
+    } catch {
+      // The turn already answered; accounting must never turn it into an error.
+    }
+  }
+
   /** Renew when the advisory expiry says we are inside the refresh window. */
   async ensureFreshCredentials(): Promise<CloudCredentials> {
     const credentials = this.#credentials()
@@ -396,6 +436,15 @@ export class CloudAdapter {
       CLOUD_MAX_OUTPUT_TOKENS,
       model.maxTokens,
     )
+
+    // Budget gate first: like the gateway path, a refused turn must produce zero HTTP calls.
+    // The ledger write happens after the answer, so a mid-turn failure never under-counts.
+    try {
+      await this.checkBudget()
+    } catch (err) {
+      yield* finishError(err)
+      return
+    }
 
     let credentials: CloudCredentials
     try {
@@ -489,7 +538,12 @@ export class CloudAdapter {
       }
 
       const usage = toCloudUsage(payload.usage)
-      if (usage) yield { type: 'usage', usage }
+      if (usage) {
+        // Ledger first, then emit: the `usage` chunk is the caller's signal that the turn is
+        // accounted for, so recording must not happen after it.
+        await this.recordUsage(usage)
+        yield { type: 'usage', usage }
+      }
 
       const finishReason = String(choice?.finish_reason ?? '')
       const reason = toolCalls.length > 0 || finishReason === 'tool_calls'
@@ -603,7 +657,10 @@ export class CloudAdapter {
     }
 
     yield* closeBlocks()
-    if (usage) yield { type: 'usage', usage }
+    if (usage) {
+      await this.recordUsage(usage)
+      yield { type: 'usage', usage }
+    }
     const reason = calls.size > 0 || finishReason === 'tool_calls'
       ? { kind: 'tool-calls' as const }
       : finishReason === 'length'
