@@ -8,6 +8,9 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { CLOUD_PROVIDER_ID, CloudAdapter, cloudModelIds } from '../.v2-test/targets/cloud-adapter.js'
 import { CODES } from '../.v2-test/targets/errors.js'
@@ -557,4 +560,61 @@ test('C-ADP43 a JSON body from a proxy still takes the whole-answer path', async
   const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
   assert.deepEqual(chunks.map((c) => c.type), ['block-start', 'text-delta', 'block-end', 'usage', 'finish'])
   assert.equal(chunks[1].text, 'ok')
+})
+
+// ---- v0.7.1: the cloud path honours the same budget gate and the usage ledger -----------
+// Before v0.7.1 `marvis-cloud` opened an HTTP call with no budget check and never wrote to
+// `usage.json`: `stats`/`daily` under-reported and the daily budget could be exceeded simply
+// by choosing the cloud provider. These three tests pin both halves of that fix.
+
+test('C-ADP44 an exhausted daily budget blocks the cloud call before any HTTP request', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'marvis-cloud-budget-'))
+  try {
+    const today = new Date().toISOString().slice(0, 10)
+    writeFileSync(join(dir, 'usage.json'), JSON.stringify({ version: 1, days: {}, budget: { date: today, usedTokens: 500 } }))
+    const { adapter, calls } = adapterWith(
+      [chatResponse({ choices: [{ message: { content: 'unreachable' }, finish_reason: 'stop' }] })],
+      { config: { budgetEnabled: true, budgetDailyTokens: 100, budgetFailClosed: true, stateDir: dir }, home: dir },
+    )
+    const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
+    const last = chunks.at(-1)
+    assert.equal(last.type, 'finish')
+    assert.equal(last.reason.kind, 'error')
+    assert.equal(last.reason.failure.providerCode, CODES.BUDGET_EXCEEDED)
+    assert.equal(calls.length, 0, 'no HTTP request may happen once the budget is exhausted')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('C-ADP45 a successful cloud turn is written to the shared usage ledger', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'marvis-cloud-ledger-'))
+  try {
+    const { adapter } = adapterWith(
+      [chatResponse({
+        choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 274, completion_tokens: 42, prompt_tokens_details: { cached_tokens: 256 } },
+      })],
+      { config: { budgetEnabled: true, budgetDailyTokens: 1000000, stateDir: dir }, home: dir },
+    )
+    const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
+    assert.equal(chunks.at(-1).reason.kind, 'stop')
+    const state = JSON.parse(readFileSync(join(dir, 'usage.json'), 'utf8'))
+    const today = new Date().toISOString().slice(0, 10)
+    assert.equal(state.days[today].input, 18, 'input = prompt_tokens - cached_tokens')
+    assert.equal(state.days[today].cached, 256)
+    assert.equal(state.days[today].output, 42)
+    assert.equal(state.budget.usedTokens, 18 + 256 + 42)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('C-ADP46 without an injected config the gate and ledger are skipped (unit-test path)', async () => {
+  const { adapter, calls } = adapterWith([
+    chatResponse({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 3, completion_tokens: 1 } }),
+  ])
+  const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
+  assert.equal(chunks.at(-1).reason.kind, 'stop')
+  assert.equal(calls.length, 1)
 })

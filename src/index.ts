@@ -117,7 +117,10 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
     // Second provider: cloud-only path. Registered separately so a failure here can never
     // take down the local gateway provider above (and vice versa).
     if (cloud) {
-      const cloudAdapter = new CloudAdapter({ locale })
+      // Pass the NORMALISED config (it carries the frozen budget defaults — the raw input may
+      // not) plus home, so the cloud path honours the same daily budget gate and writes to the
+      // same usage ledger as the gateway path. v0.7.1: it used to bypass both.
+      const cloudAdapter = new CloudAdapter({ locale, config: config as unknown as Record<string, unknown>, home })
       try {
         track(ctx.llm.registerAdapter([CLOUD_PROVIDER_ID], cloudAdapter))
         track(
