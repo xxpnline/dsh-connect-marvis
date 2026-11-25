@@ -50,7 +50,8 @@
 
 ## 4. 能力表（Gateway actions）
 
-`src/capabilities.ts` 冻结 33 个已观测 action（7 个 verified + 26 个 observed），
+`src/capabilities.ts` 冻结 33 个 action（31 个 verified + 2 个 observed；数字取自模块导出的
+`VERIFIED_ACTIONS` / `OBSERVED_ACTIONS` 实读，不是文档抄写），
 `docs/CAPABILITY-MATRIX.md` 给出与 workbuddy 的逐项对照。
 经 G3 实测，`capabilitiesPayload()` 返回 `totalActions=33 / lanes=7` 且刷新稳定。
 

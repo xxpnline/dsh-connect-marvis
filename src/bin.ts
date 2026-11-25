@@ -5,6 +5,7 @@
  * Exit codes: 0 success, 1 runtime failure (unreachable/auth/quota/gateway), 2 bad usage.
  * `--json` is stable machine output; `--lang zh|en` overrides locale detection.
  */
+import { chmodSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -50,6 +51,8 @@ interface CliFlags {
   port: string | undefined
   tokenStdin: boolean
   days: number | undefined
+  out: string | undefined
+  includeTokens: boolean
 }
 
 interface CliContext {
@@ -85,6 +88,8 @@ export function parseArgs(argv: string[] = []): { command: string | undefined; s
     port: undefined,
     tokenStdin: false,
     days: undefined,
+    out: undefined,
+    includeTokens: false,
   }
   const rest: string[] = []
   for (let i = 0; i < argv.length; i++) {
@@ -93,6 +98,8 @@ export function parseArgs(argv: string[] = []): { command: string | undefined; s
     else if (arg === '--fresh') flags.fresh = true
     else if (arg === '--force') flags.force = true
     else if (arg === '--token-stdin') flags.tokenStdin = true
+    else if (arg === '--include-tokens') flags.includeTokens = true
+    else if (arg === '--out') flags.out = argv[++i]
     else if (arg === '--token') {
       // A token on the command line leaks into shell history and process listings; §2.6
       // only accepts it on stdin.
@@ -453,7 +460,7 @@ function targetAccount(store: AccountStore, ref: string | undefined): ReturnType
 }
 
 /**
- * `accounts list|add|use|remove|test|refresh` (PLAN §2.6/§2.8).
+ * `accounts list|add|use|remove|test|refresh|export` (PLAN §2.6/§2.8).
  */
 export async function runAccounts({ subcommand, ref, flags, config, home, env, locale, json, out, io }: {
   subcommand?: string
@@ -520,6 +527,23 @@ export async function runAccounts({ subcommand, ref, flags, config, home, env, l
       const account = await store.remove(ref ?? '', { force: flags.force === true })
       if (json) out(`${JSON.stringify({ ok: true, action: 'remove', account })}\n`)
       else out(`${t(locale, 'accountsRemoved', { label: account.label })}\n`)
+      return 0
+    }
+    case 'export': {
+      // C-A09 resolution: tokens leave through a file the user names, never through stdout
+      // or an HTTP body. `--include-tokens` without `--out` is a usage error on purpose.
+      if (flags.includeTokens && !flags.out) {
+        throw new MarvisError(CODES.CONFIG, { detail: 'accounts export --include-tokens needs --out <file>' })
+      }
+      const payload = store.exportAll({ includeTokens: flags.includeTokens })
+      const text = JSON.stringify(payload, null, 2)
+      if (flags.out) {
+        writeFileSync(flags.out, text, { mode: 0o600 })
+        try { chmodSync(flags.out, 0o600) } catch { /* best effort on Windows */ }
+        out(`EXPORTED ${flags.out}\n`)
+      } else {
+        out(`${text}\n`)
+      }
       return 0
     }
     case 'test':

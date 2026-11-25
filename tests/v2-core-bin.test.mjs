@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CODES, MarvisError } from '../.v2-test/targets/errors.js';
@@ -16,7 +16,7 @@ test('B200 VERSION from package', async () => {
 assert.ok(/^\d+\.\d+\.\d+/.test(VERSION));
 });
 test('B201 parseArgs no args', async () => {
-const p = parseArgs([]); assert.equal(p.command, undefined); assert.deepEqual(p.flags, { json: false, lang: undefined, help: false, fresh: false, force: false, label: undefined, host: undefined, port: undefined, tokenStdin: false, days: undefined });
+const p = parseArgs([]); assert.equal(p.command, undefined); assert.deepEqual(p.flags, { json: false, lang: undefined, help: false, fresh: false, force: false, label: undefined, host: undefined, port: undefined, tokenStdin: false, days: undefined, out: undefined, includeTokens: false });
 });
 test('B202 parseArgs command and subcommand', async () => {
 const p = parseArgs(['accounts', 'list', '--json']); assert.equal(p.command, 'accounts'); assert.equal(p.subcommand, 'list'); assert.deepEqual(p.args, ['accounts', 'list']); assert.equal(p.flags.json, true);
@@ -107,4 +107,37 @@ const report = await doctorReport({ config: normalizeConfig({}), home: tmpDir('d
 });
 test('B231 main doctor json', async () => {
 let out = ''; const code = await main(['doctor', '--json'], { stdout: (s) => { out += s; }, env: { DSH_HOME: tmpDir('bindoc-') } }); const j = JSON.parse(out); assert.ok(code === 0 || code === 1); assert.equal(j.provider, 'marvis'); assert.equal(j.version, VERSION);
+});
+
+test('B-CA09 a accounts export refuses --include-tokens without --out', async () => {
+  const dir = tmpDir('marvis-ca09-');
+  const lines = [];
+  const code = await main(['accounts', 'export', '--include-tokens'], {
+    env: { DSH_HOME: dir },
+    stdout: (t) => lines.push(t),
+    stderr: (t) => lines.push(t),
+    readStdin: () => '',
+  });
+  assert.equal(code, 2);
+  assert.equal(lines.join('').toLowerCase().includes('--out'), true, 'the message names the missing flag');
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('B-CA10 accounts export --out writes the file instead of stdout', async () => {
+  const dir = tmpDir('marvis-ca10-');
+  const file = join(dir, 'pool.json');
+  const lines = [];
+  const code = await main(['accounts', 'export', '--out', file], {
+    env: { DSH_HOME: dir },
+    stdout: (t) => lines.push(t),
+    stderr: () => {},
+    readStdin: () => '',
+  });
+  assert.equal(code, 0);
+  const printed = lines.join('');
+  assert.equal(printed.includes('EXPORTED'), true);
+  const written = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(written.format, 'dsh-connect-marvis/accounts');
+  assert.equal(Array.isArray(written.accounts), true);
+  rmSync(dir, { recursive: true, force: true });
 });

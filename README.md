@@ -140,7 +140,8 @@ node lib/bin.js version
 - 不修改 Marvis 安装目录、不写注册表。
 - `marvis` 的 token 只出现在内存与用户级缓存 `<DSH_HOME>/marvis-token.json`（0600）；
   日志/JSON 一律 8 位前缀掩码（形如 `fb18396d****(36)`），截图与文档同规则。
-- `marvis-cloud` 的凭据只从客户端 Cookies 读取，**不复制、不落盘、不打印**；测试夹具使用同形状
+- `marvis-cloud` 的凭据直读客户端 Cookies；**当客户端持有数据库锁、直读被拒时会复制一份到临时目录、
+  读完立即删除（best-effort），全程不打印**；测试夹具使用同形状
   假值，泄漏扫描（`audit/spikes/leak-scan.mjs`）在 `lib/ docs/ src/` 上 `TOKEN_VALUE_HITS=0`，
   注入指纹的负向对照会报红并 exit 1。
 - 鉴权失败判据：HTTP 401、WS 建连失败、ack 超时（≥10s）。关闭码只作兜底：1005（服务端
@@ -180,7 +181,8 @@ node lib/bin.js version
 
 当前版本 **`0.7.1`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1451 tests / 1450 pass / 0 fail / 1 skip**
 （v0.7.1 首次落盘时为 1440/1439；随后修六个 Windows 文件锁缺陷新增 D122–D132 十一条、收紧 D130 与一批
-计时断言，两份通过数下限 1439→1441→1443→1444→1445→1447→1448→1450，历史数不追溯改写）；
+计时断言，两份通过数下限 1439→1441→1443→1447→1450；其中 1444/1445/1448 只出现在当时的草稿注释里，
+从未作为常量提交过（`git log -S` 可查），历史数不追溯改写）；
 两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`SCANNED_NODE_FILES 37`）；
 `verify:entries --wave lib` → `RUNTIME_TOTAL 38/38`、`NODE_MODULES_OK 37/37`。
 
@@ -197,7 +199,7 @@ v0.3 U1–U4（只读路由、输入框胶囊、模型标签槽、额度快照�
 逐字节摘要锚在 `scripts/approved-tests.mjs`）、**`verify:env`**（三层：环境名白名单、38 个模块在
 有/无测试运行器环境与 argv 下的行为差分、以及运行期环境普查——`process.env` 装 Proxy 后记录
 每个模块真正读到的名字，抓「默认参数别名 + 运行时拼键 + 裸别名下标」这类静态与差分都看不见的
-条件后门）、`check:release`、`verify:gates`（24 组攻击 × 7 道闸，全绿才算过）。
+条件后门）、`check:release`、`verify:fresh`（产物新鲜度：`lib/` 必须是一次全新 `src/` 构建的产物）、`verify:gates`（27 组攻击 × 8 道闸，全绿才算过）。
 
 > 为什么四道闸不够：前四道全是元数据闸（读声明、比名字、比数量），能抓「声明不自洽」，
 > 抓不到「声明自洽而行为消失」。`verify:tests` 把「跑一遍测试」这件事本身变成闸门；测试内容的
@@ -206,4 +208,4 @@ v0.3 U1–U4（只读路由、输入框胶囊、模型标签槽、额度快照�
 
 已知限制与主动不做项见 `docs/CAPABILITIES-v0.7.md` §3/§4；Gate 0 边界限制见
 `../.plan-review/artifacts/v2/GATE0-CLOUD.md` §9。
-实现状态总表见 `../.dsh-tmp/marvis-plan/STATUS.md`。
+实现状态总表见 `../.plan-review/artifacts/v2/STATUS.md`。

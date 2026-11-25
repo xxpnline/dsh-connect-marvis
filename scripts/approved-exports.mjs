@@ -35,7 +35,7 @@ export const APPROVED_EXPORT_SURFACE = Object.freeze({
   "cloud-config": Object.freeze(["CLOUD_PROVIDER", "CLOUD_SETTINGS_NAMESPACE", "cloudEnabled"]),
   "cloud-credentials": Object.freeze(["COOKIE_NAMES", "defaultAddonRoots", "defaultCookieDb", "findBeaconAddon", "maskSecret", "readCredentials", "summarizeCredentials"]),
   "cloud-models": Object.freeze(["CLOUD_DEFAULT_MODEL_ID", "CLOUD_MODELS", "CLOUD_MODEL_MAX_TOKENS", "REJECTED_UPSTREAM_IDS", "findCloudModel", "resolveCloudModel"]),
-  "cloud-refresh": Object.freeze(["REFRESH_ACCESS_KEY", "REFRESH_BUSINESS_ID", "REFRESH_PATH", "parseRefreshResponse", "refreshBody", "refreshHeaders", "refreshNonce", "refreshSignature", "refreshToken", "shouldRefresh"]),
+  "cloud-refresh": Object.freeze(["REFRESH_ACCESS_KEY", "REFRESH_BUSINESS_ID", "REFRESH_PATH", "parseRefreshResponse", "refreshAccessKey", "refreshBody", "refreshHeaders", "refreshNonce", "refreshSignature", "refreshToken", "shouldRefresh"]),
   "config": Object.freeze(["Config", "DEFAULTS", "envDefaults", "normalizeConfig"]),
   "daily": Object.freeze(["CHECKIN_EVIDENCE", "CHECKIN_REASON", "buildDailySnapshot", "dailyDir", "writeDailySnapshot"]),
   "errors": Object.freeze(["CODES", "DSH_CODES", "MarvisError", "RETRYABLE_CODES", "codeForStatus", "dshCodeFor", "fromGatewayError", "messageFor", "toFailure"]),

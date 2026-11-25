@@ -765,9 +765,14 @@ test('C29 export offers a masked and an explicit-token button, both real actions
     data: { summary: { accounts: [{ id: 'a1', label: 'Main' }] }, activity: { items: [] } },
   })
   findByMarker(tree, 'marvis-export').props.onClick()
-  findByMarker(tree, 'marvis-export-tokens').props.onClick()
   assert.equal(JSON.stringify(calls[0]), JSON.stringify({ kind: 'export', ref: null, payload: { includeTokens: false } }))
-  assert.equal(JSON.stringify(calls[1]), JSON.stringify({ kind: 'export', ref: null, payload: { includeTokens: true } }))
+  // C-A09: the token-bearing export is CLI-only; the console must not offer it at all.
+  assert.equal(calls.length, 1, 'the client makes exactly one export call, and it is the masked one')
+  assert.equal(
+    JSON.stringify(tree).includes('marvis-export-tokens'),
+    false,
+    'no token export control is rendered',
+  )
   assert.ok(findByMarker(tree, 'marvis-import-mode'), 'import mode selector is present')
   assert.ok(findByMarker(tree, 'marvis-import-file'), 'import file picker is present')
   assert.ok(JSON.stringify(tree).includes(text.exportWarn), 'the token warning is shown verbatim')

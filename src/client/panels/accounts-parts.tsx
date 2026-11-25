@@ -154,13 +154,6 @@ export function renderAccountsBody(p: BodyParams): React.ReactElement {
           onClick: function () { p.act('export', null, { includeTokens: false }) },
           'data-dsh-ui': 'marvis-export',
         }, p.text.exportAccounts),
-        React.createElement('button', {
-          type: 'button',
-          className: 'dcm-button dcm-danger',
-          disabled: p.busy,
-          onClick: function () { p.act('export', null, { includeTokens: true }) },
-          'data-dsh-ui': 'marvis-export-tokens',
-        }, p.text.exportAccounts + ' (token)'),
         React.createElement('select', {
           value: p.importMode,
           disabled: p.busy,

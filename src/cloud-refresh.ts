@@ -13,7 +13,28 @@ import { CODES, MarvisError } from './errors.js'
 import type { CloudCredentials } from './cloud-credentials.js'
 
 export const REFRESH_PATH = '/marvis_client_login/marvis_refresh_token'
+/**
+ * The protocol signing constant, NOT a credential.
+ *
+ * Provenance: this exact string ships in the public MIT implementation
+ * `yy158358/Marvis-proxy-public` (`cap/login.py:23` and `cap/wallet.py:15`), next to the
+ * QQ/WX app ids and the refresh path. It is a client-identity constant, and it is why the
+ * cloud provider works with no configuration at all.
+ *
+ * It is not sufficient on its own: a successful call also needs the accessToken, openid and
+ * guid from the client cookie database plus a uskey minted by the client's beacon addon.
+ *
+ * It can rotate upstream without notice. `refreshAccessKey()` lets a user recover from that
+ * by setting `MARVIS_REFRESH_ACCESS_KEY`, instead of waiting for a new release.
+ */
 export const REFRESH_ACCESS_KEY = 'fpzkeTlcGLVP37qiOWd29MyaOqaJYxMi'
+
+/** The signing constant in force: `MARVIS_REFRESH_ACCESS_KEY` when set, else the default. */
+export function refreshAccessKey(env: NodeJS.ProcessEnv = process.env): string {
+  const override = env.MARVIS_REFRESH_ACCESS_KEY
+  return override !== undefined && override !== '' ? override : REFRESH_ACCESS_KEY
+}
+
 export const REFRESH_BUSINESS_ID = 'marvis_client'
 const LOGIN_TYPE_NUM: Record<string, string> = { QC: '1', WX: '2' }
 
@@ -48,7 +69,7 @@ export function refreshHeaders(credentials: CloudCredentials, timestampMs: numbe
     'Ual-Access-Businessid': REFRESH_BUSINESS_ID,
     'Ual-Access-Timestamp': String(timestampMs),
     'Ual-Access-Nonce': nonce,
-    'Ual-Access-Signature': refreshSignature(body, timestampMs, nonce),
+    'Ual-Access-Signature': refreshSignature(body, timestampMs, nonce, refreshAccessKey()),
     'Ual-Access-Openid': credentials.openid,
     'Ual-Access-Access-Token': credentials.accessToken,
     'Ual-Access-Login-Type': LOGIN_TYPE_NUM[credentials.loginType] ?? '2',

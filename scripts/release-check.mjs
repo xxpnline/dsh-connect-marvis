@@ -302,6 +302,72 @@ function checkEntrypointsExist(pkg) {
   return `${targets.length} targets`
 }
 
+// ---- secret scan (restored from v1 `08-secrets`; the v2 rewrite dropped it) ---------
+//
+// Two rule families, because they catch different mistakes:
+//   KNOWN  - values that have leaked before in this project
+//   SHAPES - things that look like credentials whoever typed them
+//
+// Whitelisted below: the upstream protocol signing constant. It is published verbatim in
+// the MIT implementation yy158358/Marvis-proxy-public (cap/login.py, cap/wallet.py) next to
+// the QQ/WX app ids, and on its own it opens nothing: a call also needs the cookie
+// accessToken/openid/guid plus a uskey minted by the client addon. Bothered to spell that
+// out because a scanner with no allowlist gets switched off within a week.
+// value -> why it is not a secret. Every entry is a deliberate exception, written down
+// because an allowlist nobody can explain is one that gets deleted in a hurry.
+const SECRET_ALLOWED = new Map([
+  ['fpzkeTlcGLVP37qiOWd29MyaOqaJYxMi', 'upstream protocol signing constant, published in the MIT Marvis-proxy-public repo'],
+  ['258EAFA5-E914-47DA-95CA-C5AB0DC85B11', 'RFC 6455 WebSocket accept-key magic string, not a credential'],
+  ['mv_TESTONLYtokenvalue000000000', 'test sentinel printed in TEST-REPORT, deliberately fake'],
+  ['c0ffee00-1234-4abc-8def-0123456789ab', 'fake UUID injected as the leak-scan negative control'],
+])
+
+const SECRET_RULES = [
+  { name: 'marvis-rest-accesskey', pattern: /fpzkeTlcGLVP37qiOWd29MyaOqaJYxMi/g },
+  { name: 'mv-token', pattern: /\bmv_[A-Za-z0-9_-]{12,}/g },
+  { name: 'base62-32-to-40', pattern: /\b(?=[A-Za-z0-9]*[a-z])(?=[A-Za-z0-9]*[A-Z])(?=[A-Za-z0-9]*[0-9])[A-Za-z0-9]{32,40}\b/g },
+  { name: 'uuid', pattern: /\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/g },
+]
+
+/** Files the scan may read: what ships plus what is reviewed. Not node_modules.
+ *  `.v2-out/` and `.v2-test/` are build copies - scanning them would report every hit twice. */
+const SECRET_SCAN_ROOTS = ['src', 'lib', 'scripts', 'docs', 'locale']
+const SECRET_SCAN_EXTS = ['.ts', '.tsx', '.js', '.mjs', '.cjs', '.json', '.md', '.yml']
+const SECRET_SKIP = new Set(['node_modules', '.git', '.v2-out', '.v2-test', 'artifacts', 'audit'])
+
+function secretScanFiles(dir, out = []) {
+  let entries
+  try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return out }
+  for (const entry of entries) {
+    if (SECRET_SKIP.has(entry.name)) continue
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) secretScanFiles(full, out)
+    else if (SECRET_SCAN_EXTS.some((ext) => entry.name.endsWith(ext))) out.push(full)
+  }
+  return out
+}
+
+function checkSecrets() {
+  const hits = []
+  let scanned = 0
+  for (const root of SECRET_SCAN_ROOTS) {
+    for (const file of secretScanFiles(join(ROOT, root))) {
+      scanned += 1
+      let text
+      try { text = readFileSync(file, "utf8") } catch { continue }
+      for (const rule of SECRET_RULES) {
+        rule.pattern.lastIndex = 0
+        for (const match of text.matchAll(rule.pattern)) {
+          const value = match[0]
+          if (SECRET_ALLOWED.has(value)) continue
+          hits.push(`${relative(ROOT, file)}: ${rule.name}`)
+        }
+      }
+    }
+  }
+  if (hits.length) throw new Error(`${hits.length} secret-shaped string(s): ${hits.slice(0, 6).join(", ")}`)
+  return `files=${scanned} allowed=${SECRET_ALLOWED.size}`
+}
 function finish() {
   const total = passed + failed
   console.log(`SUMMARY checks=${total} passed=${passed} failed=${failed} warnings=${warnings}`)
@@ -331,6 +397,7 @@ function main() {
   check('docs-reference-coverage', checkDocsReferences)
   check('test-file-count', checkTestFileCount)
   check('entrypoints-exist', () => checkEntrypointsExist(pkg))
+  check('secrets', checkSecrets)
   finish()
 }
 

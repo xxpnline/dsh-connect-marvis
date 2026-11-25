@@ -286,17 +286,20 @@ test('V10 batch with no matching accounts is 200 NO_ACCOUNT, not a 500', async (
   assert.equal(json.error.code, CODES.NO_ACCOUNT)
 })
 
-test('V11 export includeTokens defaults to false; only strict true exports plaintext', async () => {
+test('V11 export never carries a plaintext token over HTTP (C-A09 resolution)', async () => {
   const home = tempDir()
   const { store } = await realStore(home, ONE_ACCOUNT)
   const routes = makeRoutes({ home, depsOverrides: { accountStore: store } })
-  const off = await post(routes[I.export], '/marvis/accounts-export', { includeTokens: 1 })
-  assert.equal(off.status, 200)
-  assert.equal(off.json.includeTokens, false)
-  assert.ok(!JSON.stringify(off.json.payload).includes(TOKEN))
+  for (const body of [{ includeTokens: 1 }, {}, { includeTokens: false }]) {
+    const off = await post(routes[I.export], '/marvis/accounts-export', body)
+    assert.equal(off.status, 200)
+    assert.equal(off.json.includeTokens, false)
+    assert.ok(!JSON.stringify(off.json.payload).includes(TOKEN), `plaintext leaked for ${JSON.stringify(body)}`)
+  }
   const on = await post(routes[I.export], '/marvis/accounts-export', { includeTokens: true })
-  assert.equal(on.json.includeTokens, true)
-  assert.equal(on.json.payload.accounts[0].token, TOKEN)
+  assert.equal(on.status, 400, 'the refusal is a bad-request shape, not a server error')
+  assert.equal(on.json.error.code, CODES.CONFIG)
+  assert.ok(!JSON.stringify(on.json).includes(TOKEN), 'the refusal must not echo the token either')
 })
 
 test('V12 import requires an object payload and accepts only replace/merge mode', async () => {

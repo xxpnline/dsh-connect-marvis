@@ -1,9 +1,13 @@
 # 与 dsh-connect-workbuddy 的能力对照
 
-对照对象：本机安装的 `dsh-connect-workbuddy@5.25.2`
+对照对象：本机安装的 `dsh-connect-workbuddy@5.31.2`
 （`C:/Users/NORMAN/.dsh/profiles/desktop/node_modules/dsh-connect-workbuddy`，README 147129 字节、
-`dsh.client.inject` 4 个 UI 包、`peerDependencies` 14 项、`dependencies` 1 项、含 `bin`）。本插件是**单 provider、零依赖、无客户端 UI**
-的 Marvis 接入，边界在 Gate 0 冻结（SPEC 的 12 条 MUST / 6 条 SHOULD / 主动不做）。
+`dsh.client.inject` 4 个 UI 包、`peerDependencies` 14 项、`dependencies` 1 项、含 `bin`）。本插件是**双 provider（gateway + cloud）、零运行时依赖、有客户端 UI**
+（设置页五面板 + 输入框胶囊，范围仅 gateway provider，见 `CAPABILITIES-v0.7.md` N8）的 Marvis 接入，
+边界在 Gate 0 冻结（SPEC 的 12 条 MUST / 6 条 SHOULD / 主动不做）。
+
+> 本文件初稿写于 v0.5（单 provider 时代）。v0.6 增加客户端 UI、v0.7 增加 `marvis-cloud` 后，
+> 下表逐行更新过，但**头部这三句直到 R9 才改**——记录在此以免读者以为是同步维护的。
 
 判定口径：**持平** = 同一能力面且本插件达到同等可用性；**超越** = 本插件在某一面做得更实（更少假设、
 更多真实运行证据）；**主动不做** = 决策明确、有具体理由，不是遗漏；**未验证** = 协议/上游没有证据，
