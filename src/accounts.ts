@@ -31,6 +31,15 @@ interface StoreOptions {
   home?: string
   env?: NodeJS.ProcessEnv
   clock?: () => number
+  /**
+   * How long one read-modify-write may wait for the state lock file.
+   *
+   * Omitted in production: the 5 s default is the policy, and D130 pins it. It is lifted only by
+   * tests that assert an invariant under artificial contention -- ten concurrent adds on a loaded
+   * box measure the scheduler, not the lock, and a 5 s deadline turned that into a timeout after
+   * 39 s of wall clock.
+   */
+  lockTimeoutMs?: number
 }
 
 interface LastError {
@@ -129,13 +138,15 @@ export class AccountStore {
   declare home: string | undefined
   declare env: NodeJS.ProcessEnv
   declare clock: () => number
+  declare lockTimeoutMs: number | undefined
   declare dir: string
   declare file: string
 
-  constructor({ home, env = process.env, clock = Date.now }: StoreOptions = {}) {
+  constructor({ home, env = process.env, clock = Date.now, lockTimeoutMs }: StoreOptions = {}) {
     this.home = home
     this.env = env
     this.clock = clock
+    this.lockTimeoutMs = lockTimeoutMs
     this.dir = stateDir({ home, env })
     this.file = join(this.dir, ACCOUNTS_FILE)
   }
@@ -150,12 +161,17 @@ export class AccountStore {
    * Serialized read-modify-write under `<file>.lock`.
    */
   async #update(mutate: (state: AccountState) => AccountState): Promise<AccountState> {
-    return updateState<AccountState>(this.file, emptyState(this.clock()), (state) => {
-      if (!Array.isArray(state.accounts)) state.accounts = []
-      state.version = 1
-      state.updatedAt = nowIso(this.clock())
-      return mutate(state)
-    })
+    return updateState<AccountState>(
+      this.file,
+      emptyState(this.clock()),
+      (state) => {
+        if (!Array.isArray(state.accounts)) state.accounts = []
+        state.version = 1
+        state.updatedAt = nowIso(this.clock())
+        return mutate(state)
+      },
+      this.lockTimeoutMs === undefined ? {} : { timeoutMs: this.lockTimeoutMs },
+    )
   }
 
   #view(account: AccountRecord, mask: boolean): AccountView {

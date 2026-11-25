@@ -82,14 +82,20 @@ function spyFs(overrides = {}) {
 }
 
 // S01: two OS processes, 50 increments each, lose nothing and leave no temp files.
-// The deadline is passed explicitly (60 s) so this test measures serialization, not how fast the
-// machine scheduled the two children; the 5 s default is exercised by S04 and D123/D128/D129.
+//
+// The deadline here is a watchdog, not the lock policy. Measured on this machine with the same
+// code: 200 increments take 2168 ms idle (92.3/s) and 153596 ms while two full test suites run
+// (1.3/s) — 71x slower with zero lost updates. Any deadline near the idle cost therefore fails
+// on scheduling delay alone, which is why a 60 s value still timed out at 128 s inside the
+// matrix. Ten minutes is far above the slowest measurement and still bounds a real deadlock
+// (a wedged lock never finishes at all). The 5 s *default* is a policy and stays pinned by D130;
+// S04/D123/D128/D129 pin the boundary behaviour.
 test('S01 cross-process increments are serialized (100 of 100, no tmp leftovers)', async () => {
   const dir = tempDir('s01')
   const file = join(dir, 'counter.json')
   await Promise.all([
-    execFileAsync(process.execPath, [fixture, file, '50', '60000']),
-    execFileAsync(process.execPath, [fixture, file, '50', '60000']),
+    execFileAsync(process.execPath, [fixture, file, '50', '600000']),
+    execFileAsync(process.execPath, [fixture, file, '50', '600000']),
   ])
   const state = JSON.parse(readFileSync(file, 'utf8'))
   assert.equal(state.count, 100)

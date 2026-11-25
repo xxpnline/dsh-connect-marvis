@@ -18,6 +18,7 @@
 //
 // Exit 0 only when every attack is caught by its expected gate AND the clean baseline is green.
 import { readFileSync, writeFileSync, rmSync, mkdirSync, cpSync, existsSync, symlinkSync, readdirSync, renameSync } from 'node:fs'
+import { cpus } from 'node:os'
 import { spawn } from 'node:child_process'
 import { resolve } from 'node:path'
 import ts from 'typescript'
@@ -797,8 +798,16 @@ async function runAttack(attack) {
 // inside one copy is not (see runAll). `--jobs 1` reproduces the old serial behaviour.
 const jobs = (() => {
   const at = process.argv.indexOf('--jobs')
-  const requested = at >= 0 ? Number(process.argv[at + 1]) : Number(process.env.GATE_SELFTEST_JOBS ?? 4)
-  return Number.isFinite(requested) && requested >= 1 ? Math.floor(requested) : 4
+  const explicit = at >= 0 ? Number(process.argv[at + 1]) : Number(process.env.GATE_SELFTEST_JOBS ?? NaN)
+  if (Number.isFinite(explicit) && explicit >= 1) return Math.floor(explicit)
+  // No explicit number: derive it from the cores instead of hard-coding four. Each copy runs
+  // `verify-tests`, which itself starts a fixed number of test workers, so the default that
+  // keeps the machine from being oversubscribed is cores / workers-per-copy. Measured: two full
+  // suites running beside the S01 pair slow it down 71x (2168 ms -> 153596 ms at 92.3/s -> 1.3/s),
+  // which is how a copy's own concurrency test came to look like a lock defect.
+  const perCopy = Number(process.env.MARVIS_TEST_CONCURRENCY ?? 4)
+  const cores = cpus().length
+  return Math.max(1, Math.floor(cores / Math.max(1, perCopy)))
 })()
 
 const results = new Array(attacks.length)

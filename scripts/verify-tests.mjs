@@ -303,13 +303,24 @@ try {
   // Pass the file list explicitly instead of `tests/*.test.mjs` + shell:true: on Windows the shell
   // would be cmd.exe (the glob would not expand) and mixing `args` with `shell: true` triggers
   // DEP0190. The list is already in hand above.
-  tap = execFileSync(process.execPath, ['--test', '--test-reporter=tap', ...onDisk.map((name) => join('tests', name))], {
-    cwd: ROOT,
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: suiteEnv.env,
-  })
+  // One worker per core is the default, and it is wrong here: the matrix runs several copies of
+  // this gate at once, so the default multiplies into more workers than the machine has cores.
+  // Measured on 16 cores — 84 s at concurrency 16, 86 s at concurrency 4: the extra parallelism
+  // buys nothing and costs four times the CPU pressure, which is what made the copies' own
+  // concurrency tests (S01, U165) measure scheduling delay. The count is fixed, not adaptive,
+  // so a gate run on a small machine is not silently slower.
+  const SUITE_CONCURRENCY = Number(process.env.MARVIS_TEST_CONCURRENCY ?? 4)
+  tap = execFileSync(
+    process.execPath,
+    ['--test', '--test-reporter=tap', `--test-concurrency=${SUITE_CONCURRENCY}`, ...onDisk.map((name) => join('tests', name))],
+    {
+      cwd: ROOT,
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: suiteEnv.env,
+    },
+  )
 } catch (err) {
   // A non-zero exit means at least one test failed; keep the TAP output for the parse below.
   tap = `${err.stdout ?? ''}`
