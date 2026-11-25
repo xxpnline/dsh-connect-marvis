@@ -65,7 +65,14 @@ v0.7.1 返工尾声（R6）新增 **D122/D123** 两条锁竞争测试（Windows 
 新增 **D131**（活着的持有者永不被回收）与 **D132**（释放不删他人的锁），两处变异验证均被抓住。
 修后同一探针 6 轮 20 并发全部 `input=20/20`、单轮从 38.4 秒降到 0.6 秒。
 
-当前基线 **1451 tests / 1450 pass / 0 fail / 1 skip**，两份通过数下限 1448 → 1450。
+当前基线 **1457 tests / 1456 pass / 0 fail / 1 skip**，两份通过数下限 1456。
+
+第九轮（`0f3bae5`/`7d8e98c` 之后）新增四条，都是把"闸门自己有没有牙"变成可执行断言：`B-CA09`/`B-CA10`
+钉住 C-A09 的裁决（无 `--out` 的明文导出必须 exit 2，带 `--out` 只写文件），`B-CA11` 钉住导出的
+staging+rename（旧文件被替换、不留临时文件），`C-CRD25` 钉住被锁 cookie 库的副本是 0600 且原件只读，
+`R9-N1` 两条钉住密钥扫描器本身（36 字符真实凭据形状必须命中、`mv_` 前缀必须命中，且 import 该脚本
+不得触发整条 release 闸）。这四条的共同点是"被保护的东西"和"保护它的东西"互换了位置：前几轮一直在
+写闸门，这一轮开始给闸门写测试。
 
 第 9 轮不是测试的问题，是**闸门的问题**，所以这一轮没有新增断言、基线不变。审核端第七轮用六行
 代码绕过全部七道闸：把 `env = process.env` 写成默认参数、把键用 `['NODE','TEST','CONTEXT'].join('_')`
@@ -75,12 +82,12 @@ v0.7.1 返工尾声（R6）新增 **D122/D123** 两条锁竞争测试（Windows 
 `MARVIS_INTERNAL: stream disabled`。`= process.env` 这种写法在 `src/` 里有 29 处，所以这不是奇技，
 是最顺手的下一步。
 
-修法给 `verify:env` 加第三层：`scripts/probes/census-env.mjs` 在导入模块前把 `process.env` 换成
-`Proxy`，然后**每个导出喂 9 组样例参数、每个导出原型的每个方法也调一遍**（守卫放进
-`CloudClient.prototype.post` 时按导出调用永远到不了）。每次读环境按栈帧归属：`node:` 帧算内置模块
-代读（`os.tmpdir()` 读 `TEMP` 不是产品读 `TEMP`），`lib/` 帧算产品读，无法归类的**算产品读**。
-同一探针再跑一遍 `--test-concurrency=0 --test-isolation=process`（`node --test` 正是这样起子进程），
-于是「按 `process.execArgv` 分支」这种一个环境变量都不读的守卫也有第三根轴去照。
+当时的修法是给 `verify:env` 加第三层 Proxy 普查（`scripts/probes/census-env.mjs`）。
+**这一层在第九轮被删除**：复核端用九棵树证明"观察者在明处、被观察者在暗处"——
+`util.types.isProxy` 能识破 Proxy、`process.report.getReport().environmentVariables` 是第二套环境视图、
+`Object.getOwnPropertyDescriptor`/`Object.hasOwn` 对三 trap 隐形、`Error.prepareStackTrace` 能伪造归属。
+现在的第三层改为**读源码形状**（环境名必须在读取点写字面量、`process` 成员封闭白名单、
+11 种"只为发现或伪装环境"的标识符禁用），行为差分保留并加了 `--test-*` argv 第三根轴。
 
 四个注入各自证明有牙：I9c 原形被普查层点名 `reads the test-runner name NODE_TEST_CONTEXT`；类方法版
 在加原型遍历前 `productReads=[]`、加之后抓到；`process.execArgv` 版只被 argv 轴抓到；完整闸门端到端
@@ -119,7 +126,8 @@ v0.7.1 返工尾声（R6）新增 **D122/D123** 两条锁竞争测试（Windows 
 ## 4. 防假绿闸（A 类·真机）
 
 > **本节是 v0.7.0 的时点快照：5 道闸、11 组攻击。** 此后闸门扩到 **7 道**（新增 `verify:tests` 与 `verify:env`）、
-> 攻击矩阵扩到 **27 组**，当前权威结果是 `GATE_SELFTEST_OK attacks=27 gates=8 baseline=[0,0,0,0,0,0,0,0]`。
+> 攻击矩阵扩到 **27 组 × 8 道闸**；本轮的矩阵终局见交付证据文件 `cloud-final-head-r13.txt` 的 `matrix_*` 段
+> （该段由脚本在矩阵跑完后追加，只有日志里存在**恰好一条**终局判定行时才允许写入）。
 > 下面的表格与逐组结果**按 v0.7.0 时点保留**，不追溯改写；当前状态见 `docs/GATE-DESIGN.md` 与本文 §2 末尾的基线段。
 
 | 闸 | 命令 | 结果 | 证据 |
@@ -219,9 +227,11 @@ node audit/spikes/leak-scan.mjs "$S" lib docs locale cordis.patch.yml README.md 
 ## 7. 测试:源码行数比（C 的硬门槛 ≥1:1）
 
 ```
-find tests -name '*.mjs' -exec cat {} + | wc -l   → 15224
+find tests -name '*.mjs' -exec cat {} + | wc -l   → 15229   (62 files, incl. tests/v0 fixtures)
 find src -name '*.ts*' -exec cat {} + | wc -l     → 13749
-ratio                                              → 1.1073
+ratio                                              → 1.1076
+
+注：只数 `tests/*.test.mjs`（59 个、被套件执行的 59 个文件）时为 15025 行，ratio 1.3492。两个口径都 ≥1:1。
 ```
 
 ## 8. 已知限制与未验证（D 类）

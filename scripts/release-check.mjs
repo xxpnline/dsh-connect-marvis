@@ -14,7 +14,7 @@
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
-import { basename, join, relative, sep } from 'node:path'
+import { basename, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url))
@@ -315,17 +315,21 @@ function checkEntrypointsExist(pkg) {
 // out because a scanner with no allowlist gets switched off within a week.
 // value -> why it is not a secret. Every entry is a deliberate exception, written down
 // because an allowlist nobody can explain is one that gets deleted in a hurry.
-const SECRET_ALLOWED = new Map([
+export const SECRET_ALLOWED = new Map([
   ['fpzkeTlcGLVP37qiOWd29MyaOqaJYxMi', 'upstream protocol signing constant, published in the MIT Marvis-proxy-public repo'],
   ['258EAFA5-E914-47DA-95CA-C5AB0DC85B11', 'RFC 6455 WebSocket accept-key magic string, not a credential'],
   ['mv_TESTONLYtokenvalue000000000', 'test sentinel printed in TEST-REPORT, deliberately fake'],
   ['c0ffee00-1234-4abc-8def-0123456789ab', 'fake UUID injected as the leak-scan negative control'],
 ])
 
-const SECRET_RULES = [
+export const SECRET_RULES = [
   { name: 'marvis-rest-accesskey', pattern: /fpzkeTlcGLVP37qiOWd29MyaOqaJYxMi/g },
   { name: 'mv-token', pattern: /\bmv_[A-Za-z0-9_-]{12,}/g },
   { name: 'base62-32-to-40', pattern: /\b(?=[A-Za-z0-9]*[a-z])(?=[A-Za-z0-9]*[A-Z])(?=[A-Za-z0-9]*[0-9])[A-Za-z0-9]{32,40}\b/g },
+  // This plugin's own credentials are 36 characters and need not mix case: maskToken() reports
+  // `fb18396d****(36)`. A mixed-case rule alone would never see one, so width is its own signal.
+  // Measured before adding: 0 hits on the clean tree, and it does catch the 36-char negative control.
+  { name: 'alnum-36', pattern: /\b[A-Za-z0-9]{36}\b/g },
   { name: 'uuid', pattern: /\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/g },
 ]
 
@@ -347,11 +351,14 @@ function secretScanFiles(dir, out = []) {
   return out
 }
 
-function checkSecrets() {
+/** Scan explicit directories and return every hit, with the rule that matched.
+ *  Exported so a test can plant a 36-character string and prove the rule still fires:
+ *  a secret scanner nobody tests is the exact gate this project keeps writing about. */
+export function secretHitsIn(roots) {
   const hits = []
   let scanned = 0
-  for (const root of SECRET_SCAN_ROOTS) {
-    for (const file of secretScanFiles(join(ROOT, root))) {
+  for (const root of roots) {
+    for (const file of secretScanFiles(root)) {
       scanned += 1
       let text
       try { text = readFileSync(file, "utf8") } catch { continue }
@@ -360,12 +367,20 @@ function checkSecrets() {
         for (const match of text.matchAll(rule.pattern)) {
           const value = match[0]
           if (SECRET_ALLOWED.has(value)) continue
-          hits.push(`${relative(ROOT, file)}: ${rule.name}`)
+          hits.push({ file: relative(ROOT, file) || file, rule: rule.name })
         }
       }
     }
   }
-  if (hits.length) throw new Error(`${hits.length} secret-shaped string(s): ${hits.slice(0, 6).join(", ")}`)
+  return { hits, scanned }
+}
+
+function checkSecrets() {
+  const { hits, scanned } = secretHitsIn(SECRET_SCAN_ROOTS.map((root) => join(ROOT, root)))
+  if (hits.length) {
+    const shown = hits.slice(0, 6).map((hit) => `${hit.file}: ${hit.rule}`).join(", ")
+    throw new Error(`${hits.length} secret-shaped string(s): ${shown}`)
+  }
   return `files=${scanned} allowed=${SECRET_ALLOWED.size}`
 }
 function finish() {
@@ -401,4 +416,12 @@ function main() {
   finish()
 }
 
-main()
+// Importing this file (a test, for instance) must not run the release gate.
+const invokedDirectly = (() => {
+  try {
+    return process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(process.argv[1])
+  } catch {
+    return false
+  }
+})()
+if (invokedDirectly) main()

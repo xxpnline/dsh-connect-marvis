@@ -393,16 +393,22 @@
 
 ### C-A08 POST /marvis/accounts-export [FROZEN]
 
-- 请求体：`{includeTokens?:boolean}`；仅 `===true` 才含明文 token。
-- 成功：`{ok:true, action:'accounts-export', includeTokens:boolean, payload:object}`。
+- 请求体：`{includeTokens?:boolean}`。**HTTP 上 `includeTokens:true` 一律 400 `MARVIS_CONFIG`**（C-A09 裁决，见下）；
+  响应永远不含明文 token。
+- 成功：`{ok:true, action:'accounts-export', includeTokens:false, payload:object}`。
 - `payload`：`{format:'dsh-connect-marvis/accounts', version:1, exportedAt:ISO, activeLabel:string|null, accounts:array}`。
-- `accounts[]`（includeTokens=false）：`{label,host,port,tokenSource,lastOkAt,lastError,wallet,tokenMasked}`；不含 id/createdAt/benchedUntil。
-- `accounts[]`（includeTokens=true）：同上但用 `token`（明文）替代 `tokenMasked`。
+- `accounts[]`：`{label,host,port,tokenSource,lastOkAt,lastError,wallet,tokenMasked}`；不含 id/createdAt/benchedUntil。
+- 明文导出只经 CLI：`accounts export --include-tokens --out <file>`（C-A09 裁决）。
 
-### C-A09 `accounts-export includeTokens:true` 与“响应绝不含明文 token”冲突 [TBD-EVIDENCE]
+### C-A09 `accounts-export includeTokens:true` 与“响应绝不含明文 token”冲突 [RESOLVED 2026-11-25]
 
-- 源码明确：`includeTokens === true` 时 `payload.accounts[].token` 是明文（`lib/accounts.js:exportAll`、`lib/web-routes-actions.js:268-273`）。
-- 这与 G5 / 本文 C-P12 的“任何响应不得含明文 token”冲突。V2 必须二选一：删除该开关，或把它降级为需要本地显式确认且不进浏览器响应的 CLI-only 导出。裁决前，客户端不得调用 `includeTokens:true`，测试不得把它当合规路径。
+- 原冲突：`includeTokens === true` 时 `payload.accounts[].token` 是明文，与 C-P12 的“任何响应不得含明文 token”冲突。
+- **裁决（第二个选项：降级为 CLI-only）**：
+  - HTTP：`POST /marvis/accounts-export` 收到 `{includeTokens:true}` → **400 `MARVIS_CONFIG`**，错误文案指明改用 CLI（`src/web-routes-actions.ts`）。
+  - 客户端：明文导出按钮已删除，只剩遮罩导出（`src/client/panels/accounts-parts.tsx`）。
+  - CLI：`accounts export --include-tokens --out <file>`；`--include-tokens` 无 `--out` 是用法错误（exit 2）；
+    写入走同目录 staging + `rename`，文件以 0600 创建（`src/bin.ts`）。
+- 因此 C-P12 的例外条款不再需要：HTTP 侧已无任何路径返回明文 token。
 
 ### C-A10 POST /marvis/accounts-import [FROZEN]
 
@@ -492,7 +498,7 @@
 | Actions `account` / `accounts[]` | `id,label,host,port,tokenSource,tokenMasked` | `token`、`createdAt`、`lastOkAt`、`lastError`、`wallet` |
 | `/pool.accounts[]` | `id,label,active,benched,benchedUntil,benchedReason,lastOkAt,lastError,wallet` | `token`、`tokenMasked`、`host`、`port`、`tokenSource`、`createdAt` |
 | `accounts-export` includeTokens=false | `label,host,port,tokenSource,lastOkAt,lastError,wallet,tokenMasked` | `token`、`id`、`createdAt`、`benchedUntil` |
-| `accounts-export` includeTokens=true | 上述 + `token` 明文 | 见 C-A09（冲突待裁） |
+| `accounts-export` includeTokens=true | —（HTTP 400，不出现在任何响应里；见 C-A09 裁决） | — |
 | `/activity` | allow-list 原语，`scrubText` 后 | 任何 token/openid/UUID 原文 |
 
 - `lastError.message` 在 `/summary` 由本地码表重建；Actions 的 `maskAccount` 不带 lastError，因此不会回显网关原文。
@@ -566,7 +572,7 @@
 ### C-P12 凭据与日志红线 [FROZEN]
 
 - 任何 HTTP 响应、`/activity`、`/diagnostics.report`、CLI stdout 都不得出现明文 token 或明文 openid；只允许 `tokenMasked` / `openidMasked` / `maskedToken`。
-- 例外只有 C-A09 的 `includeTokens:true`，且它处于 TBD 冲突状态；客户端不得调用。
+- C-A09 已裁决（2026-11-25）：HTTP 上 `includeTokens:true` 返回 400，明文导出只经 CLI `accounts export --include-tokens --out`。**因此本红线没有例外。**
 - `accounts.json` 的 0600 是 best-effort（Windows 上 mode 位不保证）；安全验收必须用“响应/日志无明文”作为判据，而不是只看文件 mode。
 
 ---
@@ -826,7 +832,7 @@ ctx.slots.register({
 | ID | 缺什么证据 | 影响 | 升级条件 |
 |----|------------|------|----------|
 | C-G06 | `/snapshots` 的 `days` 允许 1..90，但 points 只覆盖最近 30 天 | 图表窗口与回显不一致 | 统一 clamp 或改契约后复跑 |
-| C-A09 | `accounts-export includeTokens:true` 返回明文 token | 与“响应无明文 token”冲突 | 删除开关或改为 CLI-only 并留安全裁决 |
+| ~~C-A09~~ | ~~`accounts-export includeTokens:true` 返回明文 token~~ | 已关闭 | **已裁决 2026-11-25**：HTTP 400 + 客户端按钮删除 + CLI `--include-tokens --out`，见 C-A09 |
 | C-P08 | 502 预检换号当前源码不支持 | 目标映射无法落地 | 实现 connect 预检轮换 + 模拟/真机证据 |
 | C-P09 | 真实 429/402 的网关形状未观测 | 换号触发可能是推断 | 真机触发或明确标注“未观测” |
 | C-C13 | 非 marvis 行的 `model.badge` 未实现/未对比 | off/paint 只覆盖纯文字 | 带 badge 的 provider 行 off/paint DOM 对比 |

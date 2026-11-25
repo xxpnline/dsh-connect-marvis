@@ -823,7 +823,9 @@ attacks.push({
     ].join('\n')
     const path = resolve(dir, 'lib/cloud-client.js')
     const text = readFileSync(path, 'utf8')
-    const at = text.indexOf('export async function* readSse(')
+    // The build strips the inline `export` and re-exports in one statement at the end of the file,
+    // so the emitted form is `async function* readSse(`. Anchor on that, not on the TS source shape.
+    const at = text.indexOf('async function* readSse(')
     if (at < 0) throw new Error('Y anchor did not match')
     const brace = text.indexOf('{', at)
     if (brace < 0) throw new Error('Y body brace did not match')
@@ -911,7 +913,14 @@ async function runAttack(attack) {
       }
     }
 
-    attack.apply(dir)
+    try {
+      attack.apply(dir)
+    } catch (err) {
+      // An attack that cannot be injected has proved nothing. Say so and keep going: the other
+      // twenty-six cases still have information for us, and a run that dies here reports neither.
+      const message = err instanceof Error ? err.message : String(err)
+      return { line: `BROKEN_ATTACK "${attack.name}": ${message}`, failed: true, baseline: baselineExits }
+    }
     const after = await runAll(dir, attack.env)
     dump('attack', after)
     const exits = after.map((r) => r.code)

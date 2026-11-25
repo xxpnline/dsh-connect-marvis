@@ -78,7 +78,7 @@ When a turn fails while talking to an account:
 | --- | --- | --- |
 | `MARVIS_AUTH` (401/403, 1005) | **once**, before any frame is consumed | a broken login is an account problem; the bad account is benched for 30 min and marked with `lastError` |
 | `MARVIS_QUOTA` | no (default) | the daily allowance belongs to the user, not to the login |
-| `MARVIS_RATE_LIMITED` | no (default `false`) | `normalizeConfig` keeps `failoverOnRateLimit` at its default `false` (`src/config.ts:96`) and only honours an explicit `true` (`:175` is `raw.failoverOnRateLimit !== false`); switching accounts to dodge a rate limit stays off unless the operator asks for it |
+| `MARVIS_RATE_LIMITED` | no (configurable) | `failoverOnRateLimit` defaults to `true` (`src/config.ts:96`) and `normalizeConfig` keeps whatever the operator set (`:175` is `raw.failoverOnRateLimit !== false`); switching away from a rate-limited account therefore happens by default, and `false` turns it off |
 
 The rotating decision happens in `lib/adapter.js` (`failoverAuth`) and is limited to the
 pre-flight (health/quota) stage: once text or reasoning deltas reached DSH, the turn is never

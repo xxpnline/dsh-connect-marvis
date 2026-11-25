@@ -49,11 +49,11 @@
 
 | # | 能力 | 状态 | 证据 |
 |---|---|---|---|
-| G1 | 本机 gateway 对话（`agent.run`） | ✅ 已验证 | v0.6.0 全量测试 + 真机 |
+| G1 | 本机 gateway 对话（`agent.run`） | ✅ 已验证 | `tests/adapter.test.mjs:96` U46 断言帧序与正文拼接；真机见 §6 |
 | G2 | 会话复用（同 conversation_id） | ✅ 已验证 | `tests/adapter.test.mjs` U50 |
 | G3 | 限流/冷却/预算门 | ✅ 已验证 | 预算门在 gateway 连接之前，`scripts/integration.mjs` I05 `socketsOpened=0` |
 | G4 | 多账号池与失败换号 | ✅ 已验证 | `tests/accounts.test.mjs` A01–A08；401/402/429 映射 |
-| G5 | 模型目录自动读取 + 即刻落盘 | ⚠️ 库函数已验证，产品内不可触发 | `refreshModelCatalog()` 在 `src/models.ts:229`，单测覆盖它本身；但全仓无调用点、CLI 无 `models refresh`、Web 只读，用户无法从产品内触发刷新 |
+| G5 | 模型目录自动读取 + 即刻落盘 | ⚠️ 库函数已验证，产品内不可触发 | `refreshModelCatalog()` 在 `src/models.ts:229`；全仓无调用点、无单测、CLI 无 `models refresh`、Web 只读，用户无法从产品内触发刷新（纯函数 `normalizeCatalog`/`diffModels` 等 7 个函数有测试，见 `tests/v2-core-models.test.mjs:19`） |
 | G6 | 额度/用量/每日快照 | ✅ 已验证 | `stats`/`daily` 子命令；快照文案为「每日额度快照（非签到）」 |
 | G7 | Web 控制台 18 条 exact 路由 + `/marvis` prefix | ✅ 已验证 | `tests/v2-routes-*.test.mjs`（order/security/validation）与 `tests/web-routes.test.mjs` |
 | G8 | 客户端 UI：胶囊 + 五面板设置页 | ✅ 已验证 | `tests/client.test.mjs` 28 条；`settings.section` order=34、`conversation.input.model.label` priority=-1。**范围：仅 gateway provider**（见 N8） |

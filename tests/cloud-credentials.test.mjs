@@ -9,12 +9,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
   COOKIE_NAMES,
+  copyCookieDbToTemp,
   defaultAddonRoots,
   defaultCookieDb,
   findBeaconAddon,
@@ -347,6 +348,31 @@ test('C-CRD24 addon discovery prefers the newest version when both ship the addo
     const found = findBeaconAddon([root])
     assert.ok(found)
     assert.equal(found.version, '1.60.3200.327')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('C-CRD25 the locked-db copy is created owner-only, and the original is untouched', () => {
+  // R9-N2: copyFileSync() carries content but not permissions, so a naive copy would land in
+  // %TEMP% at 0666 & ~umask while the query runs — and stay there if the process is killed.
+  // copyCookieDbToTemp() therefore creates the destination at 0600 before filling it. The mode
+  // half is a POSIX claim: Windows reports the same mode for every file and fs.chmod is a no-op,
+  // so the assertion is skipped there rather than quietly passing on a platform where it means
+  // nothing.
+  const dir = tempDir()
+  try {
+    const source = join(dir, 'Cookies')
+    writeFileSync(source, 'the whole session database would be here')
+    const copy = copyCookieDbToTemp(source, dir)
+    try {
+      assert.equal(readFileSync(copy, 'utf8'), 'the whole session database would be here')
+      assert.notEqual(copy, source)
+      assert.equal(readFileSync(source, 'utf8'), 'the whole session database would be here', 'the original is only read')
+      if (process.platform !== 'win32') assert.equal(statSync(copy).mode & 0o777, 0o600)
+    } finally {
+      rmSync(copy, { force: true })
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

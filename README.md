@@ -53,9 +53,10 @@ tasklist /FI "IMAGENAME eq MarvisHost.exe" /NH  # No tasks are running
   点击弹明细面板（portal 到 `<body>`，Esc 关闭），5 分钟刷新、失败保留上次值。
 - 输入框模型标签：marvis 行显示 `Marvis · <模型名>`，title 说明「Marvis 未提供推理强度
   （该服务没有 effort 档位）」；非 marvis 行渲染宿主原模型名（绝不返回 null）。
-- 数据路由：`GET /marvis/{summary,snapshots,usage-days,models,capabilities,diagnostics,routes}`
-  + `POST /marvis/{account-use,account-remove,account-test,account-refresh}`
-  （GET/POST 分离，405/403/400 有明确响应，不吐 token/openid）。
+- 数据路由：18 条 exact 规格 = `GET /marvis/{summary,snapshots,usage-days,models,capabilities,diagnostics,routes,activity,pool}`
+  + `POST /marvis/{account-use,account-remove,account-test,account-refresh,model-toggle,setting,pool-policy,export,snapshot-now}`
+  （另有 `/marvis` 前缀兜底与 static 自述路由；method 不匹配 405+`Allow`、非 loopback 403 先于 method、
+  未知路径 JSON 404；任何响应都不吐 token/openid。规格源见 `src/web-routes.ts:69-88`）。
 
 **自动识别本机登录账号**：插件的 token 发现顺序是 config → env → 缓存 → CDP。缓存命中时
 还会比对存档里的 openid 指纹：本机换了账号就重新走 CDP 取新 token 并刷新缓存；Marvis 关了
@@ -175,13 +176,14 @@ node lib/bin.js version
 - [测试报告 v0.2（真实/仿真分界）](docs/TEST-REPORT-v0.2.md)
 - [验收结论 v0.2（七维自评）](docs/VERDICT-v0.2.md)
 - [与 workbuddy 的 v0.2 能力对照](docs/DIFF-vs-workbuddy-v0.2.md)
-- [与 PLAN / GATE0 的偏差](docs/DIFF.md)
+- [与 PLAN / GATE0 的偏差](docs/DIFF.md)（Gate 0 的证据链与逐轮返工记录见 `../.plan-review/artifacts/v2/GATE0-CLOUD.md`）
 
 ## 状态
 
-当前版本 **`0.7.1`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1451 tests / 1450 pass / 0 fail / 1 skip**
+当前版本 **`0.7.1`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1457 tests / 1456 pass / 0 fail / 1 skip**
 （v0.7.1 首次落盘时为 1440/1439；随后修六个 Windows 文件锁缺陷新增 D122–D132 十一条、收紧 D130 与一批
-计时断言，两份通过数下限 1439→1441→1443→1447→1450；其中 1444/1445/1448 只出现在当时的草稿注释里，
+计时断言，两份通过数下限 1439→1441→1443→1447→1450→1452→1456（1456 是 R9 新增 B-CA09/B-CA10、T47 改写、密钥规则自测与两处临时文件权限测试后的值）；
+其中 1444/1445/1448 只出现在当时的草稿注释里，
 从未作为常量提交过（`git log -S` 可查），历史数不追溯改写）；
 两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`SCANNED_NODE_FILES 37`）；
 `verify:entries --wave lib` → `RUNTIME_TOTAL 38/38`、`NODE_MODULES_OK 37/37`。
@@ -194,12 +196,11 @@ v0.3 U1–U4（只读路由、输入框胶囊、模型标签槽、额度快照�
 
 防假绿闸（v0.7.1）：`verify:map`（批准集合锚定在 `scripts/approved-modules.mjs` 代码里）、
 `verify:coverage`（每个批准模块必须有直测或声明的可达间接测试）、`verify:surface`
-（37 模块 × 259 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1450、
+（37 模块 × 260 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1456、
 测试文件数 ≥59——删测试只会让套件变小而不会变红，下限才是让它变红的东西；测试文件另有一份
-逐字节摘要锚在 `scripts/approved-tests.mjs`）、**`verify:env`**（三层：环境名白名单、38 个模块在
-有/无测试运行器环境与 argv 下的行为差分、以及运行期环境普查——`process.env` 装 Proxy 后记录
-每个模块真正读到的名字，抓「默认参数别名 + 运行时拼键 + 裸别名下标」这类静态与差分都看不见的
-条件后门）、`check:release`、`verify:fresh`（产物新鲜度：`lib/` 必须是一次全新 `src/` 构建的产物）、`verify:gates`（27 组攻击 × 8 道闸，全绿才算过）。
+逐字节摘要锚在 `scripts/approved-tests.mjs`）、**`verify:env`**（三层：环境名白名单 + `process` 成员白名单 + 11 种禁用标识符；
+`src/*.ts` 的 AST 形状检查——环境名必须在读取点写字面量，禁计算键/枚举/运行时拼装；
+38 个模块在有/无测试运行器环境与 `--test-*` argv 下的行为差分）、`check:release`、`verify:fresh`（产物新鲜度：`lib/` 必须是一次全新 `src/` 构建的产物）、`verify:gates`（27 组攻击 × 8 道闸，全绿才算过）。
 
 > 为什么四道闸不够：前四道全是元数据闸（读声明、比名字、比数量），能抓「声明不自洽」，
 > 抓不到「声明自洽而行为消失」。`verify:tests` 把「跑一遍测试」这件事本身变成闸门；测试内容的

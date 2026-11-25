@@ -33,7 +33,7 @@ export const APPROVED_EXPORT_SURFACE = Object.freeze({
   "cloud-beacon": Object.freeze(["BEACON_APP_KEY", "beaconLoginType", "buildBusInfo", "loadBeaconAddon", "mintTicket", "newTicketContext", "resetBeaconState"]),
   "cloud-client": Object.freeze(["CLOUD_BASE_URL", "CLOUD_CHAT_PATH", "CLOUD_MAX_OUTPUT_TOKENS", "CLOUD_MIN_OUTPUT_TOKENS", "CLOUD_USER_AGENT", "CloudClient", "buildBusInfo", "buildHeaders", "classifyCloudError", "foldSystemIntoUser", "parseSseLine", "readSse", "toCloudUsage"]),
   "cloud-config": Object.freeze(["CLOUD_PROVIDER", "CLOUD_SETTINGS_NAMESPACE", "cloudEnabled"]),
-  "cloud-credentials": Object.freeze(["COOKIE_NAMES", "defaultAddonRoots", "defaultCookieDb", "findBeaconAddon", "maskSecret", "readCredentials", "summarizeCredentials"]),
+  "cloud-credentials": Object.freeze(["COOKIE_NAMES", "copyCookieDbToTemp", "defaultAddonRoots", "defaultCookieDb", "findBeaconAddon", "maskSecret", "readCredentials", "summarizeCredentials"]),
   "cloud-models": Object.freeze(["CLOUD_DEFAULT_MODEL_ID", "CLOUD_MODELS", "CLOUD_MODEL_MAX_TOKENS", "REJECTED_UPSTREAM_IDS", "findCloudModel", "resolveCloudModel"]),
   "cloud-refresh": Object.freeze(["REFRESH_ACCESS_KEY", "REFRESH_BUSINESS_ID", "REFRESH_PATH", "parseRefreshResponse", "refreshAccessKey", "refreshBody", "refreshHeaders", "refreshNonce", "refreshSignature", "refreshToken", "shouldRefresh"]),
   "config": Object.freeze(["Config", "DEFAULTS", "envDefaults", "normalizeConfig"]),

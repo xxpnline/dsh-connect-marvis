@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CODES, MarvisError } from '../.v2-test/targets/errors.js';
@@ -122,6 +122,37 @@ test('B-CA09 a accounts export refuses --include-tokens without --out', async ()
   assert.equal(lines.join('').toLowerCase().includes('--out'), true, 'the message names the missing flag');
   rmSync(dir, { recursive: true, force: true });
 });
+
+test('B-CA11 accounts export --out replaces an existing file and never widens its mode', async () => {
+  // R9-N3: writing straight at the destination means a pre-existing 0644 file keeps 0644
+  // while it is being filled, and a symlink at that path is followed to somewhere else.
+  // The export writes a sibling staging file at 0600 and renames it over the target, so the
+  // final path is never anything but a complete 0600 file. The symlink half cannot be
+  // exercised on this platform (symlinkSync is EPERM for unprivileged accounts) and says so
+  // instead of pretending to cover it.
+  const dir = tmpDir('marvis-ca11-')
+  const file = join(dir, 'existing.json')
+  writeFileSync(file, 'PREVIOUS CONTENT THAT MUST NOT SURVIVE\n')
+  try {
+    const code = await main(['accounts', 'export', '--out', file], {
+      env: { DSH_HOME: dir },
+      stdout: () => {},
+      stderr: () => {},
+      readStdin: () => '',
+    })
+    assert.equal(code, 0)
+    const text = readFileSync(file, 'utf8')
+    assert.equal(text.includes('PREVIOUS CONTENT'), false, 'the export replaced the file')
+    assert.equal(JSON.parse(text).format, 'dsh-connect-marvis/accounts')
+    const leftovers = readdirSync(dir).filter((name) => name.includes('.tmp-'))
+    assert.deepEqual(leftovers, [], 'no staging file is left behind')
+    if (process.platform !== 'win32') {
+      assert.equal(statSync(file).mode & 0o777, 0o600, 'the final file is owner-only')
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
 
 test('B-CA10 accounts export --out writes the file instead of stdout', async () => {
   const dir = tmpDir('marvis-ca10-');
