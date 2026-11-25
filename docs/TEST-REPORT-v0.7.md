@@ -95,6 +95,10 @@ v0.7.1 返工尾声（R6）新增 **D122/D123** 两条锁竞争测试（Windows 
 
 ## 4. 防假绿闸（A 类·真机）
 
+> **本节是 v0.7.0 的时点快照：5 道闸、11 组攻击。** 此后闸门扩到 **7 道**（新增 `verify:tests` 与 `verify:env`）、
+> 攻击矩阵扩到 **21 组**，当前权威结果是 `GATE_SELFTEST_OK attacks=21 gates=7 baseline=[0,0,0,0,0,0,0]`。
+> 下面的表格与逐组结果**按 v0.7.0 时点保留**，不追溯改写；当前状态见 `docs/GATE-DESIGN.md` 与本文 §2 末尾的基线段。
+
 | 闸 | 命令 | 结果 | 证据 |
 | --- | --- | --- | --- |
 | 迁移表 | `node scripts/verify-migration-map.mjs` | `MIGRATION_MAP 38/38 ported=38 pending=0 deferred=0` | `v07-live/21-map.txt` |
