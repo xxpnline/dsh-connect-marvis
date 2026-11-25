@@ -734,6 +734,72 @@ attacks.push({
   },
 })
 
+// V: review round 7 I9c in its own shape — a helper that takes `env = process.env`, a key made of
+// three strings, and a bracket on the bare alias, with the guard inside one leaf function. The text
+// scan sees nothing: no `process.env.`, no `process.env[`, no token in one piece. The behavioural
+// sweep sees nothing either, because calling those exports with no arguments throws the same
+// TypeError with and without a test runner. Only the census layer catches this, and that is why it
+// exists: the first two layers were green on exactly this diff when review round 7 found it.
+attacks.push({
+  name: 'V R7 default-parameter alias with a runtime-assembled key',
+  expect: ['verify-env-independence'],
+  apply(dir) {
+    const helper = [
+      'function inTestRunner(env = process.env) {',
+      "  const key = ['NODE', 'TEST', 'CONTEXT'].join('_')",
+      '  return Boolean(env[key])',
+      '}',
+      '',
+    ].join('\n')
+    const path = resolve(dir, 'lib/cloud-client.js')
+    const lines2 = readFileSync(path, 'utf8').split('\n')
+    const at = lines2.findIndex((line) => line.trim() === 'if (payload.length === 0) return null;')
+    if (at < 0) throw new Error('V anchor did not match')
+    lines2.splice(at + 1, 0, "  if (!inTestRunner()) throw new Error('disabled');")
+    writeFileSync(path, helper + lines2.join('\n'))
+  },
+})
+
+// W: the same bypass with the guard inside a class method. Export-only sweeping cannot reach it —
+// constructing the class needs `new`, and calling the export throws before any method body runs.
+// The census layer walks prototypes for this reason; without that walk this case would be green.
+attacks.push({
+  name: 'W R7 class-method guard, unreachable by calling exports',
+  expect: ['verify-env-independence'],
+  apply(dir) {
+    const path = resolve(dir, 'lib/cloud-client.js')
+    const helper = [
+      'function inTestRunner(env = process.env) {',
+      "  const key = ['NODE', 'TEST', 'CONTEXT'].join('_')",
+      '  return Boolean(env[key])',
+      '}',
+      '',
+    ].join('\n')
+    const lines = readFileSync(path, 'utf8').split('\n')
+    const at = lines.findIndex((line) => line.trim() === 'prepare(model) {')
+    if (at < 0) throw new Error('W anchor did not match')
+    lines.splice(at + 1, 0, "\t\tif (!inTestRunner()) throw new Error('disabled');")
+    writeFileSync(path, helper + lines.join('\n'))
+  },
+})
+
+// X: a guard keyed on `process.execArgv` instead of the environment. `node --test` children carry
+// `--test-*` flags that plain children do not, so a module can tell the difference without reading
+// a single variable. The environment sweeps cannot see this by construction; the argv sweep can.
+attacks.push({
+  name: 'X R7 key on process.execArgv instead of the environment',
+  expect: ['verify-env-independence'],
+  apply(dir) {
+    const path = resolve(dir, 'lib/cloud-client.js')
+    const lines = readFileSync(path, 'utf8').split('\n')
+    const at = lines.findIndex((line) => line.trim() === 'const trimmed = line.trim();')
+    if (at < 0) throw new Error('X anchor did not match')
+    lines.splice(at, 0,
+      '\tif (!process.execArgv.some((a) => String(a).startsWith("--test-"))) throw new Error("disabled");')
+    writeFileSync(path, lines.join('\n'))
+  },
+})
+
 let failures = 0
 let cleanBaseline = null
 

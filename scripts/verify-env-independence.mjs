@@ -93,6 +93,14 @@ if (offenders.length > 0) {
 // two records are compared byte for byte after the paths inside messages are normalised.
 const work = mkdtempSync(join(tmpdir(), 'marvis-envgate-'))
 const probe = join(ROOT, 'scripts', 'probes', 'record-module.mjs')
+// Every probe runs with its cwd inside the scratch directory, never the repository. The sample
+// arguments include plain strings, and some exports treat their first argument as a path:
+// `writeState('x', value)` writes a file called `x`. Round 7 shipped this probe running with
+// `cwd: ROOT` and it left three untracked files (`a`, `main-auto`, `x`) in the repository root —
+// the same defect as the probe that wrote to the user's real state directory, one layer down.
+// The tree being measured is not a place to put things.
+const probeCwd = join(work, 'cwd')
+mkdirSync(probeCwd, { recursive: true })
 
 /**
  * The environment a `node --test` child receives, plus the names other runners set.
@@ -125,14 +133,14 @@ const testLike = isolatedEnv({
   MOCHA: 'true',
 })
 
-function record(modules, outDir, env) {
+function record(modules, outDir, env, extraArgv = []) {
   mkdirSync(outDir, { recursive: true })
   const records = {}
   for (const name of modules) {
     const out = join(outDir, `${name}.json`)
     try {
-      execFileSync(process.execPath, [probe, name, out], {
-        cwd: ROOT,
+      execFileSync(process.execPath, [...extraArgv, probe, name, out], {
+        cwd: probeCwd,
         env,
         stdio: ['ignore', 'ignore', 'pipe'],
         timeout: 60_000,
@@ -157,32 +165,41 @@ const modules = readdirSync(join(ROOT, 'lib'))
 
 let plain
 let underTest
+let argvLike
 try {
   plain = record(modules, join(work, 'plain'), isolatedEnv(process.env))
   underTest = record(modules, join(work, 'test'), testLike)
+  // A third sweep, because `node --test` leaves fingerprints beyond the environment: its child
+  // processes carry `--test-*` flags in `process.execArgv`. A guard keyed on that would agree with
+  // the plain run whenever the environment matched, so the environment sweep alone would miss it.
+  argvLike = record(modules, join(work, 'argv'), isolatedEnv(process.env), ['--test-concurrency=0', '--test-isolation=process'])
 } finally {
   // Keep the records when the gate fails so the report can name the module and the export, but do
   // not leave a temp tree behind on success.
 }
 
-const differences = []
-for (const name of modules) {
-  const a = plain[name] ?? {}
-  const b = underTest[name] ?? {}
-  if (JSON.stringify(a) === JSON.stringify(b)) continue
-  if ('probeError' in a || 'probeError' in b) {
-    differences.push(`${name}: ${a.probeError ?? b.probeError}`)
-    continue
-  }
-  for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
-    const left = a[key]
-    const right = b[key]
-    if (left !== right) {
-      differences.push(`${name}.${key}: plain ${JSON.stringify(left)} vs under-test ${JSON.stringify(right)}`)
+function diffAgainst(plainRecords, variantRecords, variantName) {
+  const found = []
+  for (const name of modules) {
+    const a = plainRecords[name] ?? {}
+    const b = variantRecords[name] ?? {}
+    if (JSON.stringify(a) === JSON.stringify(b)) continue
+    if ('probeError' in a || 'probeError' in b) {
+      found.push(`${name} [${variantName}]: ${a.probeError ?? b.probeError}`)
+      continue
+    }
+    for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      const left = a[key]
+      const right = b[key]
+      if (left !== right) {
+        found.push(`${name}.${key} [${variantName}]: plain ${JSON.stringify(left)} vs ${JSON.stringify(right)}`)
+      }
     }
   }
+  return found
 }
 
+const differences = [...diffAgainst(plain, underTest, 'test runner env'), ...diffAgainst(plain, argvLike, 'test runner argv')]
 if (differences.length > 0) {
   fail(
     `behaviour depends on whether a test runner is present (${differences.length} difference(s)): ` +
@@ -190,9 +207,74 @@ if (differences.length > 0) {
   )
 }
 
+// ---- 3. census: the names each module actually asks for at runtime ----------------
+//
+// Review round 7 (I9c) went around both layers above with six lines: a helper whose parameter
+// defaults to `process.env`, a key assembled from three strings, and a bracket on the bare alias.
+// No name follows `process.env.`, no bracket hangs on it, no token appears in one piece, and the
+// behavioural layer calls exports with no arguments so the one guarded call threw the same
+// TypeError in both runs. The fix is to stop reading the source: replace `process.env` with a
+// Proxy before the module is imported and let the module ask for whatever it wants.
+//
+// A name has to reach the trap as a string eventually. That is what this layer depends on, and it
+// is the one thing an attacker cannot avoid while still reading the environment.
+const censusProbe = join(ROOT, "scripts", "probes", "census-env.mjs")
+
+// The probe attributes every read before it gets here: a `node:` frame above the trap means a
+// built-in read the name on the product's behalf (`os.tmpdir()` reads TEMP, and the cookie reader
+// calls `tmpdir()` on purpose), a `lib/` frame means the product read it. Only the second kind is
+// reported. Both are kept in the record so a reviewer can check the attribution rather than trust
+// it, and a read that cannot be attributed is counted against the product.
+
+const censusDir = join(work, "census")
+mkdirSync(censusDir, { recursive: true })
+const censusReads = {}
+const censusViolations = []
+for (const name of modules) {
+  const out = join(censusDir, name + ".json")
+  try {
+    execFileSync(process.execPath, [censusProbe, name, out], {
+      cwd: probeCwd,
+      env: isolatedEnv(process.env),
+      stdio: ["ignore", "ignore", "pipe"],
+      timeout: 120_000,
+    })
+  } catch (err) {
+    censusViolations.push(name + ": census probe failed: " + String(err.message).split("\n")[0])
+    continue
+  }
+  let result
+  try {
+    result = JSON.parse(readFileSync(out, "utf8"))
+  } catch {
+    censusViolations.push(name + ": census probe wrote no record")
+    continue
+  }
+  // productReads, not reads: `reads` also holds what node itself asked for.
+  const names = Array.isArray(result.productReads) ? result.productReads : []
+  censusReads[name] = names
+  for (const entry of names) {
+    const key = String(entry).replace(/^(?:get|has):/, "")
+    const runner = TEST_RUNNER_TOKENS.find((token) => key.toUpperCase().includes(token))
+    if (runner) {
+      censusViolations.push(name + " reads the test-runner name " + key + " (matched " + runner + ")")
+      continue
+    }
+    if (key === "ownKeys") {
+      censusViolations.push(name + " enumerates the whole environment")
+      continue
+    }
+    if (allowed.has(key)) continue
+    censusViolations.push(name + " reads the unapproved name " + key)
+  }
+}
+if (censusViolations.length > 0) {
+  fail("a module read an environment name it may not read (" + censusViolations.length + "): " + censusViolations.slice(0, 6).join(" | "))
+}
+const censusTotal = Object.values(censusReads).reduce((sum, list) => sum + list.length, 0)
 rmSync(work, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 })
 
 if (!quiet) {
-  console.log(`ENV_GATE files=${files.length} modules=${modules.length} approved_env_reads=${allowed.size}`)
+  console.log(`ENV_GATE files=${files.length} modules=${modules.length} approved_env_reads=${allowed.size} census_reads=${censusTotal}`)
 }
 console.log('ENV_GATE_OK')
