@@ -18,7 +18,6 @@
 //
 // Exit 0 only when every attack is caught by its expected gate AND the clean baseline is green.
 import { readFileSync, writeFileSync, rmSync, mkdirSync, cpSync, existsSync, symlinkSync, readdirSync, renameSync } from 'node:fs'
-import { cpus } from 'node:os'
 import { spawn } from 'node:child_process'
 import { resolve } from 'node:path'
 import ts from 'typescript'
@@ -131,7 +130,11 @@ function gateEnv(extra) {
  * three minutes on a 16-core box, which is how 21 attacks all reported "BASELINE_NOT_GREEN" with
  * nothing to read. A timeout is not a result: name it, and keep the elapsed time.
  */
-const GATE_TIMEOUT_MS = Number(process.env.GATE_TIMEOUT_MS ?? 480_000)
+// Measured on this 16-core box with MARVIS_TEST_CONCURRENCY=4: one copy of the suite takes
+// 175 s, two copies 235 s each, four copies 463 s each. A 480 s limit therefore sat 4 % above
+// the four-copy cost and SIGKILLed green copies, which then reported as BASELINE_NOT_GREEN.
+// 900 s is far above the worst measured copy and still bounds a wedged gate (a hang never ends).
+const GATE_TIMEOUT_MS = Number(process.env.GATE_TIMEOUT_MS ?? 900_000)
 
 function runGate(dir, argv, extraEnv) {
   return new Promise((done) => {
@@ -800,14 +803,16 @@ const jobs = (() => {
   const at = process.argv.indexOf('--jobs')
   const explicit = at >= 0 ? Number(process.argv[at + 1]) : Number(process.env.GATE_SELFTEST_JOBS ?? NaN)
   if (Number.isFinite(explicit) && explicit >= 1) return Math.floor(explicit)
-  // No explicit number: derive it from the cores instead of hard-coding four. Each copy runs
-  // `verify-tests`, which itself starts a fixed number of test workers, so the default that
-  // keeps the machine from being oversubscribed is cores / workers-per-copy. Measured: two full
-  // suites running beside the S01 pair slow it down 71x (2168 ms -> 153596 ms at 92.3/s -> 1.3/s),
-  // which is how a copy's own concurrency test came to look like a lock defect.
-  const perCopy = Number(process.env.MARVIS_TEST_CONCURRENCY ?? 4)
-  const cores = cpus().length
-  return Math.max(1, Math.floor(cores / Math.max(1, perCopy)))
+  // No explicit number: two, because that is where the throughput curve flattens. Measured
+  // wall time per copy of the suite on this 16-core box (MARVIS_TEST_CONCURRENCY=4):
+  //   1 copy  175 s  (throughput 1/175)
+  //   2 copies 235 s each (throughput 1/117)
+  //   4 copies 463 s each (throughput 1/116)
+  // Four copies therefore buy nothing over two and make each copy twice as slow, which is how
+  // the clean-clone run came to time out on green copies. More cores do not help: the suite is
+  // bound by process spawning and file I/O, not by arithmetic. A bigger box can raise this, but
+  // only after the same measurement is repeated there.
+  return 2
 })()
 
 const results = new Array(attacks.length)
