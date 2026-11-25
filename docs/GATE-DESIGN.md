@@ -286,8 +286,11 @@ inspected. S is the `MARVIS_WAVE` lever: aim the gate at a healthy twin copy thr
 name while the shipped tree is hollow. T and U are gate 7's round-6 shapes: gate the product on the
 literal `NODE_TEST_CONTEXT`, and enumerate the environment without ever naming it. V, W and X are
 gate 7's round-7 shapes, and each one defeats a different layer: V is a default-parameter alias with
-a runtime-assembled key (only the census sees it), W puts the same guard in a class method (only the
-prototype walk reaches it), and X keys on `process.execArgv` (only the argv sweep sees it).
+a runtime-assembled key (only the shape check sees it), W puts the same guard in a class method (the
+shape check sees the method body regardless of reachability), and X keys on `process.execArgv`
+(only the argv sweep sees it). These three were originally written against the round-7 Proxy census; the
+census was removed in round 8 and the same three attacks now pin the shape check, which is the point —
+an attack outlives the mechanism that first caught it.
 
 Each case proves its own baseline is green first — otherwise a copy broken for an unrelated reason
 would "pass" by going red, which is the exact self-deception this matrix exists to catch. A gate that
@@ -378,8 +381,8 @@ observe and started checking the **shape** of the code instead:
   the 38 modules with and without a test-runner environment and with and without `--test-*` argv.
 
 This works for this codebase because the codebase already complies. Measured with the TypeScript
-parser, all forty `process.env` occurrences in `src/` are literal reads (23 destructuring defaults, 6
-parameter defaults, 5 member reads, 4 `??` right-hand sides, 2 arguments passed to a helper), and the
+parser, all 41 `process.env` reads in `src/` are literal (23 destructuring defaults, 7 parameter
+defaults, 5 member reads, 4 `??` right-hand sides, 2 arguments passed to a helper), and the
 dangerous-primitive baseline is zero for every banned identifier. The rule describes the code that is
 already there; it does not ask the product to change. If a future feature genuinely needs one of the
 banned forms, the allowlist is a reviewable file (`scripts/approved-env-reads.mjs`) and the argument

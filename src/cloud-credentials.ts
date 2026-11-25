@@ -11,7 +11,7 @@
  * Never log or persist any value from this module: `describe()` returns only shapes/lengths.
  */
 import { DatabaseSync } from 'node:sqlite'
-import { copyFileSync, existsSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { copyFileSync, existsSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
@@ -96,6 +96,23 @@ function queryCookies(dbPath: string): Map<string, string> {
 }
 
 /**
+ * Copy the cookie DB to a private temp file and return that path.
+ *
+ * `copyFileSync()` copies content, not permissions: a plain copy would inherit 0666 & ~umask and leave a
+ * readable copy of the session database in %TEMP% while a slow query runs, and for good if this process
+ * is killed before the finally block. So the destination is created 0600 first and then filled.
+ *
+ * Exported so a test can pin the mode: this is the kind of guarantee that silently regresses the day
+ * someone replaces the two-step write with a single `copyFileSync`.
+ */
+export function copyCookieDbToTemp(cookieDb: string, dir: string = tmpdir()): string {
+  const tmp = join(dir, `marvis-cookies-${process.pid}-${randomBytes(4).toString('hex')}.db`)
+  writeFileSync(tmp, '', { mode: 0o600 })
+  copyFileSync(cookieDb, tmp)
+  return tmp
+}
+
+/**
  * Read the cookie jar, falling back to a temp copy when the live DB is locked.
  * Throws `MARVIS_AUTH` when the file is missing or has no usable session.
  */
@@ -110,9 +127,9 @@ export function readCredentials(cookieDb: string = defaultCookieDb()): CloudCred
     jar = queryCookies(cookieDb)
   } catch (directErr) {
     // A running client can hold an exclusive lock; a byte copy is still readable.
-    const tmp = join(tmpdir(), `marvis-cookies-${process.pid}-${randomBytes(4).toString('hex')}.db`)
+    let tmp = ''
     try {
-      copyFileSync(cookieDb, tmp)
+      tmp = copyCookieDbToTemp(cookieDb)
       jar = queryCookies(tmp)
       source = 'copy'
     } catch (copyErr) {
@@ -120,10 +137,12 @@ export function readCredentials(cookieDb: string = defaultCookieDb()): CloudCred
       const first = directErr instanceof Error ? directErr.message : String(directErr)
       throw new MarvisError(CODES.AUTH, { detail: `cookie db unreadable (${first}); copy fallback failed (${reason})` })
     } finally {
-      try {
-        rmSync(tmp, { force: true })
-      } catch {
-        /* temp cleanup is best-effort */
+      if (tmp !== '') {
+        try {
+          rmSync(tmp, { force: true })
+        } catch {
+          /* temp cleanup is best-effort */
+        }
       }
     }
   }

@@ -5,9 +5,9 @@
  * Exit codes: 0 success, 1 runtime failure (unreachable/auth/quota/gateway), 2 bad usage.
  * `--json` is stable machine output; `--lang zh|en` overrides locale detection.
  */
-import { chmodSync, writeFileSync } from 'node:fs'
+import { chmodSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { normalizeConfig } from './config.js'
 import type { MarvisConfig } from './config.js'
@@ -538,9 +538,14 @@ export async function runAccounts({ subcommand, ref, flags, config, home, env, l
       const payload = store.exportAll({ includeTokens: flags.includeTokens })
       const text = JSON.stringify(payload, null, 2)
       if (flags.out) {
-        writeFileSync(flags.out, text, { mode: 0o600 })
-        try { chmodSync(flags.out, 0o600) } catch { /* best effort on Windows */ }
-        out(`EXPORTED ${flags.out}\n`)
+        // Stage then rename. A pre-existing symlink at the target is replaced rather than followed,
+        // and the final path never exists holding loose permissions even for an instant.
+        const target = resolve(flags.out)
+        const staging = `${target}.tmp-${process.pid}`
+        writeFileSync(staging, text, { mode: 0o600 })
+        try { chmodSync(staging, 0o600) } catch { /* best effort on Windows */ }
+        renameSync(staging, target)
+        out(`EXPORTED ${target}\n`)
       } else {
         out(`${text}\n`)
       }
