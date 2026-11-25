@@ -61,14 +61,18 @@ const quiet = process.argv.includes('--quiet')
 
 /**
  * Minimum passing tests for v0.7.1. v0.7.0 shipped 1436 passing; v0.7.1 added the budget/ledger
- * tests (1439), then the lock tests: D122/D123 for the Windows EPERM contention (1441), D124/D125
- * for the tri-state staleness (1443), D126 for the identity check (1444), D127 for the spin budget
- * (1445), and D128/D129 for the two loop deadlines (1447), D130 for the default deadline (1448),
- * and D131/D132 for holder liveness and release identity (1450). Never lower this to make a
- * deletion pass — add tests instead. It must equal `ANCHOR_MIN_PASS` in `scripts/approved-tests.mjs`;
- * the pair is the anchor.
+ * tests (1439), then the Windows lock tests in batches, each landing as a commit: D122/D123 for the
+ * EPERM contention (1441, 8c56f43), D124/D125 for the tri-state staleness (1443, 8638036),
+ * D126–D129 for the identity check, the spin budget and the two loop deadlines (1447, f7aa7f2), and
+ * D130–D132 for the default deadline, holder liveness and release identity (1450, 0027f62).
+ *
+ * The intermediate values 1444, 1445 and 1448 appear in earlier drafts of this comment but were
+ * never committed as constants: those tests were written between commits. `git log -S` on the two
+ * floor constants returns 1441/1443/1447/1450 and nothing else. Never lower this to make a deletion
+ * pass — add tests instead. It must equal `ANCHOR_MIN_PASS` in `scripts/approved-tests.mjs`; the
+ * pair is the anchor.
  */
-const APPROVED_MIN_PASS = 1450
+const APPROVED_MIN_PASS = 1452
 
 /** Minimum number of test FILES. Must equal `ANCHOR_MIN_TEST_FILES`. */
 const APPROVED_MIN_TEST_FILES = 59

@@ -51,13 +51,13 @@
 |---|---|---|---|
 | G1 | 本机 gateway 对话（`agent.run`） | ✅ 已验证 | v0.6.0 全量测试 + 真机 |
 | G2 | 会话复用（同 conversation_id） | ✅ 已验证 | `tests/adapter.test.mjs` U50 |
-| G3 | 限流/冷却/预算门 | ✅ 已验证 | 预算门在 gateway 连接之前，`tests/integration` I05 `socketsOpened=0` |
+| G3 | 限流/冷却/预算门 | ✅ 已验证 | 预算门在 gateway 连接之前，`scripts/integration.mjs` I05 `socketsOpened=0` |
 | G4 | 多账号池与失败换号 | ✅ 已验证 | `tests/accounts.test.mjs` A01–A08；401/402/429 映射 |
-| G5 | 模型目录自动读取 + 即刻落盘 | ✅ 已验证 | `stateDir()/models.json` |
+| G5 | 模型目录自动读取 + 即刻落盘 | ⚠️ 库函数已验证，产品内不可触发 | `refreshModelCatalog()` 在 `src/models.ts:229`，单测覆盖它本身；但全仓无调用点、CLI 无 `models refresh`、Web 只读，用户无法从产品内触发刷新 |
 | G6 | 额度/用量/每日快照 | ✅ 已验证 | `stats`/`daily` 子命令；快照文案为「每日额度快照（非签到）」 |
-| G7 | Web 控制台 18 条 exact 路由 + `/marvis` prefix | ✅ 已验证 | `tests/v2-web-*.test.mjs` |
+| G7 | Web 控制台 18 条 exact 路由 + `/marvis` prefix | ✅ 已验证 | `tests/v2-routes-*.test.mjs`（order/security/validation）与 `tests/web-routes.test.mjs` |
 | G8 | 客户端 UI：胶囊 + 五面板设置页 | ✅ 已验证 | `tests/client.test.mjs` 28 条；`settings.section` order=34、`conversation.input.model.label` priority=-1。**范围：仅 gateway provider**（见 N8） |
-| G9 | CLI（doctor/wallet/models/accounts/stats/daily/…） | ✅ 已验证 | `tests/v2-bin*.test.mjs`；退出码 0–6 |
+| G9 | CLI（doctor/wallet/models/accounts/stats/daily/…） | ✅ 已验证 | `tests/v2-core-bin.test.mjs` 与 `tests/bin.test.mjs`；退出码 0–6 |
 
 ---
 
@@ -93,14 +93,14 @@
 | 维度 | workbuddy | 本插件 v0.7 |
 |---|---|---|
 | 多 provider | 双 provider（cn / global） | 双 provider（gateway / cloud），**能力集不同而非区域不同** |
-| 客户端关闭可用 | ❌ 需服务端 | ✅ `marvis-cloud` 可脱离客户端（前提：曾登录） |
+| 客户端关闭可用 | 声明不需要装 App（README「不必先装 App」「不要求 App 在场」）；5.6.0 起凭据加密后需 App 解密 | ✅ `marvis-cloud` 可脱离客户端（前提：曾登录过） |
 | 模型目录 | 随刷新自动读取 | gateway 走目录读取；cloud 为**静态 7 槽位**（上游 `/v1/models` 不存在） |
 | 额度展示 | 积分 | token 额度 + 每日预算 + 预估可用天数 |
 | 限流/冷却 | 有 | 有（+ 预算门在连接前拦截；v0.7.1 起 **两个 provider 都受同一预算门约束**） |
 | 签到 | 有 | ❌ 无接口 |
 | 客户端 UI | 设置页 + 胶囊 | 设置页 + 胶囊（同层，DSH 原生 slot；仅 gateway provider，见 N8） |
-| 失败注入仿真 | 无 | 6 场景独立进程仿真 + net-guard |
-| 可复现证据链 | 无 | 每波证据文件 + 负向对照 |
+| 失败注入仿真 | 安装包只发 `lib/`，无法判定 | 6 场景独立进程仿真 + net-guard |
+| 可复现证据链 | 有（7 个 `*.spec.ts` + `verify:entries`） | 每波证据文件 + 负向对照 + 24 组攻击矩阵 |
 
 **诚实结论**：核心链路的可靠性（限流/预算/证据）与"客户端关闭仍可用"强于 workbuddy；
 功能广度仍窄（无签到、无积分换算、云端 provider 无工具执行、模型目录为静态）。

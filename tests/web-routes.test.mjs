@@ -743,7 +743,7 @@ test('T46 batch test with no accounts is a domain refusal, not a 500', async () 
   assert.equal(json.error.code, CODES.NO_ACCOUNT)
 })
 
-test('T47 export omits tokens unless explicitly asked, and masks them otherwise', async () => {
+test('T47 export never carries a plaintext token over HTTP (C-A09 resolution)', async () => {
   const dir = tempDir()
   const store = await realStore(dir)
   const routes = createWebRoutes({ home: dir, config: makeConfig(dir), deps: makeDeps({ accountStore: store }) })
@@ -752,8 +752,13 @@ test('T47 export omits tokens unless explicitly asked, and masks them otherwise'
   assert.equal(plain.json.includeTokens, false)
   assert.equal(JSON.stringify(plain.json.payload).includes('tok-good-0000'), false)
   assert.match(plain.json.payload.accounts[0].tokenMasked, /\*\*\*\*\(/)
+  // `includeTokens: true` is refused outright. It used to hand back plaintext over HTTP, which
+  // CONTRACTS-V2 C-A09 left in a TBD conflict state and C-P12 forbids; the switch now lives in
+  // `marvis accounts export --include-tokens --out <file>`, where the file system is the boundary.
   const withTokens = await post(routes, POOL_INDEX.export, '/marvis/accounts-export', { includeTokens: true })
-  assert.equal(withTokens.json.payload.accounts.some((row) => row.token === 'tok-good-0000000000000000'), true)
+  assert.equal(withTokens.status, 400)
+  assert.equal(withTokens.json.error.code, CODES.CONFIG)
+  assert.equal(JSON.stringify(withTokens.json).includes('tok-good-0000'), false)
 })
 
 test('T48 import merges without duplicating labels and skips rows without a token', async () => {

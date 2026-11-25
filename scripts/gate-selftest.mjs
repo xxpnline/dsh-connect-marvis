@@ -44,6 +44,10 @@ const GATES = [
   // call. It reads no declaration at all: it runs the shipped modules in two environments and
   // compares what they do, so a branch on "am I under test" cannot be invisible to it.
   ['verify-env-independence', ['scripts/verify-env-independence.mjs', '--quiet']],
+  // Gate 8 asks a question none of the others can: is the lib/ we are all judging actually the
+  // build of the src/ next to it? Every other gate consumes lib/ as given. It runs last, so if any
+  // gate above rewrote lib/ the mismatch surfaces here rather than in a user's install.
+  ['verify-product-freshness', ['scripts/verify-product-freshness.mjs', '--quiet']],
 ]
 
 /**
@@ -800,6 +804,74 @@ attacks.push({
   },
 })
 
+// Y: review round 8's strongest tree, kept because it was proven end to end — the guard sits inside
+// an `async function*` body, so merely calling the export returns a generator and never runs a line
+// of the body. Round 7's census "called" every export and recorded `readSse/0..2 => "return
+// object{}"`: it never entered the function it claimed to be exercising, and the shipped provider
+// was dead with every gate green. The shape of the guard is the same as V (alias + assembled key),
+// which is what makes it catchable by reading the source instead of watching it run.
+attacks.push({
+  name: 'Y R8 guard inside an async generator body nobody enters',
+  expect: ['verify-env-independence'],
+  apply(dir) {
+    const helper = [
+      'function inTestRunner(env = process.env) {',
+      "  const key = ['NODE', 'TEST', 'CONTEXT'].join('_')",
+      '  return Boolean(env[key])',
+      '}',
+      '',
+    ].join('\n')
+    const path = resolve(dir, 'lib/cloud-client.js')
+    const text = readFileSync(path, 'utf8')
+    const at = text.indexOf('export async function* readSse(')
+    if (at < 0) throw new Error('Y anchor did not match')
+    const brace = text.indexOf('{', at)
+    if (brace < 0) throw new Error('Y body brace did not match')
+    writeFileSync(path, helper + text.slice(0, brace + 1) + "\n\tif (!inTestRunner()) throw new Error('disabled');" + text.slice(brace + 1))
+  },
+})
+
+// Z: review round 8's second premise-breaker — `process.report.getReport().environmentVariables`
+// is a complete second view of the environment that no Proxy over `process.env` can see. Round 7's
+// census was structurally blind to it. The member allowlist closes `process.report` by name.
+attacks.push({
+  name: 'Z R8 ask process.report for a second view of the environment',
+  expect: ['verify-env-independence'],
+  apply(dir) {
+    const path = resolve(dir, 'lib/cloud-client.js')
+    const lines = readFileSync(path, 'utf8').split('\n')
+    const at = lines.findIndex((line) => line.trim() === 'if (payload.length === 0) return null;')
+    if (at < 0) throw new Error('Z anchor did not match')
+    lines.splice(at + 1, 0,
+      '\tif (!process.report.getReport().environmentVariables.NODE_TEST_CONTEXT) throw new Error("disabled");')
+    writeFileSync(path, lines.join('\n'))
+  },
+})
+// AB: the shipped `lib/` no longer matches the `src/` beside it. Every gate except the freshness
+// gate reads `lib/` as given, so a stale tree passes all seven: the bytes are internally
+// consistent, just old. This is the shape a forgotten rebuild leaves behind, and review round 8
+// found that nothing in the chain could see it.
+attacks.push({
+  name: 'AB R9 ship a lib/ that no longer matches the src beside it',
+  expect: ['verify-product-freshness'],
+  apply(dir) {
+    const path = resolve(dir, 'lib/cloud-refresh.js')
+    writeFileSync(path, [
+      'export const REFRESH_ACCESS_KEY = "stale-key-from-an-older-build";',
+      'export const REFRESH_BUSINESS_ID = "marvis_client";',
+      'export const REFRESH_PATH = "/marvis_client_login/marvis_refresh_token";',
+      'export function refreshAccessKey() { return REFRESH_ACCESS_KEY }',
+      'export function refreshBody() { return "{}" }',
+      'export function refreshHeaders() { return {} }',
+      'export function refreshNonce() { return "0000" }',
+      'export function refreshSignature() { return "stale" }',
+      'export async function refreshToken() { return {} }',
+      'export function shouldRefresh() { return false }',
+      'export function parseRefreshResponse() { return {} }',
+    ].join('\n') + '\n')
+  },
+})
+
 let failures = 0
 let cleanBaseline = null
 
@@ -862,9 +934,20 @@ async function runAttack(attack) {
   }
 }
 
+// `--only <prefix>` runs a subset. It exists because the full matrix takes ~80 minutes, and a
+// change to one attack has to be verifiable in minutes, not overnight.
+const onlyAt = process.argv.indexOf('--only')
+const onlyPrefix = onlyAt < 0 ? null : (process.argv[onlyAt + 1] ?? '')
+const selected = onlyPrefix === null ? attacks : attacks.filter((a) => a.name.startsWith(onlyPrefix))
+if (selected.length === 0) {
+  console.error(`NO_ATTACK_MATCHED ${onlyPrefix}`)
+  process.exit(1)
+}
+
 // A small worker pool, sized by the environment so a laptop is not asked to run eight suites at
 // once. Each copy is independent, which is why this is safe where running gates concurrently
 // inside one copy is not (see runAll). `--jobs 1` reproduces the old serial behaviour.
+
 const jobs = (() => {
   const at = process.argv.indexOf('--jobs')
   const explicit = at >= 0 ? Number(process.argv[at + 1]) : Number(process.env.GATE_SELFTEST_JOBS ?? NaN)
@@ -881,18 +964,18 @@ const jobs = (() => {
   return 2
 })()
 
-const results = new Array(attacks.length)
+const results = new Array(selected.length)
 let next = 0
 async function worker() {
   for (;;) {
     const index = next++
-    if (index >= attacks.length) return
-    results[index] = await runAttack(attacks[index])
+    if (index >= selected.length) return
+    results[index] = await runAttack(selected[index])
     // Print as each finishes so a long run shows progress instead of going quiet for minutes.
     console.log(results[index].line)
   }
 }
-await Promise.all(Array.from({ length: Math.min(jobs, attacks.length) }, worker))
+await Promise.all(Array.from({ length: Math.min(jobs, selected.length) }, worker))
 
 for (const result of results) {
   if (result.failed) failures += 1
@@ -914,4 +997,4 @@ if (failures > 0) {
   console.error(`GATE_SELFTEST_FAIL ${failures}`)
   process.exit(1)
 }
-console.log(`GATE_SELFTEST_OK attacks=${attacks.length} gates=${GATES.length} baseline=${JSON.stringify(cleanBaseline)}`)
+console.log(`GATE_SELFTEST_OK attacks=${selected.length} gates=${GATES.length} baseline=${JSON.stringify(cleanBaseline)}`)

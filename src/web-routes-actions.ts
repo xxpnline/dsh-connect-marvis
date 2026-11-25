@@ -367,10 +367,18 @@ export async function runAction(o: ActionContext, action: string, req: ReqLike, 
         })
       }
       case 'accounts-export': {
-        const includeTokens = body.includeTokens === true
-        const payload = store.exportAll({ includeTokens })
-        appendActivity(o.home, 'account-export', { count: payload.accounts.length, includeTokens }, { env: o.env })
-        return sendJson(res, 200, { ok: true, action, includeTokens, payload })
+        // C-A09 resolution: a plaintext token must never enter a browser response, and this
+        // route exists only to feed the client's download button. Tokens are exported by the
+        // CLI instead (`accounts export --include-tokens --out <file>`), where the user has a
+        // terminal in front of them and the output is a 0600 file rather than a JSON body.
+        if (body.includeTokens === true) {
+          throw new MarvisError(CODES.CONFIG, {
+            detail: 'includeTokens is not available over HTTP; run `accounts export --include-tokens --out <file>`',
+          })
+        }
+        const payload = store.exportAll({ includeTokens: false })
+        appendActivity(o.home, 'account-export', { count: payload.accounts.length, includeTokens: false }, { env: o.env })
+        return sendJson(res, 200, { ok: true, action, includeTokens: false, payload })
       }
       case 'accounts-import': {
         const mode = body.mode === 'replace' ? 'replace' : 'merge'

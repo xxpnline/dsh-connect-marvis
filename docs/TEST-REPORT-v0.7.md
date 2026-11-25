@@ -202,6 +202,8 @@ node audit/spikes/leak-scan.mjs "$S" lib docs locale cordis.patch.yml README.md 
 → FILES_SCANNED=212  TOKEN_VALUE_HITS=0  LEAK_SCAN_CLEAN=1  exit 0
 ```
 复跑（2026-11-24，v0.7.1 返工后，同一命令、同一 roots）：`FILES_SCANNED=215  TOKEN_VALUE_HITS=0  LEAK_SCAN_CLEAN=1  exit 0`。
+（三个数值 212/213/214/215 分别对应当次树的大小：212 是 v0.7.1 首次落盘时点，此后每轮新增脚本与文档都会
+让它变化，各自对应当时的落盘证据，不追溯改写。）
 文件数从 212 变 215，是这段时间新增的脚本与文档，不是扫描口径变化。
 
 负向对照（证明扫描器有牙）：向临时目录写入一个 UUID 形状的 token 指纹后
@@ -217,9 +219,9 @@ node audit/spikes/leak-scan.mjs "$S" lib docs locale cordis.patch.yml README.md 
 ## 7. 测试:源码行数比（C 的硬门槛 ≥1:1）
 
 ```
-find tests -name '*.mjs' -exec cat {} + | wc -l   → 14600
-find src -name '*.ts*' -exec cat {} + | wc -l     → 13422
-ratio                                              → 1.0878
+find tests -name '*.mjs' -exec cat {} + | wc -l   → 15224
+find src -name '*.ts*' -exec cat {} + | wc -l     → 13749
+ratio                                              → 1.1073
 ```
 
 ## 8. 已知限制与未验证（D 类）

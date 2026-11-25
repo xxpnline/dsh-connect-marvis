@@ -1,4 +1,4 @@
-# Gate design — what the seven gates prove, and what they cannot
+# Gate design — what the eight gates prove, and what they cannot
 
 This document exists because review round 5 asked a question worth answering in writing: *the gates
 keep getting bypassed, so what is the actual claim?* The honest answer has two halves — a precise
@@ -9,7 +9,7 @@ Nothing here is a promise that the gates are unbreakable. A gate that claims to 
 tree it can also be edited in is lying, and this project has already been burned four times by
 gates that verified their own input.
 
-## The seven gates
+## The eight gates
 
 `pnpm check` runs, in order:
 
@@ -21,13 +21,17 @@ gates that verified their own input.
 | 4 | `verify:coverage` | every approved module is reachable from a test | untested modules, stale exemptions |
 | 5 | `verify:surface` | export names in `scripts/approved-exports.mjs` vs the built modules | removed exports, backdoors |
 | 6 | `verify:tests` | **the bytes of every test file** (`scripts/approved-tests.mjs`) plus a real suite run | rewritten tests, filler inflation, hollowed bodies |
-| 7 | `verify:env` | every environment name read by `src/`+`lib/` against `scripts/approved-env-reads.mjs`; a behavioural diff of all 38 modules with and without a test-runner environment **and** with and without `--test-*` argv; and a runtime census that watches `process.env` through a proxy while every export and every prototype method runs | gating behaviour on `NODE_TEST_CONTEXT` & friends, computed `process.env[k]` lookups, environment enumeration, default-parameter aliases with runtime-assembled keys (round 6 B1, round 7 I9c) |
+| 7 | `verify:env` | the **shape of the source**: every environment read must spell its name at the read site (no computed keys, no enumeration, no runtime-assembled names), the `process` surface is a closed ten-name whitelist, and eleven identifier forms that exist only to discover or disguise an environment are banned; plus a behavioural diff of all 38 modules with and without a test-runner environment **and** with and without `--test-*` argv | gating behaviour on `NODE_TEST_CONTEXT` & friends, computed `process.env[k]` lookups, environment enumeration, default-parameter aliases with runtime-assembled keys (round 6 B1, round 7 I9c, round 8 B1/B2) |
+| 8 | `verify:fresh` | **the bytes of `lib/` against a fresh build of `src/`** — hashes the shipped tree, rebuilds, hashes again, and fails when the two disagree | a stale `lib/`: every gate above judges the bytes on disk, so a forgotten rebuild leaves seven greens over code that is not the code under review (round 8, reproducible-dimension finding) |
 
 Gate 6 was added in round 4 and reworked in round 5; it is the first one that executes behaviour. Gate 7
 was added in round 6 after a two-file bypass made gate 6's green meaningless: see "The residual" below.
-Both gates 6 and 7 execute behaviour: gate 6 by running the suite, gate 7 by importing every module
-under several environments and comparing what each export does, then by watching what the module
-actually reads while it runs.
+Gate 8 was added in round 8, when the reproducible dimension asked a question none of the other seven
+could answer: every one of them reads `lib/` as given, and nothing compared those bytes to `src/`.
+Gate 6 executes behaviour by running the suite. Gate 7 asks two different questions: does the source
+shape permit a disguised environment read at all, and does the module behave differently when a test
+runner is present. It used to ask a third question — what does the module read while it runs — and
+round 8 proved that question cannot be answered by a probe the module itself can fool.
 
 ## Why gate 6 now digests the test files
 
@@ -262,8 +266,8 @@ measuring the wrong thing. The matrix ran its gates with
 
 ## Self-test matrix
 
-`pnpm verify:gates` runs 24 attacks × 7 gates on throwaway copies (`GATE_SELFTEST_OK attacks=24
-gates=7`). It is wired into `pnpm check`, sized by `--jobs` / `GATE_SELFTEST_JOBS` (**default 2**,
+`pnpm verify:gates` runs 27 attacks × 8 gates on throwaway copies (`GATE_SELFTEST_OK attacks=27
+gates=8`). It is wired into `pnpm check`, sized by `--jobs` / `GATE_SELFTEST_JOBS` (**default 2**,
 which is where the throughput curve flattens: on this 16-core box one copy of the suite takes 175 s,
 two copies 235 s each, four copies 463 s each — so four copies buy nothing over two and make every
 copy twice as slow). Each gate has 900 s before the matrix gives up on it, which is more than twice
@@ -346,30 +350,51 @@ question the bypass was shaped to answer correctly. A default parameter is not a
 `= process.env` appears 29 times in `src/`, so this was not a clever attack, it was the obvious next
 one.
 
-### The census layer
+### The source-shape layer (round 9: the probe was abandoned, not patched)
 
-`scripts/probes/census-env.mjs` installs a `Proxy` over `process.env` (a data property, so it can be
-replaced) and then invokes **every export with nine argument samples** — including
-`["data:{\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}"]` so that a guard inside `parseSseLine`
-is actually reached — plus **every method on each export's prototype**, because a guard in
-`CloudClient.prototype.post` is unreachable by calling exports. Each read is attributed by stack
-frame: reads whose frames are in `node:` internals are the platform's (`os.tmpdir()` reads `TEMP`,
-and that is not the product reading `TEMP`); everything else is the product's. Anything unexplained
-counts as the product's, on the principle that silently ignoring what you cannot explain is the
-failure mode this whole round is about.
+Round 8 ended with nine attack trees, all green under the seven gates. Two of them did not attack the
+product at all: they attacked the **measuring instrument**.
 
-The same probe also runs the module under `--test-concurrency=0 --test-isolation=process`, which is
-how `node --test` launches children, giving the third behavioural sweep: a guard on `process.execArgv`
-needs no environment read at all, and only the argv axis can see it.
+* `util.types.isProxy(process.env)` lets a module detect the census and behave normally.
+* `process.report.getReport().environmentVariables` is a second, independent view of the environment.
+* `Object.getOwnPropertyDescriptor(process.env, key)` and `Object.hasOwn(process.env, key)` read the
+  environment without going through `get`/`has`/`ownKeys`.
+* `Error.prepareStackTrace` is a writable global: a module can make every one of its own frames look
+  like `node:internal/…`, and the attribution step then files every read it makes as platform noise.
 
-The honest limit remains, and it is narrower than before: the census sees what the sampled calls
-actually reach. A branch that only triggers on an argument value outside the nine samples is not
-covered. That is stated here rather than papered over — the previous version of this section said
-the same thing about no-argument calls, and round 7 is what that cost.
+Each is a one-line change in a module the census imports. There is no version of "install a proxy and
+watch" that survives a subject which runs first and can change the rules. So round 9 stopped trying to
+observe and started checking the **shape** of the code instead:
 
-The probe is also required to leave the machine alone: it runs both passes with `DSH_HOME` and
+* every environment read spells its name literally at the read site — `process.env.DSH_HOME`, or
+  `env.MARVIS_STATE_DIR` through an alias the gate resolves itself;
+* `process` is a closed whitelist of ten members (`env`, `argv`, `argv0`, `exitCode`, `kill`, `pid`,
+  `platform`, `stdin`, `stdout`, `stderr`);
+* eleven forms that exist only to discover or disguise an environment — `process.report`,
+  `process.execArgv`, `util.types`, `isProxy`, `prepareStackTrace`, `stackTraceLimit`,
+  `Reflect.ownKeys`, `Reflect.getOwnPropertyDescriptor`, `Object.hasOwn`, `node:test`,
+  `worker_threads` — are banned outright;
+* and the shapes the AST layer reads are cross-checked against the behavioural diff, which still runs
+  the 38 modules with and without a test-runner environment and with and without `--test-*` argv.
+
+This works for this codebase because the codebase already complies. Measured with the TypeScript
+parser, all forty `process.env` occurrences in `src/` are literal reads (23 destructuring defaults, 6
+parameter defaults, 5 member reads, 4 `??` right-hand sides, 2 arguments passed to a helper), and the
+dangerous-primitive baseline is zero for every banned identifier. The rule describes the code that is
+already there; it does not ask the product to change. If a future feature genuinely needs one of the
+banned forms, the allowlist is a reviewable file (`scripts/approved-env-reads.mjs`) and the argument
+has to be written down next to the name — which is the point.
+
+The honest limit is different from the one it replaces, and narrower: this gate proves the name is
+**spelled out**, not that it is a sound name, and it says nothing about what the code does with the
+value once it has it. A module can still read `DSH_HOME` and misuse it; no static rule fixes that. What
+the gate does guarantee is that there is no way to assemble a test-runner name at runtime and no way to
+ask for the environment through a side door — and unlike a proxy, a source rule cannot be detected by
+the code it inspects.
+
+The behavioural diff and its isolation survive unchanged: both passes run with `DSH_HOME` and
 `MARVIS_STATE_DIR` pointed into a temp dir and the gateway port set to 9. Round 6's first version did
-not, and one export (`pool.writePolicy`) wrote the user's real `~/.dsh/marvis/pool-policy.json`
-during the probe — eight matrix copies racing on that file produced a *false* difference report that
-looked exactly like a product dependency on the test runner. **A probe that measures by writing to
-the thing it measures is measuring itself.**
+not, and one export (`pool.writePolicy`) wrote the user's real `~/.dsh/marvis/pool-policy.json` during
+the probe — eight matrix copies racing on that file produced a *false* difference report that looked
+exactly like a product dependency on the test runner. **A probe that measures by writing to the thing
+it measures is measuring itself.**
