@@ -260,10 +260,17 @@ measuring the wrong thing. The matrix ran its gates with
 ## Self-test matrix
 
 `pnpm verify:gates` runs 21 attacks × 7 gates on throwaway copies (`GATE_SELFTEST_OK attacks=21
-gates=7`). It is wired into `pnpm check`, sized by `--jobs` / `GATE_SELFTEST_JOBS` (default 4). Gates
-run serially inside one copy — `build-test-shadow` and `verify-tests` both write `.v2-test/`, and
-`promote-lib` rewrites `lib/`, so concurrent gates in one tree would make the matrix flaky, and a
-flaky matrix proves nothing. Parallelism is across copies only, where the trees do not overlap.
+gates=7`). It is wired into `pnpm check`, sized by `--jobs` / `GATE_SELFTEST_JOBS` (**default 2**,
+which is where the throughput curve flattens: on this 16-core box one copy of the suite takes 175 s,
+two copies 235 s each, four copies 463 s each — so four copies buy nothing over two and make every
+copy twice as slow). Each gate has 900 s before the matrix gives up on it, which is more than twice
+the worst measured copy; a smaller number kills green copies and reports the kill as a failure.
+Those two numbers are measurements from this machine, not constants of the design — re-measure
+before changing the hardware, or the matrix will lie in the shape of "capacity".
+
+Gates run serially inside one copy — `build-test-shadow` and `verify-tests` both write `.v2-test/`,
+and `promote-lib` rewrites `lib/`, so concurrent gates in one tree would make the matrix flaky, and
+a flaky matrix proves nothing. Parallelism is across copies only, where the trees do not overlap.
 
 Attacks A–M cover rounds 3–4. N–P are round 5's three: rewrite-body-keep-names, lower-the-floor, and
 redirect-the-shims. Q–R are round 6's two: forge `manifest.out` into a legal wave directory and
