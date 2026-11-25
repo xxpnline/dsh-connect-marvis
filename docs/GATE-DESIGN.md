@@ -23,8 +23,10 @@ gates that verified their own input.
 | 6 | `verify:tests` | **the bytes of every test file** (`scripts/approved-tests.mjs`) plus a real suite run | rewritten tests, filler inflation, hollowed bodies |
 | 7 | `verify:env` | every environment name read by `src/`+`lib/` against `scripts/approved-env-reads.mjs`, **plus a behavioural diff of all 38 modules with and without a test-runner environment** | gating behaviour on `NODE_TEST_CONTEXT` & friends, computed `process.env[k]` lookups, environment enumeration (round 6, B1) |
 
-Gate 6 was added in round 4 and reworked in round 5; it is the only one that executes behaviour. Gate 7
+Gate 6 was added in round 4 and reworked in round 5; it is the first one that executes behaviour. Gate 7
 was added in round 6 after a two-file bypass made gate 6's green meaningless: see "The residual" below.
+Both gates 6 and 7 execute behaviour: gate 6 by running the suite, gate 7 by importing every module
+twice under different environments and comparing what each export does.
 
 ## Why gate 6 now digests the test files
 
@@ -94,7 +96,7 @@ silenced gate becomes visible. That is also why `verify:gates` is part of `pnpm 
 
 ## Six real defects the gate work exposed
 
-None of these was found by reading the code. All three were found because the matrix went red for a
+None of these was found by reading the code. All six were found because the matrix went red for a
 reason nobody could see, and chasing *that* turned out to be worth more than the matrix itself.
 
 ### 1. A contended Windows lock was reported as an error
@@ -224,7 +226,7 @@ sees `someone-else`, and leaves it alone.
 All six defects sat behind a **red baseline with no message**, or behind a green one that was
 measuring the wrong thing. The matrix ran its gates with
 `stdio: 'ignore'`, so a failure surfaced as `BASELINE_NOT_GREEN for "K mark a module deferred":
-[0,0,0,0,0,1]` — a position, not a cause. Three lessons went into the code:
+[0,0,0,0,0,1]` — a position, not a cause. Five lessons went into the code:
 
 1. **A gate that fails silently is not evidence.** Every gate now pipes its output; failures are
    copied to `.dsh-tmp/gate-attack-logs/` before the throwaway tree is deleted, and
