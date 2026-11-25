@@ -510,14 +510,17 @@ const dir = tmpDir()
 
 test("A155 concurrent adds serialize and keep unique labels", async () => {
 const dir = tmpDir()
-  const store = new AccountStore({ home: dir, env: {} })
+  // The invariant is "ten adds all land", not "in five seconds". Under an oversubscribed box a
+  // 5 s deadline fired after 39 s of wall clock and failed a correct implementation.
+  const store = new AccountStore({ home: dir, env: {}, lockTimeoutMs: 120000 })
   await Promise.all(Array.from({ length: 10 }, (_, i) => store.add({ label: 'a' + i, host: '127.0.0.1', port: 1, token: 't' })))
   assert.equal(store.list().length, 10)
 })
 
 test("A156 concurrent markError on the same account keeps the last error", async () => {
 const dir = tmpDir()
-  const store = new AccountStore({ home: dir, env: {} })
+  // Same reasoning as A155: the assertion is about which error survives, not about latency.
+  const store = new AccountStore({ home: dir, env: {}, lockTimeoutMs: 120000 })
   const a = await store.add({ label: 'a', host: '127.0.0.1', port: 1, token: 't' })
   await Promise.all([store.markError(a.id, { code: 'A' }), store.markError(a.id, { code: 'B' })])
   assert.ok(['A', 'B'].includes(readState(store.file, {}).accounts[0].lastError.code))
