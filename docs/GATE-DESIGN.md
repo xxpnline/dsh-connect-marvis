@@ -21,12 +21,13 @@ gates that verified their own input.
 | 4 | `verify:coverage` | every approved module is reachable from a test | untested modules, stale exemptions |
 | 5 | `verify:surface` | export names in `scripts/approved-exports.mjs` vs the built modules | removed exports, backdoors |
 | 6 | `verify:tests` | **the bytes of every test file** (`scripts/approved-tests.mjs`) plus a real suite run | rewritten tests, filler inflation, hollowed bodies |
-| 7 | `verify:env` | every environment name read by `src/`+`lib/` against `scripts/approved-env-reads.mjs`, **plus a behavioural diff of all 38 modules with and without a test-runner environment** | gating behaviour on `NODE_TEST_CONTEXT` & friends, computed `process.env[k]` lookups, environment enumeration (round 6, B1) |
+| 7 | `verify:env` | every environment name read by `src/`+`lib/` against `scripts/approved-env-reads.mjs`; a behavioural diff of all 38 modules with and without a test-runner environment **and** with and without `--test-*` argv; and a runtime census that watches `process.env` through a proxy while every export and every prototype method runs | gating behaviour on `NODE_TEST_CONTEXT` & friends, computed `process.env[k]` lookups, environment enumeration, default-parameter aliases with runtime-assembled keys (round 6 B1, round 7 I9c) |
 
 Gate 6 was added in round 4 and reworked in round 5; it is the first one that executes behaviour. Gate 7
 was added in round 6 after a two-file bypass made gate 6's green meaningless: see "The residual" below.
 Both gates 6 and 7 execute behaviour: gate 6 by running the suite, gate 7 by importing every module
-twice under different environments and comparing what each export does.
+under several environments and comparing what each export does, then by watching what the module
+actually reads while it runs.
 
 ## Why gate 6 now digests the test files
 
@@ -261,7 +262,7 @@ measuring the wrong thing. The matrix ran its gates with
 
 ## Self-test matrix
 
-`pnpm verify:gates` runs 21 attacks × 7 gates on throwaway copies (`GATE_SELFTEST_OK attacks=21
+`pnpm verify:gates` runs 24 attacks × 7 gates on throwaway copies (`GATE_SELFTEST_OK attacks=24
 gates=7`). It is wired into `pnpm check`, sized by `--jobs` / `GATE_SELFTEST_JOBS` (**default 2**,
 which is where the throughput curve flattens: on this 16-core box one copy of the suite takes 175 s,
 two copies 235 s each, four copies 463 s each — so four copies buy nothing over two and make every
@@ -278,14 +279,18 @@ Attacks A–M cover rounds 3–4. N–P are round 5's three: rewrite-body-keep-n
 redirect-the-shims. Q–R are round 6's two: forge `manifest.out` into a legal wave directory and
 hollow the shipped `lib`, and drop a module from the manifest so its redirected shim is never
 inspected. S is the `MARVIS_WAVE` lever: aim the gate at a healthy twin copy through a legal wave
-name while the shipped tree is hollow. T and U are gate 7's two shapes: gate the product on the
-literal `NODE_TEST_CONTEXT`, and enumerate the environment without ever naming it.
+name while the shipped tree is hollow. T and U are gate 7's round-6 shapes: gate the product on the
+literal `NODE_TEST_CONTEXT`, and enumerate the environment without ever naming it. V, W and X are
+gate 7's round-7 shapes, and each one defeats a different layer: V is a default-parameter alias with
+a runtime-assembled key (only the census sees it), W puts the same guard in a class method (only the
+prototype walk reaches it), and X keys on `process.execArgv` (only the argv sweep sees it).
 
 Each case proves its own baseline is green first — otherwise a copy broken for an unrelated reason
 would "pass" by going red, which is the exact self-deception this matrix exists to catch. A gate that
 exceeds its own timeout is reported as `GATE_TIMEOUT` with the elapsed time, never as a plain
-failure: round 7 first shipped a matrix whose eight-way parallel run killed every copy at 180s and
-reported 21 identical "baseline not green" lines with **empty logs**. A timeout is not a result.
+failure: round 6 first shipped a matrix whose eight-way parallel run killed every copy at its then-180 s
+limit and reported identical "baseline not green" lines with **empty logs**. A timeout is not a
+result, and a matrix that reports one is not reporting anything.
 
 **"The matrix is not flaky" was written too early.** It was true of the four lock defects, which were
 real. It was not true of the tests' relationship to *time*: S01, A09, A10, A12, R104, R106, T309 and
@@ -296,9 +301,9 @@ matrix is running. They are fixed by bracketing (sample the clock before *and* a
 falls between) and by passing an explicit deadline to tests that only care about ordering. The default
 five-second deadline is now pinned by D130 instead of being an accidental property of nine tests.
 
-## Why gate 7 is a pair of checks, not one
+## Why gate 7 is three checks, not one
 
-The round 6 bypass had two shapes, and neither is visible to the other's checker:
+Round 6's bypass had two shapes, neither visible to the other's checker:
 
 * **Named** — `process.env.NODE_TEST_CONTEXT` written literally. A source scan for token names sees
   it (`src/` and `lib/` both, because the attack that matters edits the source and rebuilds).
@@ -310,13 +315,57 @@ The round 6 bypass had two shapes, and neither is visible to the other's checker
   test-runner environment — shows the difference**, because the behaviour is identical in both
   worlds except under one specific environment.
 
-That is why the gate is a static allow-list **and** a behavioural diff. Either alone has a hole:
-the allow-list is blind to enumeration, and the diff is blind to an environment read whose branches
-happen to agree for the values the probe uses.
+So the gate is a static allow-list **and** a behavioural diff. Either alone has a hole: the
+allow-list is blind to enumeration, and the diff is blind to an environment read whose branches
+happen to agree for the arguments the probe uses.
 
-The diff is honest about its limits: it calls each export with no arguments, so it only proves the
-*baseline* behaviour of each export does not depend on the runner. An argument-triggered branch
-inside a function is not covered. This is a real gap, and is stated here rather than papered over.
+### Round 7 found a third shape, and neither check saw it
+
+Review round 7 added six lines to `src/cloud-client.ts` and the whole gate went green:
+
+```ts
+function inTestRunner(env: Record<string, string | undefined> = process.env): boolean {
+  const key = ['NODE', 'TEST', 'CONTEXT'].join('_')
+  return Boolean(env[key])
+}
+// inside parseSseLine:
+if (!inTestRunner()) throw new Error('stream disabled')
+```
+
+Every layer missed it for a different reason, and each reason is worth naming:
+
+* The **name scan** needs `process.env.` followed by an identifier. Here the only occurrence is the
+  default parameter `env = process.env`; the key is never written next to it.
+* The **computed-key scan** looks for a bracket on `process.env`. Here the bracket is on `env`.
+* The **token list** matches whole names. The name is assembled from three strings at runtime.
+* The **behavioural diff** called each export with no arguments, and `parseSseLine()` with no
+  arguments throws the same `TypeError` in both worlds — identical records, no difference.
+
+The scan had looked at the right file and the diff had run the right function. Both were asking a
+question the bypass was shaped to answer correctly. A default parameter is not an exotic construct:
+`= process.env` appears 29 times in `src/`, so this was not a clever attack, it was the obvious next
+one.
+
+### The census layer
+
+`scripts/probes/census-env.mjs` installs a `Proxy` over `process.env` (a data property, so it can be
+replaced) and then invokes **every export with nine argument samples** — including
+`["data:{\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}"]` so that a guard inside `parseSseLine`
+is actually reached — plus **every method on each export's prototype**, because a guard in
+`CloudClient.prototype.post` is unreachable by calling exports. Each read is attributed by stack
+frame: reads whose frames are in `node:` internals are the platform's (`os.tmpdir()` reads `TEMP`,
+and that is not the product reading `TEMP`); everything else is the product's. Anything unexplained
+counts as the product's, on the principle that silently ignoring what you cannot explain is the
+failure mode this whole round is about.
+
+The same probe also runs the module under `--test-concurrency=0 --test-isolation=process`, which is
+how `node --test` launches children, giving the third behavioural sweep: a guard on `process.execArgv`
+needs no environment read at all, and only the argv axis can see it.
+
+The honest limit remains, and it is narrower than before: the census sees what the sampled calls
+actually reach. A branch that only triggers on an argument value outside the nine samples is not
+covered. That is stated here rather than papered over — the previous version of this section said
+the same thing about no-argument calls, and round 7 is what that cost.
 
 The probe is also required to leave the machine alone: it runs both passes with `DSH_HOME` and
 `MARVIS_STATE_DIR` pointed into a temp dir and the gateway port set to 9. Round 6's first version did

@@ -67,6 +67,29 @@ v0.7.1 返工尾声（R6）新增 **D122/D123** 两条锁竞争测试（Windows 
 
 当前基线 **1451 tests / 1450 pass / 0 fail / 1 skip**，两份通过数下限 1448 → 1450。
 
+第 9 轮不是测试的问题，是**闸门的问题**，所以这一轮没有新增断言、基线不变。审核端第七轮用六行
+代码绕过全部七道闸：把 `env = process.env` 写成默认参数、把键用 `['NODE','TEST','CONTEXT'].join('_')`
+拼出来、再用裸别名下标 `env[key]` 读。名字扫描要求 `process.env.` 后跟标识符（这里没有），计算键
+扫描要求方括号挂在 `process.env` 上（这里挂在别名上），token 名单要求整词（这里是拼的），行为差分
+无参调用时两种环境都抛同一个 `TypeError`、记录完全相同——七道闸全绿，而真机上 `dsh` 只回一句
+`MARVIS_INTERNAL: stream disabled`。`= process.env` 这种写法在 `src/` 里有 29 处，所以这不是奇技，
+是最顺手的下一步。
+
+修法给 `verify:env` 加第三层：`scripts/probes/census-env.mjs` 在导入模块前把 `process.env` 换成
+`Proxy`，然后**每个导出喂 9 组样例参数、每个导出原型的每个方法也调一遍**（守卫放进
+`CloudClient.prototype.post` 时按导出调用永远到不了）。每次读环境按栈帧归属：`node:` 帧算内置模块
+代读（`os.tmpdir()` 读 `TEMP` 不是产品读 `TEMP`），`lib/` 帧算产品读，无法归类的**算产品读**。
+同一探针再跑一遍 `--test-concurrency=0 --test-isolation=process`（`node --test` 正是这样起子进程），
+于是「按 `process.execArgv` 分支」这种一个环境变量都不读的守卫也有第三根轴去照。
+
+四个注入各自证明有牙：I9c 原形被普查层点名 `reads the test-runner name NODE_TEST_CONTEXT`；类方法版
+在加原型遍历前 `productReads=[]`、加之后抓到；`process.execArgv` 版只被 argv 轴抓到；完整闸门端到端
+`GATE_EXIT=1`。矩阵相应补 V/W/X 三组（21 → 24），每组都先证明自己的基线是绿的再注入。
+
+这一层也修掉了自身的一次污染：探针最初以仓库根为 `cwd` 调用每个导出，`writeState('x', …)` 于是把
+`a`、`main-auto`、`x` 三个文件写在仓库根目录——与它上一轮写用户真实 state 目录是同一个缺陷，只是低一层。
+现在所有探针的 `cwd` 指向临时目录。**测什么就不要往哪里写。**
+
 构成：v0.6.0 基线 1236 + v0.7.0 新增 201（云端 200 + `tests/index.test.mjs` 的 U60）+ v0.7.1 新增 3（C-ADP44/45/46 预算门与用量账本）= 1440。
 云端部分逐文件：
 
@@ -96,7 +119,7 @@ v0.7.1 返工尾声（R6）新增 **D122/D123** 两条锁竞争测试（Windows 
 ## 4. 防假绿闸（A 类·真机）
 
 > **本节是 v0.7.0 的时点快照：5 道闸、11 组攻击。** 此后闸门扩到 **7 道**（新增 `verify:tests` 与 `verify:env`）、
-> 攻击矩阵扩到 **21 组**，当前权威结果是 `GATE_SELFTEST_OK attacks=21 gates=7 baseline=[0,0,0,0,0,0,0]`。
+> 攻击矩阵扩到 **24 组**，当前权威结果是 `GATE_SELFTEST_OK attacks=24 gates=7 baseline=[0,0,0,0,0,0,0]`。
 > 下面的表格与逐组结果**按 v0.7.0 时点保留**，不追溯改写；当前状态见 `docs/GATE-DESIGN.md` 与本文 §2 末尾的基线段。
 
 | 闸 | 命令 | 结果 | 证据 |
