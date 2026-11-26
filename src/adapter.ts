@@ -205,11 +205,11 @@ export class MarvisAdapter {
   }
 
   async listModels(provider: string) {
-    return listModels(this.config, this.locale).map((model) => ({ provider, ...model }))
+    return listModels(this.config, this.locale, { home: this.home, env: this.deps.env ?? process.env }).map((model) => ({ provider, ...model }))
   }
 
   async resolveModel(provider: string, model: string) {
-    return resolveModel(provider, model, this.config as AdapterConfig, this.locale)
+    return resolveModel(provider, model, this.config as AdapterConfig, this.locale, { home: this.home, env: this.deps.env ?? process.env })
   }
 
   async prepareCall(provider: string, model: string, _signal?: AbortSignal) {

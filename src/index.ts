@@ -107,7 +107,7 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
 
     track(
       ctx.llm.registerModelDiscovery(SETTINGS_NAMESPACE, async () =>
-        listModels(config, locale).map((model) => ({
+        listModels(config, locale, { home }).map((model) => ({
           id: model.id,
           name: model.name,
           ...(model.description ? { description: model.description } : {}),

@@ -38,6 +38,12 @@ interface ModelConfig {
   customModels?: CustomModel[]
 }
 
+/** Where the persisted catalogue lives. Must match the scope `refreshModelCatalog` wrote with. */
+interface CatalogScope {
+  home?: string
+  env?: Record<string, string | undefined>
+}
+
 /** `config` is a compatibility placeholder only — `describeProvider` never reads it. */
 interface DescribeProviderOptions {
   config?: ModelConfig
@@ -320,7 +326,7 @@ export function defaultModel(locale: Locale = 'en'): { id: string; name: string;
   }
 }
 
-export function listModels(config: ModelConfig = {}, locale: Locale = 'en'): Array<{ id: string; name: string; description: string }> {
+export function listModels(config: ModelConfig = {}, locale: Locale = 'en', scope: CatalogScope = {}): Array<{ id: string; name: string; description: string }> {
   const custom = Array.isArray(config.customModels) ? config.customModels : []
   const models = [defaultModel(locale)]
   const seen = new Set<string>([DEFAULT_MODEL_ID])
@@ -334,7 +340,9 @@ export function listModels(config: ModelConfig = {}, locale: Locale = 'en'): Arr
   }
   // G3: layer in the immediately-persisted discovered catalog. The read is best-effort;
   // a missing or corrupt file must never affect the default/custom behavior.
-  const cached = readCachedCatalog()
+  // The scope matters: a refresh into an explicit home is invisible to a bare read, which
+  // resolves the state directory from the ambient environment instead.
+  const cached = readCachedCatalog(scope)
   if (cached) {
     for (const entry of cached.models) {
       if (!entry.id || seen.has(entry.id)) continue
@@ -361,9 +369,9 @@ export function describeProvider({ config = {}, home, locale = 'en', accountStor
   }
 }
 
-export function resolveModel(provider: string, model: string, config: ModelConfig = {}, locale: Locale = 'en') {
+export function resolveModel(provider: string, model: string, config: ModelConfig = {}, locale: Locale = 'en', scope: CatalogScope = {}) {
   const id = model || DEFAULT_MODEL_ID
-  const known = listModels(config, locale).find((entry) => entry.id === id)
+  const known = listModels(config, locale, scope).find((entry) => entry.id === id)
   return {
     provider,
     id,

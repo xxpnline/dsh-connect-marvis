@@ -32,7 +32,7 @@ node lib/bin.js doctor [--json] [--lang zh|en]
 node lib/bin.js wallet [--json] [--fresh]
 node lib/bin.js models [--json]
 node lib/bin.js login  [--json]
-node lib/bin.js accounts list|add|use|remove|test|refresh
+node lib/bin.js accounts list|add|use|remove|test|refresh|export
 node lib/bin.js stats [--json] [--days 7]
 node lib/bin.js daily [--json]
 node lib/bin.js version

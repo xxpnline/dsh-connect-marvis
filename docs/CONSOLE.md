@@ -35,7 +35,7 @@ tab 列表是 `client.js` 的 `TABS`（当前 :1471），中文标题在 `COPY`�
 | `diagnostics` | 诊断 | `report` 五段：连接、状态、限流、预算、错误 | diagnostics |
 
 - **overview**（`OverviewTab`，:957）：`balance` 显示 `wallet.avail` 与 `remainingPct` 进度条；`today` 是 `budget.usedTokens`，提示里给 `remainingTokens` 与 `over`；`days` 是 `estimatedDaysLeft`，`observedDays < 2` 时 hint 只显示"观测不足 (n/2)"；`rate` 是 `limiter.today429`；`model` 显示 `selection.model`。
-- **accounts**（`AccountsTab`，:1088）分三段。账号池：每行 checkbox、label、active/benched 徽章、`lastOkAt` 相对时间、余额进度条、`tokenMasked`、`lastError.code`，按钮是切换（仅非 active）/测试/刷新额度/移除；顶部有全选、全不选、批量测试（`{refs}`）、重新探测。导入导出：默认导出的按钮（`includeTokens:false`）、红色"含 token"按钮、merge/replace 下拉、文件选择后 `FileReader` 读 JSON 并 POST。活动记录：`activity.items` 每条渲染 `kind`、时间、`label`/`passed/tested`/`+added`/`code`/`reason`。空池时只显示 `addViaCli` 的 CLI 命令与"重新探测"。
+- **accounts**（`AccountsTab`，:1088）分三段。账号池：每行 checkbox、label、active/benched 徽章、`lastOkAt` 相对时间、余额进度条、`tokenMasked`、`lastError.code`，按钮是切换（仅非 active）/测试/刷新额度/移除；顶部有全选、全不选、批量测试（`{refs}`）、重新探测。导入导出：导出按钮（`includeTokens:false`，永远只给掩码）、merge/replace 下拉、文件选择后 `FileReader` 读 JSON 并 POST。**含 token 的导出已从 UI 移除**（C-A09 裁决）：需要明文备份时走 CLI `dsh-connect-marvis accounts export --include-tokens --out <file>`，文件以 0600 写入。活动记录：`activity.items` 每条渲染 `kind`、时间、`label`/`passed/tested`/`+added`/`code`/`reason`。空池时只显示 `addViaCli` 的 CLI 命令与"重新探测"。
 - **models**（`ModelsTab`，:1344）：`models[]` 的 name、默认徽章、id、最大上下文、最大输出，附"上限是保护值，不是实测窗口"，以及"推理强度：Marvis 未提供"。
 - **capabilities**（`CapabilitiesTab`，:1371）：`gateway.lanes` 每条一个 Section，标题 `${lane.lane} · ${lane.actions.length}`；末尾 `absent` 只渲染 `id` 与 `note`。
 - **diagnostics**（`DiagnosticsTab`，:1403）：只读 `payload.report`：`gateway` 的 host/port/reachable/agentReady/authSource/maskedToken、`version`/`stateDir`/`models.length`、`limiter`、`budget`、`errors[]` 与 `checkedAt`。
@@ -87,7 +87,7 @@ tab 列表是 `client.js` 的 `TABS`（当前 :1471），中文标题在 `COPY`�
 - `account-use`/`account-remove` 的 `ref` 为空直接 `CODES.CONFIG`，所以是 400；ref 找不到是 200 `MARVIS_NO_ACCOUNT`。`force` 只原样传给 `store.remove(ref, { force: body.force === true })`。
 - `account-test` 成功时 `store.markOk`、失败时 `store.markError`，然后仍返 200：失败形状是 `{ok:false,error,action,account,agentReady:false}`——失败是数据，不是 HTTP 错误。
 - `accounts-test-batch` 的 `ok` 是 `passed > 0`：一条通过就 `ok:true`，全部失败才 `ok:false`，但 HTTP 仍是 200。
-- `accounts-export` 的 `payload` 形如 `{format:"dsh-connect-marvis/accounts", version:1, exportedAt, activeLabel, accounts:[{label,host,port,tokenSource,lastOkAt,lastError,wallet, tokenMasked}]}`；`includeTokens:true` 时把 `tokenMasked` 换成明文 `token`。这个开关只应给用户自己导出备份。
+- `accounts-export` 的 `payload` 形如 `{format:"dsh-connect-marvis/accounts", version:1, exportedAt, activeLabel, accounts:[{label,host,port,tokenSource,lastOkAt,lastError,wallet, tokenMasked}]}`。**HTTP 上 `includeTokens:true` 一律 400 `MARVIS_CONFIG`**（C-A09）：明文 token 只经 CLI 的 `--out` 落到用户指定的文件。
 - `accounts-import` 缺 `payload`，或 `payload.accounts` 为空，都是 400 `MARVIS_CONFIG`（`accounts.js` 的 `importAll` 会抛 CONFIG）；`mode` 非 merge/replace 也 400。
 - `accounts-redetect` 不接收字段，直接调用 `detectMachineAccount`，返回 `found`/`created`/`label`/`accountId`/`identity`，`ok` 等于 `found === true`。
 
@@ -199,5 +199,5 @@ curl -s -o /dev/null -w '%{http_code}\n' -m 5 "$B/?token=deadbeef"              
 
 1. `capabilities` 的 `coverage`（verified 31/observed 2/total 33/byRisk）与 `absent[].evidence` 只出现在 payload 里，`CapabilitiesTab` 不渲染；`diagnostics` 的 `checks`（10 条）与 `summary` 计数也不渲染（本次 `{ok:9,warn:1,fail:0}`，随状态变）。
 2. 能力页 intro 显示 7（分组数），不是 33（action 总数）。
-3. `accounts-export` 的 `includeTokens:true` 会把明文 token 写进响应体，并被 `client.js:1528-1538` 的 Blob 存成 `marvis-accounts-<日期>.json`；默认 `false` 只给 `tokenMasked`。
+3. `accounts-export` 在 HTTP 上恒为掩码（`includeTokens:true` 直接 400）。明文导出走 CLI 的 `--out`，由 `bin.js` 以 0600 写文件并只在 stdout 打印路径。
 4. `maskAccount` 保留前 8 位；同一台机器上 8 位已经够区分账号，但足以和日志里的前缀对上号，不是可逆泄露。

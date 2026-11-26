@@ -15,7 +15,15 @@ import { CODES, MarvisError } from './errors.js'
 import { findBeaconAddon } from './cloud-credentials.js'
 import type { BeaconAddon, CloudCredentials } from './cloud-credentials.js'
 
-/** Beacon app key hard-coded by the Marvis client (CLOUD-FACTS §3). */
+/**
+ * Beacon app key, hard-coded by the Marvis client (CLOUD-FACTS §3).
+ *
+ * Provenance: a client-identity constant like `REFRESH_ACCESS_KEY` in `cloud-refresh.ts`, not
+ * a user credential. It selects the Beacon application the client registers with; the ticket
+ * it mints is what carries authority, and that ticket is derived from the cookie uskey.
+ * It is 16 characters, so no scanner rule covers it — the comment is the evidence, and the
+ * day it changes upstream this is where to say so.
+ */
 export const BEACON_APP_KEY = '0WIN06Y06DKV1IUQ'
 
 /** Login type as the Beacon SDK expects it: QQ=1, WX=2. */

@@ -315,12 +315,41 @@ function checkEntrypointsExist(pkg) {
 // out because a scanner with no allowlist gets switched off within a week.
 // value -> why it is not a secret. Every entry is a deliberate exception, written down
 // because an allowlist nobody can explain is one that gets deleted in a hurry.
-export const SECRET_ALLOWED = new Map([
-  ['fpzkeTlcGLVP37qiOWd29MyaOqaJYxMi', 'upstream protocol signing constant, published in the MIT Marvis-proxy-public repo'],
-  ['258EAFA5-E914-47DA-95CA-C5AB0DC85B11', 'RFC 6455 WebSocket accept-key magic string, not a credential'],
-  ['mv_TESTONLYtokenvalue000000000', 'test sentinel printed in TEST-REPORT, deliberately fake'],
-  ['c0ffee00-1234-4abc-8def-0123456789ab', 'fake UUID injected as the leak-scan negative control'],
-])
+/**
+ * Values the scan must not report, each scoped to the files that legitimately hold it.
+ *
+ * Round 9 found the previous shape: a plain value -> reason Map, so any of these constants
+ * copied into any scanned file passed silently. A value is only benign *where it is expected*;
+ * the same 32 characters in `src/cloud-client.ts` would be a real leak. Hence file patterns.
+ */
+export const SECRET_ALLOWED = [
+  {
+    value: 'fpzkeTlcGLVP37qiOWd29MyaOqaJYxMi',
+    why: 'upstream protocol signing constant, published in the MIT Marvis-proxy-public repo',
+    files: [/^src\/cloud-refresh\.ts$/, /^lib\/cloud-refresh\.(js|d\.ts)$/, /^docs\//, /^scripts\/release-check\.mjs$/],
+  },
+  {
+    value: '258EAFA5-E914-47DA-95CA-C5AB0DC85B11',
+    why: 'RFC 6455 WebSocket accept-key magic string, not a credential',
+    files: [/^scripts\/(release-check|sim-scenario)\.mjs$/],
+  },
+  {
+    value: 'mv_TESTONLYtokenvalue000000000',
+    why: 'test sentinel printed in TEST-REPORT, deliberately fake',
+    files: [/^docs\//, /^scripts\/release-check\.mjs$/],
+  },
+  {
+    value: 'c0ffee00-1234-4abc-8def-0123456789ab',
+    why: 'fake UUID injected as the leak-scan negative control',
+    files: [/^docs\//, /^scripts\/release-check\.mjs$/],
+  },
+]
+
+/** True when this exact value is allowed in this exact file (not anywhere). */
+export function secretAllowedIn(value, relPath) {
+  const posix = String(relPath).replace(/\\/g, '/')
+  return SECRET_ALLOWED.some((entry) => entry.value === value && entry.files.some((re) => re.test(posix)))
+}
 
 export const SECRET_RULES = [
   { name: 'marvis-rest-accesskey', pattern: /fpzkeTlcGLVP37qiOWd29MyaOqaJYxMi/g },
@@ -331,6 +360,13 @@ export const SECRET_RULES = [
   // Measured before adding: 0 hits on the clean tree, and it does catch the 36-char negative control.
   { name: 'alnum-36', pattern: /\b[A-Za-z0-9]{36}\b/g },
   { name: 'uuid', pattern: /\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/g },
+  // Round 9: `base62-32-to-40` requires lower+upper+digit in one token, so a hex,
+  // all-lowercase or all-uppercase credential of the same width was invisible. Widths were
+  // measured on the clean tree before these were added: exact-32 hits 0, while 40 and 64 are
+  // full of published digests (27 and 73 hits). So the rules stop at 32 — a scanner that
+  // fires on every sha256 in the docs is a scanner people learn to ignore.
+  { name: 'hex-32', pattern: /\b(?=[0-9a-fA-F]*[0-9])(?=[0-9a-fA-F]*[a-fA-F])[0-9a-fA-F]{32}\b/g },
+  { name: 'alnum-32-single-case', pattern: /\b(?=[a-z0-9]{32}\b)(?=[a-z0-9]*[0-9])[a-z0-9]{32}\b|\b(?=[A-Z0-9]{32}\b)(?=[A-Z0-9]*[0-9])[A-Z0-9]{32}\b/g },
 ]
 
 /** Files the scan may read: what ships plus what is reviewed. Not node_modules.
@@ -362,12 +398,13 @@ export function secretHitsIn(roots) {
       scanned += 1
       let text
       try { text = readFileSync(file, "utf8") } catch { continue }
+      const relPath = relative(ROOT, file) || file
       for (const rule of SECRET_RULES) {
         rule.pattern.lastIndex = 0
         for (const match of text.matchAll(rule.pattern)) {
           const value = match[0]
-          if (SECRET_ALLOWED.has(value)) continue
-          hits.push({ file: relative(ROOT, file) || file, rule: rule.name })
+          if (secretAllowedIn(value, relPath)) continue
+          hits.push({ file: relPath, rule: rule.name })
         }
       }
     }
@@ -381,7 +418,7 @@ function checkSecrets() {
     const shown = hits.slice(0, 6).map((hit) => `${hit.file}: ${hit.rule}`).join(", ")
     throw new Error(`${hits.length} secret-shaped string(s): ${shown}`)
   }
-  return `files=${scanned} allowed=${SECRET_ALLOWED.size}`
+  return `files=${scanned} allowed=${SECRET_ALLOWED.length}`
 }
 function finish() {
   const total = passed + failed

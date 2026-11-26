@@ -89,7 +89,7 @@
 - `activity.limit`：缺省 50；有限正数才接受，最终 `min(floor(limit), 200)`；≤0 或 NaN 回落 50（`lib/web-routes.js:393-403`）。
 - POST body 上限 **262144 bytes**（256 KiB），超出 400 CONFIG；非法 JSON 400；`ref` 经 `sanitizeParam`：仅 `[A-Za-z0-9._:-]`，最长 64，空串视为缺省。
 - `account-remove.force` 只有 `body.force === true` 才生效；字符串 `"true"` 不算。
-- `accounts-export.includeTokens` 只有 `body.includeTokens === true` 才生效。
+- `accounts-export.includeTokens` **在 HTTP 上恒为 400 `MARVIS_CONFIG`**（C-A08 / C-A09 裁决：明文 token 只能经 CLI 的 `--out` 落到文件）。此条取代了 v2 早期的"`body.includeTokens === true` 才生效"。
 - `accounts-import.mode` 只有 `"replace"` 才算 replace，其它一律 merge。
 
 ### C-R08 响应头、缓存戳与结尾换行 [FROZEN]

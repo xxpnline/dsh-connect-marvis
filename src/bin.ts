@@ -5,9 +5,9 @@
  * Exit codes: 0 success, 1 runtime failure (unreachable/auth/quota/gateway), 2 bad usage.
  * `--json` is stable machine output; `--lang zh|en` overrides locale detection.
  */
-import { chmodSync, renameSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
+import { chmodSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { normalizeConfig } from './config.js'
 import type { MarvisConfig } from './config.js'
@@ -280,7 +280,7 @@ export async function main(argv: string[] = process.argv.slice(2), io: CliIo = {
         if (args[1] !== undefined) {
           throw new MarvisError(CODES.CONFIG, { detail: `models subcommand must be refresh (got ${args[1]})` })
         }
-        const models = listModels(config, locale)
+        const models = listModels(config, locale, { home, env })
         if (json) out(`${JSON.stringify({ ok: true, default: DEFAULT_MODEL_ID, models })}\n`)
         else out(models.map((m) => `${m.id}\t${m.name}`).join('\n') + '\n')
         return 0
@@ -404,7 +404,7 @@ export async function main(argv: string[] = process.argv.slice(2), io: CliIo = {
           out(`${t(locale, 'usageHint')}\n`)
           return 0
         }
-        const report = await doctorReport({ config, home, locale })
+        const report = await doctorReport({ config, home, locale, env })
         if (json) out(`${JSON.stringify(report)}\n`)
         else {
           out(`${report.ok ? t(locale, 'doctorOk') : t(locale, 'doctorFailed')}\n`)
@@ -557,12 +557,23 @@ export async function runAccounts({ subcommand, ref, flags, config, home, env, l
       if (flags.out) {
         // Stage then rename. A pre-existing symlink at the target is replaced rather than followed,
         // and the final path never exists holding loose permissions even for an instant.
+        //
+        // R9e: the rename needs a cleanup path. If it throws (target on a different volume, a
+        // directory in the way, a permission change between write and rename) the staging file is
+        // a plaintext token dump with a guessable name. Failing closed on that is not optional.
         const target = resolve(flags.out)
-        const staging = `${target}.tmp-${process.pid}`
+        const parent = realpathSync(dirname(target))
+        const finalPath = join(parent, basename(target))
+        const staging = `${finalPath}.tmp-${process.pid}`
         writeFileSync(staging, text, { mode: 0o600 })
         try { chmodSync(staging, 0o600) } catch { /* best effort on Windows */ }
-        renameSync(staging, target)
-        out(`EXPORTED ${target}\n`)
+        try {
+          renameSync(staging, finalPath)
+        } catch (error) {
+          try { unlinkSync(staging) } catch { /* the rename already failed; report the original */ }
+          throw error
+        }
+        out(`EXPORTED ${finalPath}\n`)
       } else {
         out(`${text}\n`)
       }
@@ -604,7 +615,7 @@ export async function runAccounts({ subcommand, ref, flags, config, home, env, l
     }
     default:
       throw new MarvisError(CODES.CONFIG, {
-        detail: `accounts subcommand must be list|add|use|remove|test|refresh (got ${subcommand ?? '<none>'})`,
+        detail: `accounts subcommand must be list|add|use|remove|test|refresh|export (got ${subcommand ?? '<none>'})`,
       })
   }
 }
@@ -653,8 +664,9 @@ export interface DoctorReport {
   errors: Array<DshFailure & { where?: string }>
 }
 
-export async function doctorReport({ config, home, locale }: { config: MarvisConfig; home: string; locale: Locale }): Promise<DoctorReport> {
-  const models = listModels(config, locale)
+export async function doctorReport({ config, home, locale, env = process.env }: { config: MarvisConfig; home: string; locale: Locale; env?: NodeJS.ProcessEnv }): Promise<DoctorReport> {
+  // `doctor` prints the catalogue, so it must read the same directory the refresh writes.
+  const models = listModels(config, locale, { home, env })
   const stateRoot = config.stateDir || resolveStateDir({ home })
   const report: DoctorReport = {
     ok: false,

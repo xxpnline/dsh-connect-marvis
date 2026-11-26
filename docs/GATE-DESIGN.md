@@ -268,7 +268,7 @@ measuring the wrong thing. The matrix ran its gates with
 ## Self-test matrix
 
 `pnpm verify:gates` runs 28 attacks × 9 gates on throwaway copies (`GATE_SELFTEST_OK attacks=28
-gates=8`). It is wired into `pnpm check`, sized by `--jobs` / `GATE_SELFTEST_JOBS` (**default 2**,
+gates=9`). It is wired into `pnpm check`, sized by `--jobs` / `GATE_SELFTEST_JOBS` (**default 2**,
 which is where the throughput curve flattens: on this 16-core box one copy of the suite takes 175 s,
 two copies 235 s each, four copies 463 s each — so four copies buy nothing over two and make every
 copy twice as slow). Each gate has 900 s before the matrix gives up on it, which is more than twice
