@@ -54,6 +54,7 @@ export const APPROVED_RUNTIME_MODULES = Object.freeze([
   'web-routes-console',
   'web-routes-util',
   'web-routes-views',
+  'web-routes-summary',
   'web-routes',
   // --- v0.7.0 cloud provider (7) ---
   'cloud-credentials',
@@ -88,6 +89,7 @@ export const INDIRECTLY_TESTED_MODULES = Object.freeze([
   { name: 'web-routes-console', via: 'web-routes' },
   { name: 'web-routes-util', via: 'web-routes' },
   { name: 'web-routes-views', via: 'web-routes' },
+  { name: 'web-routes-summary', via: 'web-routes' },
 ])
 
 /**

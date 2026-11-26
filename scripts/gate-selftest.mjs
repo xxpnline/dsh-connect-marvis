@@ -19,7 +19,7 @@
 // Exit 0 only when every attack is caught by its expected gate AND the clean baseline is green.
 import { readFileSync, writeFileSync, rmSync, mkdirSync, cpSync, existsSync, symlinkSync, readdirSync, renameSync } from 'node:fs'
 import { spawn } from 'node:child_process'
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import ts from 'typescript'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -31,6 +31,9 @@ const GATES = [
   ['promote-lib', ['scripts/promote-lib.mjs', '--from', 'lib']],
   ['verify-test-coverage', ['scripts/verify-test-reachability.mjs']],
   ['verify-export-surface', ['scripts/verify-export-surface.mjs']],
+  // Gate 9 is the line budget the plan wrote for `src/client/**` and `src/web-routes*.ts`. It
+  // existed only as prose for nine rounds, which is why `web-routes.ts` shipped at 629 lines.
+  ['verify-structure', ['scripts/verify-structure.mjs', '--quiet']],
   // The sixth gate runs the suite. Review round 4 (D1/D2) showed why the five metadata gates
   // were not enough: they all read declarations, so an attacker who edits every declaration
   // consistently stays green while the actual behaviour is gone. This one executes the tests
@@ -871,6 +874,17 @@ attacks.push({
       'export function shouldRefresh() { return false }',
       'export function parseRefreshResponse() { return {} }',
     ].join('\n') + '\n')
+  },
+})
+
+attacks.push({
+  name: 'AC R9 pad a file in the capped scope past 500 lines',
+  expect: ['verify-structure'],
+  apply(dir) {
+    const target = join(dir, 'src', 'web-routes-views.ts')
+    const original = readFileSync(target, 'utf8')
+    const padding = Array.from({ length: 400 }, (_, i) => '// padding ' + i).join('\n')
+    writeFileSync(target, original + '\n' + padding + '\n')
   },
 })
 

@@ -1,4 +1,4 @@
-# Gate design — what the eight gates prove, and what they cannot
+# Gate design — what the nine gates prove, and what they cannot
 
 This document exists because review round 5 asked a question worth answering in writing: *the gates
 keep getting bypassed, so what is the actual claim?* The honest answer has two halves — a precise
@@ -9,7 +9,7 @@ Nothing here is a promise that the gates are unbreakable. A gate that claims to 
 tree it can also be edited in is lying, and this project has already been burned four times by
 gates that verified their own input.
 
-## The eight gates
+## The nine gates
 
 `pnpm check` runs, in order:
 
@@ -23,6 +23,7 @@ gates that verified their own input.
 | 6 | `verify:tests` | **the bytes of every test file** (`scripts/approved-tests.mjs`) plus a real suite run | rewritten tests, filler inflation, hollowed bodies |
 | 7 | `verify:env` | the **shape of the source**: every environment read must spell its name at the read site (no computed keys, no enumeration, no runtime-assembled names), the `process` surface is a closed ten-name whitelist, and eleven identifier forms that exist only to discover or disguise an environment are banned; plus a behavioural diff of all 38 modules with and without a test-runner environment **and** with and without `--test-*` argv | gating behaviour on `NODE_TEST_CONTEXT` & friends, computed `process.env[k]` lookups, environment enumeration, default-parameter aliases with runtime-assembled keys (round 6 B1, round 7 I9c, round 8 B1/B2) |
 | 8 | `verify:fresh` | **the bytes of `lib/` against a fresh build of `src/`** — hashes the shipped tree, rebuilds, hashes again, and fails when the two disagree | a stale `lib/`: every gate above judges the bytes on disk, so a forgotten rebuild leaves seven greens over code that is not the code under review (round 8, reproducible-dimension finding) |
+| 9 | `verify:struct` | **the line budget the plan wrote for `src/client/**` and `src/web-routes*.ts`** — 500 lines per file, one line over is red | a rule that existed only as prose: `grep -rn T-STRUCT` over the code matched nothing, so `web-routes.ts` shipped through nine review rounds at 629 lines while every gate stayed green (round 9, maintainability-dimension finding) |
 
 Gate 6 was added in round 4 and reworked in round 5; it is the first one that executes behaviour. Gate 7
 was added in round 6 after a two-file bypass made gate 6's green meaningless: see "The residual" below.
@@ -266,7 +267,7 @@ measuring the wrong thing. The matrix ran its gates with
 
 ## Self-test matrix
 
-`pnpm verify:gates` runs 27 attacks × 8 gates on throwaway copies (`GATE_SELFTEST_OK attacks=27
+`pnpm verify:gates` runs 28 attacks × 9 gates on throwaway copies (`GATE_SELFTEST_OK attacks=28
 gates=8`). It is wired into `pnpm check`, sized by `--jobs` / `GATE_SELFTEST_JOBS` (**default 2**,
 which is where the throughput curve flattens: on this 16-core box one copy of the suite takes 175 s,
 two copies 235 s each, four copies 463 s each — so four copies buy nothing over two and make every
