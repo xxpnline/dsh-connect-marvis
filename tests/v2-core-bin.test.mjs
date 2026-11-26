@@ -172,3 +172,76 @@ test('B-CA10 accounts export --out writes the file instead of stdout', async () 
   assert.equal(Array.isArray(written.accounts), true);
   rmSync(dir, { recursive: true, force: true });
 });
+test('B232 main models refresh without an access key fails closed', async () => {
+const dir = tmpDir('binmrefresh-');
+let out = '';
+const code = await main(['models', 'refresh', '--json'], { stdout: (s) => { out += s; }, env: { DSH_HOME: dir } });
+const j = JSON.parse(out);
+assert.equal(code, 1, 'a refresh with no key must exit 1, not pretend to succeed');
+assert.equal(j.ok, false);
+assert.equal(j.reason, 'no_access_key');
+assert.equal(j.count, 0);
+rmSync(dir, { recursive: true, force: true });
+});
+test('B233 main models refresh reports an unreachable backend instead of pretending', async () => {
+const dir = tmpDir('binmwrite-');
+let out = '';
+try {
+  const code = await main(['models', 'refresh', '--json'], { stdout: (s) => { out += s; }, env: { DSH_HOME: dir, MARVIS_ACCESS_KEY: 'test-key' } });
+  const j = JSON.parse(out);
+  assert.equal(code, 1);
+  assert.equal(j.ok, false);
+  assert.equal(j.reason, 'unreachable', 'a real fetch with no server must be reported, not swallowed');
+} finally { rmSync(dir, { recursive: true, force: true }); }
+});
+test('B234 main models rejects an unknown subcommand', async () => {
+let err = '';
+assert.equal(await main(['models', 'nonsense', '--json'], { stderr: (s) => { err += s; }, env: {} }), 2);
+assert.equal(JSON.parse(err).code, 'MARVIS_CONFIG');
+});
+test('B235 main stats reaches the summary path and reports a source', async () => {
+const dir = tmpDir('binstats-');
+let out = '';
+try {
+  // Seed one account so the command gets past credential resolution and actually runs the
+  // collection path. The gateway is absent, so the wallet/logs probes must degrade into
+  // `problems` rather than abort the whole command.
+  await main(['accounts', 'add', '--label', 'seed', '--host', '127.0.0.1', '--token-stdin'], {
+    env: { DSH_HOME: dir },
+    stdout: () => {},
+    stderr: () => {},
+    readStdin: () => 'seed-token-for-stats-0000000000\n',
+  });
+  const code = await main(['stats', '--json', '--days', '7'], { stdout: (s) => { out += s; }, stderr: () => {}, env: { DSH_HOME: dir }, readStdin: () => '' });
+  const j = JSON.parse(out);
+  assert.ok(code === 0 || code === 1, 'stats reports failures through the envelope, not a crash');
+  assert.equal(j.provider, 'marvis');
+  assert.ok(['local', 'gateway', 'mixed', 'none'].includes(j.source), 'unexpected source ' + j.source);
+  assert.equal(j.window.days, 7);
+  assert.ok(Array.isArray(j.problems));
+  assert.ok(j.problems.length >= 1, 'an unreachable gateway must be reported, not hidden');
+} finally { rmSync(dir, { recursive: true, force: true }); }
+});
+test('B236 main daily writes one snapshot per day and refuses to call it a check-in', async () => {
+const dir = tmpDir('bindaily-');
+let out = '';
+try {
+  await main(['accounts', 'add', '--label', 'seed', '--host', '127.0.0.1', '--token-stdin'], {
+    env: { DSH_HOME: dir },
+    stdout: () => {},
+    stderr: () => {},
+    readStdin: () => 'seed-token-for-daily-0000000000\n',
+  });
+  const first = await main(['daily', '--json'], { stdout: (s) => { out += s; }, stderr: () => {}, env: { DSH_HOME: dir }, readStdin: () => '' });
+  const j1 = JSON.parse(out);
+  assert.equal(first, 0);
+  assert.equal(j1.created, true, 'the first run of the day must create the snapshot');
+  assert.equal(j1.checkin.supported, false, 'Marvis has no check-in endpoint; the field must say so');
+  out = '';
+  const second = await main(['daily', '--json'], { stdout: (s) => { out += s; }, stderr: () => {}, env: { DSH_HOME: dir }, readStdin: () => '' });
+  const j2 = JSON.parse(out);
+  assert.equal(second, 0);
+  assert.equal(j2.created, false, 'a second run of the same day must not rewrite history');
+  assert.equal(j2.path, j1.path);
+} finally { rmSync(dir, { recursive: true, force: true }); }
+});

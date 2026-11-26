@@ -86,7 +86,7 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'v2-core-activity.test.mjs', sha256: '491115442124e59f79f8d46f09a9f4d5e92af6afeda2df01789cc2e3f06239ce' },
   { name: 'v2-core-adapter-helpers.test.mjs', sha256: 'd1294a8213b2de2c77354064cc6a920d5513d5737ef6b1852dfa853da8a46d0a' },
   { name: 'v2-core-adapter.test.mjs', sha256: 'd7d9cb0bff6d17a824520299d2e61c51a6757f3b5792e7b19ce0182e9c23c964' },
-  { name: 'v2-core-bin.test.mjs', sha256: 'f186e78678258c3bc7743d00e299d15bf95489a2c32e1a763e558193dc1c7210' },
+  { name: 'v2-core-bin.test.mjs', sha256: '6c44ee3b142165280861842a568fb8d8720cd524f94f94d48f5d8a46d70929b3' },
   { name: 'v2-core-budget.test.mjs', sha256: 'ceff42b09e7e1f7e0b02c4e052d10d9ec951aa3589e6f8cf4d826183625eed72' },
   { name: 'v2-core-capabilities.test.mjs', sha256: 'e0c7fbdabd2fed0c42a226eeaaf67cbc06958f47a0929749106f422dc488985c' },
   { name: 'v2-core-cdp.test.mjs', sha256: '61da622c7a40aa25e7c480de949d2b5cc2901ae1d40c52f73b7e19ab9afa21d8' },
@@ -124,7 +124,7 @@ export const APPROVED_TEST_FILES = Object.freeze([
  * and a one-sided edit is red. Neither copy is privileged — the PAIR is the anchor, which is why
  * the failure message says "the two copies disagree" rather than "you edited the wrong file".
  */
-export const ANCHOR_MIN_PASS = 1456
+export const ANCHOR_MIN_PASS = 1461
 
 /** Second anchor for the minimum test-file count. See `ANCHOR_MIN_PASS`. */
 export const ANCHOR_MIN_TEST_FILES = 59
