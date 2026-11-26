@@ -16,7 +16,7 @@ function tmpDir(prefix = 'marvis-v2-') {
 const NOW = Date.parse('2026-11-24T04:00:00.000Z')
 const ISO_NOW = new Date(NOW).toISOString()
 
-import { CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, DEFAULT_MODEL_ID, defaultModel, describeProvider, listModels, resolveModel } from '../.v2-test/targets/models.js'
+import { CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, DEFAULT_MODEL_ID, defaultModel, describeProvider, listModels, readCachedCatalog, refreshModelCatalog, resolveModel } from '../.v2-test/targets/models.js'
 import { AccountStore } from '../.v2-test/targets/accounts.js'
 
 test('Y100 model constants match the gateway limits', () => {
@@ -89,6 +89,78 @@ test('Y112 describeProvider falls back when the store throws', () => {
 test('Y113 describeProvider localizes the base text', () => {
   const home = tmpDir()
   assert.equal(describeProvider({ home, locale: 'zh-CN', accountStore: new AccountStore({ home }) }), '本机 Marvis gateway：省心组合 + 积分额度')
+})
+
+// ---- G5 success path + the G3 scope hole, added in round 9 ----
+function catalogResponse(modelId, name) {
+  return {
+    ok: true,
+    status: 200,
+    async text() {
+      return JSON.stringify({ code: 0, providers: [{ provider: 'marvis', plans: [{ enable: 1, models: [{ model_id: modelId, name }] }] }] })
+    },
+  }
+}
+test('Y114 refreshModelCatalog persists a catalogue that a scoped reader can see', async () => {
+  const home = tmpDir('marvis-refresh-')
+  const calls = []
+  const result = await refreshModelCatalog({
+    home,
+    accessKey: 'test-access-key',
+    timeoutMs: 500,
+    cookieReader: async () => 'openid=abc; accessToken=def',
+    fetchImpl: async (url, init) => { calls.push({ url, headers: init.headers }); return catalogResponse('main-auto', 'Main Auto') },
+  })
+  assert.equal(result.ok, true, 'a well-formed response must succeed: ' + String(result.reason))
+  assert.equal(result.count, 1)
+  assert.equal(calls.length, 1)
+  assert.ok(String(calls[0].url).includes('marvis_list_custom_llm_provider'), 'the documented endpoint is used')
+  assert.ok(calls[0].headers['Ual-Access-Signature'], 'the request is signed, not anonymous')
+  // G3: no draft stage. A reader resolving the same root must see it immediately.
+  const scoped = listModels({}, 'en', { home }).map((m) => m.id)
+  assert.ok(scoped.includes('custom:main-auto'), 'the refreshed model is visible without an apply step: ' + scoped.join(','))
+  assert.equal(resolveModel('marvis', 'custom:main-auto', {}, 'en', { home }).name, 'Main Auto')
+})
+test('Y115 the catalogue scope decides which state directory is read', async () => {
+  // This is the hole the same review found: before the scope was threaded through, a refresh
+  // into an explicit home was invisible to every reader, because the read resolved the state
+  // directory from the ambient environment. A refresh that nobody can read is not a refresh.
+  const home = tmpDir('marvis-refresh-scope-')
+  const other = tmpDir('marvis-refresh-other-')
+  const wrote = await refreshModelCatalog({
+    home,
+    accessKey: 'k',
+    timeoutMs: 500,
+    cookieReader: async () => 'openid=a; accessToken=b',
+    fetchImpl: async () => catalogResponse('split-brain', 'Split Brain'),
+  })
+  assert.equal(wrote.ok, true)
+  assert.ok(listModels({}, 'en', { home }).some((m) => m.id === 'custom:split-brain'), 'the home it was written to must see it')
+  assert.ok(!listModels({}, 'en', { home: other }).some((m) => m.id === 'custom:split-brain'), 'a different home must not')
+  assert.equal(readCachedCatalog({ home: other }), undefined)
+})
+test('Y116 a failed refresh leaves an existing catalogue untouched', async () => {
+  const home = tmpDir('marvis-refresh-keep-')
+  const ok = await refreshModelCatalog({
+    home,
+    accessKey: 'k',
+    timeoutMs: 500,
+    cookieReader: async () => 'openid=a; accessToken=b',
+    fetchImpl: async () => catalogResponse('keep-me', 'Keep'),
+  })
+  assert.equal(ok.ok, true)
+  const before = listModels({}, 'en', { home }).map((m) => m.id)
+  assert.ok(before.includes('custom:keep-me'))
+  const failed = await refreshModelCatalog({
+    home,
+    accessKey: 'k',
+    timeoutMs: 500,
+    cookieReader: async () => 'openid=a; accessToken=b',
+    fetchImpl: async () => { throw new Error('network down') },
+  })
+  assert.equal(failed.ok, false)
+  assert.equal(failed.reason, 'unreachable')
+  assert.deepEqual(listModels({}, 'en', { home }).map((m) => m.id), before, 'a failed refresh must not destroy the previous catalogue')
 })
 
 // ---- end of generated suite ----

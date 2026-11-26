@@ -42,9 +42,11 @@
   能力表 `capabilities ok` PASS，`totalActions=33 / lanes=7`，两次读取稳定。
 - 落盘：`stateDir()/models.json`，单次原子写（tmp+fsync+rename），无草稿、无 apply。
   新进程/新读取无需重新发现即可命中。
-- **安全修正**：Marvis REST accessKey 不再硬编码进产品代码；`refreshModelCatalog()`
-  只接受 `options.accessKey` 或 `MARVIS_ACCESS_KEY` 环境变量，未设则返回
-  `{ok:false,reason:'no_access_key'}`（不触网、不写盘）。证据脚本在运行时从历史
+- **安全说明**：`refreshModelCatalog()` 只接受 `options.accessKey` 或 `MARVIS_ACCESS_KEY`
+  环境变量，未设则返回 `{ok:false,reason:'no_access_key'}`（不触网、不写盘）。
+  另有一个**协议签名常量** `REFRESH_ACCESS_KEY` 硬编码在 `src/cloud-refresh.ts:30`（详见该行
+  上方 provenance 注释：出自 MIT 许可的 `yy158358/Marvis-proxy-public`，是客户端身份常量，
+  不是用户秘密，且可被 `MARVIS_REFRESH_ACCESS_KEY` 覆盖）。证据脚本在运行时从历史
   probe 文件把 AK 读入内存，不打印、不写入落盘目录；断言落盘 JSON 不含
   accesstoken / AK / openid。
 

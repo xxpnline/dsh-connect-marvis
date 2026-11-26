@@ -216,7 +216,11 @@ try {
   const j = JSON.parse(out);
   assert.ok(code === 0 || code === 1, 'stats reports failures through the envelope, not a crash');
   assert.equal(j.provider, 'marvis');
-  assert.ok(['local', 'gateway', 'mixed', 'none'].includes(j.source), 'unexpected source ' + j.source);
+  // The real domain is the one src/usage.ts:428-432 produces, not the words 'local'/'gateway'.
+  assert.ok(['usage_logs', 'wallet_delta', 'none'].includes(j.source), 'unexpected source ' + j.source);
+  // This scenario has an unreachable gateway and no cached wallet, so it must be the degenerate
+  // branch: if the implementation ever started claiming 'usage_logs' here, that is a lie.
+  assert.equal(j.source, 'none', 'no gateway and no wallet means there is no source of truth');
   assert.equal(j.window.days, 7);
   assert.ok(Array.isArray(j.problems));
   assert.ok(j.problems.length >= 1, 'an unreachable gateway must be reported, not hidden');

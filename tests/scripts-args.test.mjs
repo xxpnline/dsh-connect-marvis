@@ -66,6 +66,36 @@ test('R9-N1 the secret scanner fires on a 36-character token and on mv_ tokens',
   )
 })
 
+test('R9-N2 the secret scanner catches the shapes the mixed-case rule cannot see', async () => {
+  const { secretHitsIn } = await import('../scripts/release-check.mjs')
+  // Measured before the rules were widened: all three of these were NO_HIT on the real scanner.
+  withSecretFixtures(
+    {
+      'hex.ts': 'const k = "9f2c4a7b1e6d8c3a5b0f9e2d4c7a1b8e"\n',
+      'lower.ts': 'const k = "abcdefghijklmnopqrstuvwx12345678"\n',
+      'upper.ts': 'const k = "ABCDEFGHIJKLMNOPQRSTUVWX12345678"\n',
+    },
+    (dir) => {
+      const { hits } = secretHitsIn([dir])
+      const rules = new Set(hits.map((hit) => hit.rule))
+      assert.equal(rules.has('hex-32'), true, 'a 32-char hex credential must be reported')
+      assert.equal(rules.has('alnum-32-single-case'), true, 'single-case 32-char tokens must be reported')
+    },
+  )
+})
+
+test('R9-N3 an allow-listed constant is allowed only in the files that name it', async () => {
+  const { secretHitsIn } = await import('../scripts/release-check.mjs')
+  // The old allowance was a value -> reason Map, so this same constant passed anywhere.
+  withSecretFixtures(
+    { 'copied.ts': 'const k = "fpzkeTlcGLVP37qiOWd29MyaOqaJYxMi"\n' },
+    (dir) => {
+      const { hits } = secretHitsIn([dir])
+      assert.equal(hits.length > 0, true, 'the signing constant outside its own file must be reported')
+      assert.equal(hits.every((hit) => hit.file.endsWith('copied.ts')), true)
+    },
+  )
+})
 test('R9-N1 importing release-check does not run the gate', () => {
   // A module that runs its checks on import cannot be tested, and a gate nobody can
   // test is the failure this project keeps writing about. Prove the main guard holds.

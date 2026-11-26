@@ -25,7 +25,7 @@
 import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import { CODES } from './errors.js'
+import { CODES, messageFor } from './errors.js'
 import { readState, stateDir, writeState } from './state-store.js'
 
 export const POOL_POLICY_FILE = 'pool-policy.json'
@@ -180,7 +180,12 @@ export function describeCandidates(accounts: AccountRow[], now: number) {
       benchedUntil: benched ? benchedUntil : null,
       benchedReason: benched ? (lastError?.code ?? null) : null,
       lastOkAt: account.lastOkAt ?? null,
-      lastError: account.lastError ?? null,
+      // The stored message is gateway text. The accounts view rebuilds it from our code table
+      // (`web-routes-views.ts`); the pool view used to echo it. Same rule everywhere: send the
+      // code, and a message we generated ourselves.
+      lastError: lastError
+        ? { code: lastError.code ?? 'MARVIS_UNKNOWN', message: messageFor(String(lastError.code ?? 'MARVIS_UNKNOWN')), at: lastError.at ?? null }
+        : null,
       wallet: account.wallet ?? null,
     }
   })

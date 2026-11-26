@@ -46,6 +46,10 @@ export const APPROVED_ENV_READS = Object.freeze([
   { name: 'MARVIS_LOCALE', why: 'selects the message catalogue; never changes behaviour' },
   { name: 'MARVIS_CLOUD_ENABLED', why: 'turns the second provider on for a profile' },
   { name: 'MARVIS_REFRESH_ACCESS_KEY', why: 'overrides the upstream protocol signing constant if it rotates' },
+  {
+    name: 'MARVIS_ACCESS_KEY',
+    why: 'the REST key that models refresh needs; documented in README.md:130 and docs/CAPABILITIES.md:45, read once at src/models.ts:235 as options.env?.MARVIS_ACCESS_KEY (the optional chain is why gate 7 could not see it for two rounds)',
+  },
 ])
 
 /**

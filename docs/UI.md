@@ -227,7 +227,7 @@ UI_BROWSER_PASS 7/7
 | 勾选 / 全选 / 全不选 | `marvis-pick-<id>` / `marvis-select-all` / `marvis-select-none` | 纯前端选择态 |
 | 批量测试勾选的账号 | `marvis-batch-test` | `POST /marvis/accounts-test-batch` |
 | 重新检测本机登录 | `marvis-redetect` | `POST /marvis/accounts-redetect`（读 cookie → 池里有就复用，没有就新增，幂等） |
-| 导出（默认掩码 / 含 token） | `marvis-export` / `marvis-export-tokens` | `POST /marvis/accounts-export`，返回 JSON 并由浏览器直接下载 |
+| 导出（仅掩码） | `marvis-export` | `POST /marvis/accounts-export`，返回 JSON 并由浏览器直接下载（含 token 的导出已按 C-A09 改为 CLI-only） |
 | 导入（merge / replace） | `marvis-import-mode` / `marvis-import-file` | `POST /marvis/accounts-import` |
 | 活动记录 | `marvis-activity` | `GET /marvis/activity?limit=20`，来源 `<stateDir>/activity.jsonl` |
 

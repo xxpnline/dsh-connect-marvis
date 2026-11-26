@@ -2,7 +2,12 @@
 
 `dsh-connect-marvis` can keep more than one local Marvis gateway credential and rotate between
 them when a login stops working. Accounts are **local endpoints only** (`127.0.0.1` / `localhost`);
-the plugin never proxies a token off-box and never reads Marvis cookies or its credential store.
+the plugin never proxies a token off-box.
+
+本文件的"账号"指 **gateway** 凭据。v0.7 起的 `marvis-cloud` provider 是另一条路径：它只读
+客户端 cookie 库（`DatabaseSync{readOnly:true}`；被独占锁挡住时复制到临时目录、读完即删），
+从中取 accessToken/openid/guid 去直连上游。两条路径互不 fallback，见
+`docs/CAPABILITIES-v0.7.md`。
 
 ## Where the data lives
 

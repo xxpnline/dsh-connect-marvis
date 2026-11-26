@@ -77,7 +77,9 @@ const ts = (await import(pathToFileURL(join(ROOT, 'node_modules', 'typescript', 
 //
 // Text, not AST, on purpose. A name reaching a helper as a string (`readFlag('VITEST')`) is still a
 // mention of the token, and a substring test catches it without having to follow the call.
-const envReadPattern = /(?:\bprocess\.env|\benv)\.([A-Za-z_][A-Za-z0-9_]*)/g
+// The `\??` matters: `options.env?.NAME` is an ordinary way to read the environment, and the first
+// version of this pattern required a bare dot, so optional-chained reads were invisible here.
+const envReadPattern = /(?:\bprocess\.env|\benv)\??\.([A-Za-z_][A-Za-z0-9_]*)/g
 const offenders = []
 const unapproved = new Set()
 
@@ -95,9 +97,7 @@ for (const file of files) {
   }
 }
 
-if (unapproved.size > 0) {
-  offenders.push(`reads environment name(s) that are not approved: ${[...unapproved].sort().join(', ')}`)
-}
+// Reported once, after the AST pass below has also contributed names.
 
 // ---- 2. shape: a closed `process` surface, literal keys, no name-assembling primitives ----
 //
@@ -177,6 +177,14 @@ for (const file of moduleFiles) {
     if (ts.isElementAccessExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'process') {
       offenders.push(`${rel}:${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1} indexes process with a computed key`)
     }
+    // `env.NAME`, `process.env.NAME`, and their optional-chained forms `env?.NAME`.
+    // A property read is the most direct way to read a name; checking it in the AST pass means a
+    // receiver renamed by an alias is still caught, which the text pass alone cannot promise.
+    if (ts.isPropertyAccessExpression(node) && isEnvish(node.expression) && ts.isIdentifier(node.name)) {
+      if (!allowed.has(node.name.text)) {
+        unapproved.add(`${node.name.text} (${rel}:${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1})`)
+      }
+    }
     // `env[key]`, `process.env[key]`
     if (ts.isElementAccessExpression(node) && isEnvish(node.expression)) {
       offenders.push(`${rel}:${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1} reads the environment with a computed key`)
@@ -225,6 +233,10 @@ for (const file of moduleFiles) {
     ts.forEachChild(node, visit)
   }
   visit(sf)
+}
+
+if (unapproved.size > 0) {
+  offenders.push(`reads environment name(s) that are not approved: ${[...unapproved].sort().join(', ')}`)
 }
 
 if (offenders.length > 0) {

@@ -68,7 +68,9 @@ const quiet = process.argv.includes('--quiet')
  * the round-9 tests for the C-A09 export resolution and the secret scanner's own rules (1456),
  * and finally the entry-point tests the coverage review asked for: `models refresh` was a real
  * function with no caller and `stats`/`daily` had no end-to-end test, so both got product
- * entry points pinned by five tests (1461).
+ * entry points pinned by five tests (1461), and then the round-9 secret-scanner tests that
+ * pin the widened rules and the file-scoped allow-list (1463); Y114-Y116 add the G5 success path
+ * and the catalogue-scope regression (1466).
  *
  * The intermediate values 1444, 1445 and 1448 appear in earlier drafts of this comment but were
  * never committed as constants: those tests were written between commits. `git log -S` on the two
@@ -76,7 +78,7 @@ const quiet = process.argv.includes('--quiet')
  * pass — add tests instead. It must equal `ANCHOR_MIN_PASS` in `scripts/approved-tests.mjs`; the
  * pair is the anchor.
  */
-const APPROVED_MIN_PASS = 1461
+const APPROVED_MIN_PASS = 1466
 
 /** Minimum number of test FILES. Must equal `ANCHOR_MIN_TEST_FILES`. */
 const APPROVED_MIN_TEST_FILES = 59

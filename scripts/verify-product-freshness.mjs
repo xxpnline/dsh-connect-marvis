@@ -10,13 +10,22 @@
  *
  *   node scripts/verify-product-freshness.mjs [--quiet]
  *
- * Method: hash the current `lib/*.js`, run the same build the release uses, hash again, compare.
+ * Method: hash the current `lib/*.js` (the committed product), run the same build the release uses,
+ * hash again, compare. `pnpm check` runs this gate **before** any other build for the same
+ * reason: a check that starts by repairing what it measures can only ever pass.
  * A mismatch means `lib/` was stale relative to `src/` at the moment this gate ran. The build has
  * already replaced it by then, so the tree is repaired on the way out — the gate fails the run so
  * the staleness cannot pass unnoticed, and the next run is clean because the bytes now match.
  *
  * What it does not prove: that the emitted bytes are *correct*, or that `src/` was not edited
  * after the build in a way that changes nothing. It proves the two trees correspond.
+ *
+ * Why `lib/*.d.ts` is deliberately out of scope: measured over five builds from one unchanged
+ * `src/`, `lib/*.js` produced one hash set while `lib/*.d.ts` produced two — `lib/index.d.ts`
+ * flips the emitted union order of the locale type (`"zh-CN" | "en"` vs `"en" | "zh-CN"`).
+ * Hashing it would fail a correct tree at random. The .d.ts risk it was meant to cover (build
+ * residue carrying constants) is handled by the secret scanner, which scans `lib/` including
+ * type declarations.
  */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -61,11 +70,15 @@ try {
 
 const after = hashesOfLib()
 const changed = []
-for (const [name, hash] of after) {
-  if (before.get(name) !== hash) changed.push(name)
+// Compare what was already there: a committed file must come out of a build byte-identical.
+for (const [name, hash] of before) {
+  const fresh = after.get(name)
+  if (fresh === undefined) changed.push(`${name} (vanished)`)
+  else if (fresh !== hash) changed.push(name)
 }
-for (const name of before.keys()) {
-  if (!after.has(name)) changed.push(`${name} (vanished)`)
+// A file that appeared is staleness: src grew a module and the committed lib/ lags behind.
+for (const name of after.keys()) {
+  if (!before.has(name)) changed.push(`${name} (new)`)
 }
 
 if (changed.length > 0) {

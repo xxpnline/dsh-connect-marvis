@@ -60,7 +60,7 @@
     "verify:surface": "node scripts/verify-export-surface.mjs",
     "verify:tests": "node scripts/verify-tests.mjs",
     "verify:gates": "node scripts/gate-selftest.mjs",
-    "check": "pnpm build && pnpm verify:fresh && pnpm typecheck && pnpm verify:map && pnpm verify:coverage && pnpm verify:surface && pnpm verify:struct && pnpm verify:tests && pnpm verify:env && pnpm check:release && pnpm verify:gates",
+    "check": "pnpm verify:fresh && pnpm typecheck && pnpm verify:map && pnpm verify:coverage && pnpm verify:surface && pnpm verify:struct && pnpm verify:tests && pnpm verify:env && pnpm check:release && pnpm verify:gates",
     "verify:env": "node scripts/verify-env-independence.mjs",
     "check:release": "node scripts/release-check.mjs",
     "verify:fresh": "node scripts/verify-product-freshness.mjs",

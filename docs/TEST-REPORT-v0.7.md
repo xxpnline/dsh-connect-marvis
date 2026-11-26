@@ -65,7 +65,7 @@ v0.7.1 返工尾声（R6）新增 **D122/D123** 两条锁竞争测试（Windows 
 新增 **D131**（活着的持有者永不被回收）与 **D132**（释放不删他人的锁），两处变异验证均被抓住。
 修后同一探针 6 轮 20 并发全部 `input=20/20`、单轮从 38.4 秒降到 0.6 秒。
 
-当前基线 **1457 tests / 1456 pass / 0 fail / 1 skip**，两份通过数下限 1456。
+当前基线 **1467 tests / 1466 pass / 0 fail / 1 skip**，两份通过数下限 1466。
 
 第九轮（`0f3bae5`/`7d8e98c` 之后）新增四条，都是把"闸门自己有没有牙"变成可执行断言：`B-CA09`/`B-CA10`
 钉住 C-A09 的裁决（无 `--out` 的明文导出必须 exit 2，带 `--out` 只写文件），`B-CA11` 钉住导出的
@@ -96,6 +96,23 @@ staging+rename（旧文件被替换、不留临时文件），`C-CRD25` 钉住�
 这一层也修掉了自身的一次污染：探针最初以仓库根为 `cwd` 调用每个导出，`writeState('x', …)` 于是把
 `a`、`main-auto`、`x` 三个文件写在仓库根目录——与它上一轮写用户真实 state 目录是同一个缺陷，只是低一层。
 现在所有探针的 `cwd` 指向临时目录。**测什么就不要往哪里写。**
+
+第十轮（R9e）把上一轮留下的三处"闸门自己不够硬"补齐：密钥扫描器原来只认大小写混合的
+32–40 位串，32 位纯 hex、全小写、全大写一律漏（实测 `lower32`/`upper32`/`hex32`/`hex40`/
+`lower40` 全 NO_HIT）；白名单原来是"按值全局放行"，同一个常量被复制到任何 `src/` 文件都不报警。
+现在按宽度实测选规则（32 位命中 0 次，40 位 27 次、64 位 73 次全是文档里的摘要——一个见谁都喊的
+扫描器等于没有扫描器），白名单改成"按值 + 限定文件"，并新增 `R9-N2`/`R9-N3` 两条自测钉住。
+同时把 `verify:fresh` 移到 `pnpm check` 的第一位：它自己会 build，若 build 先跑，这道闸永远
+只能看见"已修好"的树，而它存在的理由恰恰是抓"提交的 lib 落后于 src"。阴性对照实测：把
+`src/wallet.ts` 的 `isRecord` 改成行为等价但字节不同的写法、不做重建 → `FRESH_GATE_FAIL lib/ did not
+match a fresh build of src/ (1 file(s)): wallet.js`；恢复并重建 → `FRESH_GATE_OK`。
+
+同一条闸一度把 `lib/*.d.ts` 也算进哈希，实测后撤回：同一个未改动的 `src/` 连跑五次 `pnpm build`，
+`lib/*.js` 只有一种哈希、`lib/*.d.ts` 有两种——差的只有 `lib/index.d.ts` 里 locale 联合类型的
+**输出顺序**（`"zh-CN" | "en"` 与 `"en" | "zh-CN"` 交替出现）。把不稳定的产物纳入判据，等于让正确
+的树随机变红；而"每三次红一次"的闸会训练人重复跑到绿为止。撤回后在文件头写明原因，`.d.ts` 残留
+常量这一风险改由密钥扫描器覆盖——它的扫描根含 `lib/`、扩展名含 `.ts`，实测扫到 77 个文件（含 38 个
+`.d.ts`）、0 命中。
 
 构成：v0.6.0 基线 1236 + v0.7.0 新增 201（云端 200 + `tests/index.test.mjs` 的 U60）+ v0.7.1 新增 3（C-ADP44/45/46 预算门与用量账本）= 1440。
 云端部分逐文件：
@@ -227,13 +244,61 @@ node audit/spikes/leak-scan.mjs "$S" lib docs locale cordis.patch.yml README.md 
 ## 7. 测试:源码行数比（C 的硬门槛 ≥1:1）
 
 ```
-find tests -name '*.mjs' -exec cat {} + | wc -l   → 15229   (62 files, incl. tests/v0 fixtures)
-find src -name '*.ts*' -exec cat {} + | wc -l     → 13749
-ratio                                              → 1.1076
+find tests -name '*.mjs' -exec cat {} + | wc -l   → 15439   (62 files, incl. the 3 tests/v0 fixtures)
+find src -name '*.ts' -o -name '*.tsx' | xargs cat | wc -l → 13848
+ratio                                              → 1.1148
 
-注：只数 `tests/*.test.mjs`（59 个、被套件执行的 59 个文件）时为 15025 行，ratio 1.3492。两个口径都 ≥1:1。
+注：只数被套件执行的 `tests/*.test.mjs`（59 个文件）时为 15235 行，ratio 1.1002。两个口径都 ≥1:1。
+
+上一个时点（`7d8e98c`）这组数字是 15229 / 13749 / 1.1076，只数 `tests/*.test.mjs` 时是 15025 行——
+当时那一行的商写成了 1.3492，用旁边两个数字除不出来（15025/13749 = 1.0929），是记录错误，
+不是另一个口径；此处按实测重写，历史值保留在这一段里。
 ```
 
+## 7b. T-STRUCT 的范围限制（闸 9 管什么、不管什么）
+
+`PLAN-MARVIS-V2.md:189` 把行数预算写成「`client/*`/`web-routes/*` 单文件 ≤500 行」。
+`scripts/verify-structure.mjs` 只判这两组，`STRUCT_GATE files=25 max=469 limit=500`。
+
+**计划点名范围之外、当前仍超过 500 行的文件**（本闸不判，也未偷偷扩大范围去判）：
+
+| 文件 | 行数 |
+| --- | --- |
+| `src/bin.ts` | 751 |
+| `src/cloud-adapter.ts` | 677 |
+| `src/adapter.ts` | 586 |
+| `src/usage.ts` | 551 |
+
+这是**已知限制**：计划没有给这四个文件定预算，闸也就没有判它们的依据。
+把它们也压到 500 行以内是纯重构工作（`bin.ts` 尤其如此，它是一张大的 `switch`），
+与云端硬目标无关，因此列为后续工作而不是本轮阻塞项。
+## 7c. 第十轮补记：G5 成功路径与目录作用域（R9e 之后）
+
+功能维评审指出两件与测试有关的事，都已在这一轮补上：
+
+1. **G5 只有失败路径被测**（B232 `no_access_key`、B233 `unreachable`、B234 未知子命令），
+   「刷新能成功」从来没被自动化证明过。新增 **Y114**：注入 `fetchImpl` + `cookieReader` 走真实
+   `refreshModelCatalog`，断言 `ok/count/1`、端点名、签名头存在，并断言**同一进程内的后续读取**
+   立刻能看到新模型（G3「无草稿阶段」）。
+2. **目录作用域缺陷**（本轮发现并修复，不是文档问题）：`refreshModelCatalog({home})` 写
+   `stateDir({home,env})`，而 `listModels()` 调 `readCachedCatalog()` **不传任何参数**，读的是
+   `stateDir({})`。两者只有在「都没显式传 home」时才碰巧一致。探针实测：写入
+   `…\marvis-home-mismatch-XXXX\marvis\models.json` 文件确实存在，但 `listModels({}, "en")` 只看到
+   `["default"]`，`readCachedCatalog({home})` 才看到 `["custom:split-brain"]`——**G3 在显式 home 下是假的**。
+   修法：给 `listModels`/`resolveModel` 加第三/第五个参数 `CatalogScope {home?, env?}`，把 `home/env`
+   贯穿到 `MarvisAdapter`、CLI `models`、`doctorReport`、`registerModelDiscovery` 四个调用点。
+   新增 **Y115**（作用域决定读哪个目录：写 A 后 A 看得到、B 看不到、`readCachedCatalog(B)` 为
+   `undefined`）与 **Y116**（失败刷新不破坏旧目录）。
+
+**变异验证**（`$R9/scope-mutation.cjs`）：把 `readCachedCatalog(scope)` 改回 `readCachedCatalog()`
+并 `pnpm build` → `# pass 14 / # fail 3`，失败的是 Y114/Y115/Y116；恢复后 `17/17/0`
+（`MUTATION_CAUGHT`）。一条抓不住缺陷复现的测试不算测试。
+
+**环境闸的两条回归仍是探针，不是套件测试**（诚实记录）：`scripts/verify-env-independence.mjs`
+按设计是无 main 守卫的闸脚本（import 即执行、失败即 `process.exit`），所以
+`options.env?.NAME` 与运行时拼键这两条目前只在 `$R9/env-gap-check.cjs` 里被验证四个用例
+（干净绿 / 可选链被抓 / 别名属性读被抓 / 批准名可选链放行）。要变成正式测试需要给闸脚本加
+可导入的纯函数边界，那是下一轮的重构，不在这轮偷偷塞进来。
 ## 8. 已知限制与未验证（D 类）
 
 | # | 项 | 状态 |
