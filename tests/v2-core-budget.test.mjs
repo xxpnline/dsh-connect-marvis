@@ -6,7 +6,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, existsSync, statSync, readdirSync, chmodSync, openSync, closeSync, writeSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, basename } from 'node:path'
+import { join, basename, dirname } from 'node:path'
 import { CODES, MarvisError } from '../.v2-test/targets/errors.js'
 import { normalizeConfig } from '../.v2-test/targets/config.js'
 
@@ -242,20 +242,37 @@ test('B117e the gate rejects an array where the budget object belongs', async ()
   )
 })
 
-test('B118 the gate tolerates a broken day table and still judges the budget', async () => {
-  // The asymmetry is deliberate and is the reason `requireDays` exists. A `days` that is the
-  // wrong shape cannot be turned into a spend estimate, so turning it into a refusal would
-  // block every conversation over a field the gate does not use. It must still not be mistaken
-  // for a budget: the real 400 tokens below are what the decision is made on.
+test('B118 a broken day table stops the gate instead of being read as no spending', async () => {
+  // A reversal, and the reason is a demonstrated hole rather than a preference. While the gate
+  // tolerated a broken `days`, it answered "0 spent" -- and `recordTurnUsage` threw on the same
+  // file for the same reason, so `budget.usedTokens` never advanced. Every turn reported
+  // `used: 0` and the daily cap was silently unenforced. The 400 real tokens below are exactly
+  // the case that must not be answered with "fine".
   const dir = tmpDir()
   const config = budgetConfig({ stateDir: dir })
   writeState(budgetUsagePath({ home: dir, config, env: {} }), {
     days: ['not', 'a', 'table'],
     budget: { date: todayKey(Date.now()), usedTokens: 400 },
   })
-  const res = await checkBudgetFile({ home: dir, config, env: {} })
-  assert.equal(res.ok, true)
-  assert.equal(res.used, 400, 'the gate reads the real budget, not the broken day table')
-  assert.equal(res.remaining, 600)
+  await assert.rejects(
+    () => checkBudgetFile({ home: dir, config, env: {} }),
+    (err) => err.code === 'MARVIS_STATE_CORRUPT' && /days is not an object/.test(String(err.detail ?? '')),
+  )
+})
+
+test('B118b a JSON array at the root of usage.json stops the gate', async () => {
+  // The file-boundary half of the same rule. `readState` used to accept any non-null object root,
+  // so `[]` reached the gate as "no budget, nothing spent" -- and the next accounting write put a
+  // fresh state object over it. The gate must refuse the file before it guesses at its contents.
+  const dir = tmpDir()
+  const config = budgetConfig({ stateDir: dir })
+  const file = budgetUsagePath({ home: dir, config, env: {} })
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, '[]')
+  await assert.rejects(
+    () => checkBudgetFile({ home: dir, config, env: {} }),
+    (err) => err.code === 'MARVIS_STATE_CORRUPT',
+  )
+  assert.equal(readFileSync(file, 'utf8'), '[]', 'the damaged file is left exactly as it was')
 })
 // ---- end of generated suite ----

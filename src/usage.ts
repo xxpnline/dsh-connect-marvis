@@ -243,21 +243,22 @@ export async function fetchUsageLogs({ host = '127.0.0.1', port = 10123, token, 
 /**
  * Normalise whatever is on disk into the shape this module writes back.
  *
- * `requireDays` is the one asymmetry in this file and it is deliberate. The writers and the
- * reporting readers pass `true`: a `days` that is present and the wrong shape must refuse, because
- * every write puts the whole state back and reading "no days" out of it would erase the history.
- * The pre-turn gate passes `false`: a broken `days` says nothing about how much of today's budget
- * is spent (that lives in `budget`), and turning it into a refusal would block every conversation
- * over a field the gate does not use. The budget shape is checked by `budgetShapeError` on the raw
- * state in both paths, so tolerating `days` here cannot open the gate.
+ * A `days` that is present and the wrong shape always refuses here -- writers, reporting readers and
+ * the pre-turn gate alike.
+ *
+ * This started out asymmetric: the gate tolerated a broken day table on the argument that it says
+ * nothing about how much of today's budget is spent. That argument was wrong in a way only a
+ * combination shows. With `days` tolerated, the gate answered "0 spent"; then `recordTurnUsage`
+ * threw on the same file for the same reason, so `budget.usedTokens` never advanced. Three turns in
+ * a row reported `used: 0` and the daily cap was silently unenforced -- the one invariant this
+ * module exists to keep. Refusing the turn is the only answer that keeps it: a cap that cannot be
+ * counted cannot be enforced, so the turn does not run.
  */
-function ensureUsageState(state: unknown, { requireDays = true }: { requireDays?: boolean } = {}): UsageState {
+function ensureUsageState(state: unknown): UsageState {
   const base = emptyUsageState()
   if (!isPlainRecord(state)) return base
-  if (requireDays) {
-    const badDays = daysShapeError(state)
-    if (badDays !== null) throw new MarvisError(CODES.STATE_CORRUPT, { detail: badDays })
-  }
+  const badDays = daysShapeError(state)
+  if (badDays !== null) throw new MarvisError(CODES.STATE_CORRUPT, { detail: badDays })
   return {
     version: 1,
     updatedAt: (state.updatedAt as number | string | undefined) ?? 0,
@@ -423,10 +424,9 @@ export async function checkBudgetFile({ home, config, env = process.env, now = D
   if (shape !== null && config?.budgetFailClosed !== false) {
     throw new MarvisError(CODES.STATE_CORRUPT, { detail: shape })
   }
-  // `requireDays: false`: the gate judges the budget, and `budgetShapeError` already refused a
-  // broken budget above. A broken `days` cannot be turned into a spend estimate, so it is read as
-  // empty here and refused by the writers instead.
-  return checkBudget({ state: ensureUsageState(state, { requireDays: false }), config, now })
+  // A broken `days` refuses here too: the cap cannot be counted when accounting writes fail, and a
+  // cap that cannot be counted is not a cap. See `ensureUsageState`.
+  return checkBudget({ state: ensureUsageState(state), config, now })
 }
 
 interface UsageRow {

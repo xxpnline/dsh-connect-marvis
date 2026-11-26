@@ -45,10 +45,14 @@ test('D104 readState parses a valid file', () => {
   writeFileSync(file, '{"x":42}')
   assert.deepEqual(readState(file, {}), { x: 42 })
 })
-test('D105 readState accepts a JSON array root (non-null object)', () => {
+test('D105 readState rejects a JSON array root', () => {
+  // An array is a non-null object, so the first version of this check accepted one and this test
+  // called that correct. It is not correct: every caller reads named fields out of the result, so
+  // an array silently answers "no days, no budget, nothing spent", and the next write replaces the
+  // file with a fresh state. Kept as a rejection test so the shape rule has a witness.
   const file = join(tmpDir(), 'state.json')
   writeFileSync(file, '[1,2]')
-  assert.deepEqual(readState(file, {}), [1, 2])
+  assert.throws(() => readState(file, {}), (e) => e.code === CODES.STATE_CORRUPT)
 })
 test('D106 readState rejects a JSON null root', () => {
   const file = join(tmpDir(), 'state.json')
@@ -127,8 +131,10 @@ test('D115 withStateLock times out on a live lock', async () => {
   writeSync(fd, '{}')
   closeSync(fd)
   const now = (() => { let t = 1000; return () => { t += 100; return t } })()
+  // `mono: now` is required, not decorative: the deadline runs on the monotonic clock, so a test
+  // that fast-forwards time has to fast-forward the clock the deadline actually reads.
   await assert.rejects(
-    () => withStateLock(lock, async () => 'never', { now, sleep: async () => {}, staleMs: 100000, timeoutMs: 0 }),
+    () => withStateLock(lock, async () => 'never', { now, mono: now, sleep: async () => {}, staleMs: 100000, timeoutMs: 0 }),
     (e) => e.code === CODES.STATE_LOCK_TIMEOUT && e.detail === lock,
   )
   unlinkSync(lock)
@@ -157,7 +163,7 @@ test('D117 withStateLock uses an injected sleep and clock for the timeout path',
   const sleeps = []
   const sleep = async (ms) => { sleeps.push(ms); t += 60000 }
   await assert.rejects(
-    () => withStateLock(lock, async () => 1, { now, sleep, staleMs: 1e9, timeoutMs: 1000 }),
+    () => withStateLock(lock, async () => 1, { now, mono: now, sleep, staleMs: 1e9, timeoutMs: 1000 }),
     (e) => e.code === CODES.STATE_LOCK_TIMEOUT,
   )
   assert.ok(sleeps.length >= 1, 'it actually slept instead of spinning in place')
@@ -265,7 +271,7 @@ test("D123 an EPERM that never clears still times out instead of spinning", asyn
     },
   }
   await assert.rejects(
-    () => withStateLock(lock, async () => "never", { fs: fsShim, now, sleep, timeoutMs: 500 }),
+    () => withStateLock(lock, async () => "never", { fs: fsShim, now, mono: now, sleep, timeoutMs: 500 }),
     (e) => e.code === CODES.STATE_LOCK_TIMEOUT,
   )
   // Bounded: the loop gives up at the deadline instead of spinning without end.
@@ -471,7 +477,7 @@ test("D128 a lock that is always gone at stat still hits the deadline", async ()
     },
   }
   await assert.rejects(
-    () => withStateLock(lock, () => "never", { fs: fsShim, now: () => t, sleep: async () => {}, timeoutMs: 500 }),
+    () => withStateLock(lock, () => "never", { fs: fsShim, now: () => t, mono: () => t, sleep: async () => {}, timeoutMs: 500 }),
     (e) => e.code === CODES.STATE_LOCK_TIMEOUT,
   )
   assert.ok(opens >= 2, "it retried before giving up")
@@ -512,6 +518,7 @@ test("D129 a stale verdict that keeps changing identity still hits the deadline"
     () => withStateLock(lock, () => "never", {
       fs: fsShim,
       now: () => t,
+      mono: () => t,
       staleMs: 30_000,
       sleep: async () => {},
       timeoutMs: 500,
@@ -574,7 +581,7 @@ test("D131 a stale lock whose holder is alive is never reclaimed", async () => {
     statSync: () => ({ mtimeMs: 1_000, ino: 5 }),
   }
   await assert.rejects(
-    () => withStateLock(lock, () => "never", { fs: fsShim, now, sleep: async () => {}, staleMs: 30_000, timeoutMs: 1_000 }),
+    () => withStateLock(lock, () => "never", { fs: fsShim, now, mono: now, sleep: async () => {}, staleMs: 30_000, timeoutMs: 1_000 }),
     (e) => e.code === CODES.STATE_LOCK_TIMEOUT,
   )
   assert.ok(events.includes("open"), "it kept trying")
@@ -610,6 +617,73 @@ test("D132 release does not unlink a lock that a different acquisition now owns"
   assert.equal(value, "done")
   assert.ok(reads >= 1, "the release path read the file back before deciding")
   assert.ok(!events.includes("unlink"), "a lock owned by another acquisition must survive our release")
+})
+
+// D131/D132: the deadline is measured on a monotonic clock, not on Date.now().
+//
+// A gate run once reported a call that passed timeoutMs: 120000 giving up after 7.1 s. A 120 s
+// deadline cannot expire in 7.1 s of wall clock; the only mechanism consistent with the report is
+// the wall clock jumping forward while the call waited. These two tests pin both directions of the
+// rule: a jumping wall clock must not shorten the wait, and a monotonic clock past the deadline must
+// end it even if the wall clock never moves at all.
+test("D131 a wall clock that jumps forward does not cut the lock deadline short", async () => {
+  const lock = join(tmpDir(), "state.lock")
+  let wall = 1_000_000
+  const now = () => { wall += 600_000; return wall }
+  let monoT = 0
+  const mono = () => (monoT += 1)
+  let opens = 0
+  const fsShim = {
+    ...requireFs(),
+    mkdirSync() {},
+    openSync() {
+      opens += 1
+      if (opens <= 3) {
+        const e = new Error("EEXIST: file already exists, open " + lock)
+        e.code = "EEXIST"
+        throw e
+      }
+      return 1
+    },
+    statSync: () => ({ mtimeMs: wall, ino: 5 }),
+  }
+  const sleeps = []
+  const value = await withStateLock(lock, async () => "got-in", {
+    timeoutMs: 60_000, now, mono, fs: fsShim, sleep: async (ms) => { sleeps.push(ms) },
+  })
+  assert.equal(value, "got-in")
+  assert.equal(opens, 4)
+  assert.equal(sleeps.length, 0, "three retries are inside the spin budget")
+})
+test("D132 a frozen wall clock still hits a monotonic deadline", async () => {
+  const lock = join(tmpDir(), "state.lock")
+  const now = () => 5_000_000
+  let monoT = 0
+  const mono = () => (monoT += 1_000)
+  let opens = 0
+  const fsShim = {
+    ...requireFs(),
+    mkdirSync() {},
+    openSync() {
+      opens += 1
+      if (opens > 30) {
+        const e = new Error("RUNAWAY_LOOP: the deadline is not being enforced")
+        e.code = "RUNAWAY_LOOP"
+        throw e
+      }
+      const e = new Error("EEXIST: file already exists, open " + lock)
+      e.code = "EEXIST"
+      throw e
+    },
+    statSync: () => ({ mtimeMs: 5_000_000, ino: 9 }),
+  }
+  await assert.rejects(
+    () => withStateLock(lock, async () => "never", {
+      timeoutMs: 5_000, now, mono, fs: fsShim, sleep: async () => {},
+    }),
+    (e) => e.code === CODES.STATE_LOCK_TIMEOUT,
+  )
+  assert.ok(opens >= 2, "it retried before giving up")
 })
 
 // ---- end of generated suite ----

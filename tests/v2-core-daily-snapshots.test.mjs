@@ -6,7 +6,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, existsSync, statSync, readdirSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, basename } from 'node:path'
+import { join, basename, dirname } from 'node:path'
 import { CODES, MarvisError } from '../.v2-test/targets/errors.js'
 import { normalizeConfig } from '../.v2-test/targets/config.js'
 
@@ -164,6 +164,17 @@ test('G126 readSnapshotPoints handles a zero total', async () => {
   assert.equal(readSnapshotPoints({ home, env: {}, days: 7, now: NOW }).points[0].remainingPct, null)
 })
 
+test('G128 a JSON array at the root of snapshots.json is refused, not read as empty', () => {
+  // The root half of G127. `readSnapshots` used to accept any non-null object root, and an array
+  // answers `days === undefined`, so `[]` came back as a fresh empty table -- and the next
+  // `recordSnapshot` replaced whatever the file had. The reader refuses the shape instead.
+  const home = tmpDir()
+  const file = snapshotsPath({ home, env: {} })
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, '[]')
+  assert.throws(() => readSnapshots(file), (err) => err.code === 'MARVIS_STATE_CORRUPT')
+  assert.equal(readFileSync(file, 'utf8'), '[]', 'the damaged file is left exactly as it was')
+})
 test('G127 a damaged snapshot day table refuses to be read and refuses to be replaced', async () => {
   // `snapshots.json` is rewritten whole, so "read it as empty" and "erase it" are the same
   // operation one write apart. Both readers and the writer refuse while the file is damaged.
