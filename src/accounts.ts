@@ -153,6 +153,12 @@ export class AccountStore {
 
   #read(): AccountState {
     const state = readState<AccountState>(this.file, emptyState(this.clock()))
+    // A missing field is an older/emptier file; a field of the wrong type is a file we cannot
+    // read. Treating the second as "no accounts" would be data loss, not tolerance: the next
+    // write persists the empty list over whatever was there.
+    if (state.accounts !== undefined && !Array.isArray(state.accounts)) {
+      throw new MarvisError(CODES.STATE_CORRUPT, { detail: `${this.file}: accounts is not an array` })
+    }
     if (!Array.isArray(state.accounts)) state.accounts = []
     return state
   }
@@ -165,6 +171,11 @@ export class AccountStore {
       this.file,
       emptyState(this.clock()),
       (state) => {
+        if (state.accounts !== undefined && !Array.isArray(state.accounts)) {
+          throw new MarvisError(CODES.STATE_CORRUPT, {
+            detail: `${this.file}: accounts is not an array`,
+          })
+        }
         if (!Array.isArray(state.accounts)) state.accounts = []
         state.version = 1
         state.updatedAt = nowIso(this.clock())

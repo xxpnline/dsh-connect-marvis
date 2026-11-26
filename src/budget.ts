@@ -86,8 +86,31 @@ export function readBudget({ home, config, env = process.env, now = Date.now() }
     }
   }
   const date = todayKey(now)
-  const budget: Partial<BudgetState> =
-    state && typeof state.budget === 'object' && state.budget ? state.budget : {}
+  // A missing budget field is a usage file written before the budget existed; a budget field of
+  // the wrong shape is a file we cannot trust. The difference matters: reading "no budget" out of
+  // a malformed field would silently un-spend the whole day, so shape failures fail closed the
+  // same way syntax failures do (honouring budgetFailClosed, which is the documented escape).
+  let budget: Partial<BudgetState>
+  if (state.budget === undefined) {
+    budget = {}
+  } else if (state.budget === null || typeof state.budget !== 'object' || Array.isArray(state.budget)) {
+    if (config.budgetFailClosed !== false) {
+      throw new MarvisError(CODES.STATE_CORRUPT, { detail: `${file}: budget is not an object` })
+    }
+    budget = {}
+  } else {
+    const raw = state.budget as Partial<BudgetState>
+    const badDate = raw.date !== undefined && typeof raw.date !== 'string'
+    const badUsed =
+      raw.usedTokens !== undefined &&
+      (typeof raw.usedTokens !== 'number' || !Number.isFinite(raw.usedTokens))
+    if ((badDate || badUsed) && config.budgetFailClosed !== false) {
+      throw new MarvisError(CODES.STATE_CORRUPT, {
+        detail: `${file}: budget.date/usedTokens have the wrong type`,
+      })
+    }
+    budget = badDate || badUsed ? {} : raw
+  }
   const usedTokens = budget.date === date ? Math.max(0, Math.floor(Number(budget.usedTokens) || 0)) : 0
   const limit = Math.max(1, Math.floor(Number(config.budgetDailyTokens) || 1))
   return { path: file, date, usedTokens, limit, remaining: Math.max(0, limit - usedTokens) }
