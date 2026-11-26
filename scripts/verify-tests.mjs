@@ -72,15 +72,18 @@ const quiet = process.argv.includes('--quiet')
  * pin the widened rules and the file-scoped allow-list (1463 — that is what the tests were for; the
  * constant itself jumped straight from 1456 to 1461, so 1463 was never a committed floor value).
  * Y114-Y116 add the G5 success path and the catalogue-scope regression (1466); S25 pins the two
- * HTTP readers to the same scope and takes it to 1467.
+ * HTTP readers to the same scope (1467); the shape tests B116/B116b-d, A151b/A151c, B117-B117e and
+ * their rewrite of three tests that had certified the erasure (1476); and the array-is-not-a-record
+ * case plus the snapshot day table take it to 1481.
  *
  * The intermediate values 1444, 1445 and 1448 appear in earlier drafts of this comment but were
  * never committed as constants: those tests were written between commits. `git log -S` on the two
- * floor constants returns 1439/1441/1443/1447/1450/1452/1456/1461/1466/1467 and nothing else. Never lower this to make a deletion
+ * floor constants returns 1439/1441/1443/1447/1450/1452/1456/1461/1466/1467/1476/1481 and nothing else; 1470 and 1472 are
+ * values a comment claimed and no tree ever carried. Never lower this to make a deletion
  * pass — add tests instead. It must equal `ANCHOR_MIN_PASS` in `scripts/approved-tests.mjs`; the
  * pair is the anchor.
  */
-const APPROVED_MIN_PASS = 1476
+const APPROVED_MIN_PASS = 1481
 
 /** Minimum number of test FILES. Must equal `ANCHOR_MIN_TEST_FILES`. */
 const APPROVED_MIN_TEST_FILES = 59

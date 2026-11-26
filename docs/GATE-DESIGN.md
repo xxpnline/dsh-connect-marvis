@@ -382,9 +382,11 @@ observe and started checking the **shape** of the code instead:
   the 39 modules with and without a test-runner environment and with and without `--test-*` argv.
 
 This works for this codebase because the codebase already complies. Measured with the TypeScript
-parser, all 41 `process.env` reads in `src/` are literal (23 destructuring defaults, 7 parameter
-defaults, 5 member reads, 4 `??` right-hand sides, 2 arguments passed to a helper), and the
-dangerous-primitive baseline is zero for every banned identifier. The rule describes the code that is
+parser, all 44 `process.env` reads in `src/` are literal, and the dangerous-primitive baseline is
+zero for every banned identifier. The count is whatever the AST pass prints on the current tree
+(`ENV_GATE ... process_members=... env_aliases=...`); this paragraph used to carry a hand-tallied
+breakdown that summed to 41 while the parser found 44, which is the same defect the gate exists to
+find, one level up. The rule describes the code that is
 already there; it does not ask the product to change. If a future feature genuinely needs one of the
 banned forms, the allowlist is a reviewable file (`scripts/approved-env-reads.mjs`) and the argument
 has to be written down next to the name — which is the point.

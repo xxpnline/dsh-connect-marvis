@@ -90,10 +90,13 @@ test('G115 snapshotsPath honours config.stateDir', () => {
   const dir = tmpDir()
   assert.equal(snapshotsPath({ config: { stateDir: dir } }).replace(/\\/g, '/'), join(dir, 'snapshots.json').replace(/\\/g, '/'))
 })
-test('G116 readSnapshots repairs a malformed days field', () => {
+test('G116 readSnapshots refuses a malformed days field instead of replacing it', () => {
+  // "Repairs" was the old title, and `[].map`-style emptiness was the repair: `days: []` read as
+  // no snapshots, and the next `recordSnapshot` wrote that emptiness back. An array is exactly
+  // the shape `isRecord` alone cannot tell from an object.
   const file = join(tmpDir(), 'snapshots.json')
   writeFileSync(file, JSON.stringify({ days: [] }))
-  assert.deepEqual(readSnapshots(file).days, {})
+  assert.throws(() => readSnapshots(file), (err) => err.code === 'MARVIS_STATE_CORRUPT')
 })
 test('G117 readSnapshots returns defaults for a missing file', () => {
   assert.deepEqual(readSnapshots(join(tmpDir(), 'missing.json')), emptySnapshots())
@@ -161,4 +164,19 @@ test('G126 readSnapshotPoints handles a zero total', async () => {
   assert.equal(readSnapshotPoints({ home, env: {}, days: 7, now: NOW }).points[0].remainingPct, null)
 })
 
+test('G127 a damaged snapshot day table refuses to be read and refuses to be replaced', async () => {
+  // `snapshots.json` is rewritten whole, so "read it as empty" and "erase it" are the same
+  // operation one write apart. Both readers and the writer refuse while the file is damaged.
+  const home = tmpDir()
+  await recordSnapshot({ home, env: {}, now: NOW, wallet: { avail: 1, total: 3 } })
+  const file = snapshotsPath({ home, env: {} })
+  const corrupt = JSON.stringify({ version: 1, updatedAt: 0, days: ['x'] })
+  writeFileSync(file, corrupt)
+  assert.throws(() => readSnapshots(file), (err) => err.code === 'MARVIS_STATE_CORRUPT')
+  await assert.rejects(
+    () => recordSnapshot({ home, env: {}, now: NOW + 86400000, wallet: { avail: 2, total: 3 } }),
+    (err) => err.code === 'MARVIS_STATE_CORRUPT',
+  )
+  assert.equal(readFileSync(file, 'utf8'), corrupt, 'the file it could not read is untouched')
+})
 // ---- end of generated suite ----

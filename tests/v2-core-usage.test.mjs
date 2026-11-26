@@ -110,10 +110,23 @@ const dir = tmpDir('marvis-usage-')
   assert.equal(back.days['2026-11-24'].byAgentTag.a, 6)
 })
 
-test("U111 writeUsageFile repairs corrupt/missing fields via ensureUsageState", async () => {
-const dir = tmpDir('marvis-usage-')
+test("U111 writeUsageFile refuses a day table it would have to replace", async () => {
+  // This test used to assert that `days: 'not-an-object'` came back as `{}` -- that the writer
+  // repaired the file. Writing is the moment the loss becomes permanent: the old table is gone
+  // and nothing says it ever existed. Refusing is the only behaviour that keeps the bytes.
+  const dir = tmpDir('marvis-usage-')
   const config = normalizeConfig({ stateDir: dir, budgetDailyTokens: 1000, ...{} })
-  writeUsageFile({ home: dir, config, state: { days: 'not-an-object', budget: 42, lastWallet: 0 } })
+  assert.throws(
+    () => writeUsageFile({ home: dir, config, state: { days: 'not-an-object', budget: 42, lastWallet: 0 } }),
+    (err) => err.code === 'MARVIS_STATE_CORRUPT',
+  )
+  assert.equal(existsSync(usagePath({ home: dir, config })), false, 'a refused write writes nothing')
+})
+
+test("U111b writeUsageFile still fills in what is missing and keeps a numeric zero", async () => {
+  const dir = tmpDir('marvis-usage-')
+  const config = normalizeConfig({ stateDir: dir, budgetDailyTokens: 1000, ...{} })
+  writeUsageFile({ home: dir, config, state: { lastWallet: 0 } })
   const state = readUsage({ home: dir, config })
   assert.deepEqual(state.days, {})
   assert.deepEqual(state.budget, { date: '', usedTokens: 0 })
@@ -257,15 +270,18 @@ const dir = tmpDir('marvis-usage-')
   await assert.rejects(() => recordTurnUsage({ file, tokens: { input: 1 }, now: NOW }), (err) => err.code === CODES.STATE_CORRUPT)
 })
 
-test("U126 recordTurnUsage handles malformed-but-valid JSON state", async () => {
-const dir = tmpDir('marvis-usage-')
+test("U126 recordTurnUsage refuses a state whose day table it cannot read", async () => {
+  // Formerly "handles malformed-but-valid JSON state": it recorded the turn into `days: 'bad'`,
+  // and the write replaced the whole table. That is the erasure itself, certified as handling.
+  const dir = tmpDir('marvis-usage-')
   const config = normalizeConfig({ stateDir: dir, budgetDailyTokens: 1000, ...{} })
   const file = usagePath({ home: dir, config })
   writeState(file, { days: 'bad', budget: null })
-  const r = await recordTurnUsage({ file, tokens: { input: 4 }, now: NOW })
-  assert.equal(r.cost, 4)
-  const state = readUsage({ home: dir, config })
-  assert.equal(state.budget.usedTokens, 4)
+  await assert.rejects(
+    () => recordTurnUsage({ file, tokens: { input: 4 }, now: NOW }),
+    (err) => err.code === 'MARVIS_STATE_CORRUPT',
+  )
+  assert.deepEqual(readState(file), { days: 'bad', budget: null }, 'the damaged state is left exactly as it was')
 })
 
 test("U127 recordTurnUsage updates updatedAt from the injected clock", async () => {
@@ -681,4 +697,19 @@ const a = summarizeWallet({ avail: 100, total: 1000 }, { avgDaily: 10, observedD
   assert.equal(b.estimatedDaysLeft, 10)
 })
 
+test('B118a a finished turn is not written over a day table it cannot read', async () => {
+  // Reading a non-object `days` as "no days" is not a reporting choice: `recordTurnUsage`
+  // writes the whole state back, so the next finished turn would replace the history with an
+  // empty table and nobody would ever see the damage.
+  const dir = tmpDir()
+  const config = normalizeConfig({ stateDir: dir })
+  const file = usagePath({ home: dir, config })
+  const corrupt = JSON.stringify({ days: ['not', 'a', 'table'] })
+  writeFileSync(file, corrupt)
+  await assert.rejects(
+    () => recordTurnUsage({ file, tokens: { input: 10, output: 2 }, now: NOW }),
+    (err) => err.code === 'MARVIS_STATE_CORRUPT',
+  )
+  assert.equal(readFileSync(file, 'utf8'), corrupt, 'the file it could not read is untouched')
+})
 // ---- end of generated suite ----
