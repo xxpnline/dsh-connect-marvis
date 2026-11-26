@@ -31,6 +31,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object'
 }
 
+/**
+ * Stricter guard for the fields this module itself writes.
+ *
+ * An array passes `isRecord` -- it is an object -- and that is the right answer to "did
+ * JSON.parse give me something" but the wrong answer to "is this the field I wrote". Arrays are
+ * where the shapes diverge most quietly: `JSON.stringify` drops named keys set on an array, and
+ * `Object.entries` turns `[a, b]` into index keys, so a `days` or `budget` that became `[]`
+ * survives as a thing that looks present and behaves empty.
+ */
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return isRecord(value) && !Array.isArray(value)
+}
+
 /** The only config fields usage consumes (config's real source is `./config.js`). */
 interface UsageConfig {
   stateDir?: string
@@ -227,16 +240,31 @@ export async function fetchUsageLogs({ host = '127.0.0.1', port = 10123, token, 
   }
 }
 
-function ensureUsageState(state: unknown): UsageState {
+/**
+ * Normalise whatever is on disk into the shape this module writes back.
+ *
+ * `requireDays` is the one asymmetry in this file and it is deliberate. The writers and the
+ * reporting readers pass `true`: a `days` that is present and the wrong shape must refuse, because
+ * every write puts the whole state back and reading "no days" out of it would erase the history.
+ * The pre-turn gate passes `false`: a broken `days` says nothing about how much of today's budget
+ * is spent (that lives in `budget`), and turning it into a refusal would block every conversation
+ * over a field the gate does not use. The budget shape is checked by `budgetShapeError` on the raw
+ * state in both paths, so tolerating `days` here cannot open the gate.
+ */
+function ensureUsageState(state: unknown, { requireDays = true }: { requireDays?: boolean } = {}): UsageState {
   const base = emptyUsageState()
-  if (!isRecord(state)) return base
+  if (!isPlainRecord(state)) return base
+  if (requireDays) {
+    const badDays = daysShapeError(state)
+    if (badDays !== null) throw new MarvisError(CODES.STATE_CORRUPT, { detail: badDays })
+  }
   return {
     version: 1,
     updatedAt: (state.updatedAt as number | string | undefined) ?? 0,
-    days: isRecord(state.days) ? (state.days as Record<string, DayEntry>) : base.days,
+    days: isPlainRecord(state.days) ? (state.days as Record<string, DayEntry>) : base.days,
     lastWallet: (state.lastWallet as WalletSnapshot | null | undefined) ?? null,
     walletBaseline: (state.walletBaseline as WalletBaseline | null | undefined) ?? null,
-    budget: isRecord(state.budget) ? (state.budget as unknown as BudgetState) : base.budget,
+    budget: isPlainRecord(state.budget) ? (state.budget as unknown as BudgetState) : base.budget,
   }
 }
 
@@ -301,16 +329,32 @@ export async function recordTurnUsage({
  * decides whether a request may run, so that mistake is the expensive one.
  */
 function budgetShapeError(state: unknown): string | null {
-  if (!isRecord(state)) return null
+  if (!isPlainRecord(state)) return null
   const raw = state.budget
   if (raw === undefined) return null
-  if (!isRecord(raw)) return 'budget is not an object'
+  if (!isPlainRecord(raw)) return 'budget is not an object'
   const badDate = raw.date !== undefined && typeof raw.date !== 'string'
   const badUsed =
     raw.usedTokens !== undefined &&
     (typeof raw.usedTokens !== 'number' || !Number.isFinite(raw.usedTokens))
   if (badDate || badUsed) return 'budget.date/usedTokens have the wrong type'
   return null
+}
+
+/**
+ * Why a usage file cannot be trusted to carry the day table, or null when it can.
+ *
+ * Same rule as the budget, different consequence. A broken `days` cannot un-spend anything --
+ * the budget is its own field -- so it must not refuse a turn (see `ensureUsageState`). It must
+ * not be overwritten either: `recordTurnUsage` writes the whole state back, and an array or a
+ * string read as "no days" would be replaced by an empty table on the next finished turn, which
+ * is the one thing worse than reporting the damage.
+ */
+function daysShapeError(state: unknown): string | null {
+  if (!isPlainRecord(state)) return null
+  const raw = state.days
+  if (raw === undefined) return null
+  return isPlainRecord(raw) ? null : 'days is not an object'
 }
 
 interface BudgetResult {
@@ -346,7 +390,7 @@ export function checkBudget({ state, config, now = Date.now() }: CheckBudgetOpti
   }
   const today = dayKey(now)
   const budget: BudgetState =
-    isRecord(state) && isRecord(state.budget) && state.budget.date === today
+    isPlainRecord(state) && isPlainRecord(state.budget) && state.budget.date === today
       ? (state.budget as unknown as BudgetState)
       : { date: today, usedTokens: 0 }
   const used = num(budget.usedTokens)
@@ -379,7 +423,10 @@ export async function checkBudgetFile({ home, config, env = process.env, now = D
   if (shape !== null && config?.budgetFailClosed !== false) {
     throw new MarvisError(CODES.STATE_CORRUPT, { detail: shape })
   }
-  return checkBudget({ state: ensureUsageState(state), config, now })
+  // `requireDays: false`: the gate judges the budget, and `budgetShapeError` already refused a
+  // broken budget above. A broken `days` cannot be turned into a spend estimate, so it is read as
+  // empty here and refused by the writers instead.
+  return checkBudget({ state: ensureUsageState(state, { requireDays: false }), config, now })
 }
 
 interface UsageRow {

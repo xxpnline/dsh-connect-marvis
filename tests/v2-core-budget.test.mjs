@@ -228,4 +228,34 @@ test('B117d the gate still honours a well-formed budget from a previous day', as
   assert.equal(res.ok, true)
 })
 
+test('B117e the gate rejects an array where the budget object belongs', async () => {
+  // An array is an object, so the first version of `budgetShapeError` said the field was fine:
+  // the gate opened on `used: 0` while `readBudget` threw on the same bytes. One file, one
+  // question, two answers -- and the answer that decided whether a request may run was the
+  // wrong one.
+  const dir = tmpDir()
+  const config = budgetConfig({ stateDir: dir })
+  writeState(budgetUsagePath({ home: dir, config, env: {} }), { budget: [] })
+  await assert.rejects(
+    () => checkBudgetFile({ home: dir, config, env: {} }),
+    (err) => err.code === 'MARVIS_STATE_CORRUPT' && /budget is not an object/.test(String(err.detail ?? '')),
+  )
+})
+
+test('B118 the gate tolerates a broken day table and still judges the budget', async () => {
+  // The asymmetry is deliberate and is the reason `requireDays` exists. A `days` that is the
+  // wrong shape cannot be turned into a spend estimate, so turning it into a refusal would
+  // block every conversation over a field the gate does not use. It must still not be mistaken
+  // for a budget: the real 400 tokens below are what the decision is made on.
+  const dir = tmpDir()
+  const config = budgetConfig({ stateDir: dir })
+  writeState(budgetUsagePath({ home: dir, config, env: {} }), {
+    days: ['not', 'a', 'table'],
+    budget: { date: todayKey(Date.now()), usedTokens: 400 },
+  })
+  const res = await checkBudgetFile({ home: dir, config, env: {} })
+  assert.equal(res.ok, true)
+  assert.equal(res.used, 400, 'the gate reads the real budget, not the broken day table')
+  assert.equal(res.remaining, 600)
+})
 // ---- end of generated suite ----

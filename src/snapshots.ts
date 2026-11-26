@@ -9,6 +9,7 @@
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { CODES, MarvisError } from './errors.js'
 import { readState, stateDir, withStateLock, writeState } from './state-store.js'
 import { dayKey } from './usage.js'
 
@@ -82,9 +83,21 @@ export function emptySnapshots(): SnapshotState {
   return { version: 1, updatedAt: 0, days: {} }
 }
 
+/**
+ * Read `snapshots.json`, refusing a day table that is present and the wrong shape.
+ *
+ * A missing `days` is an older or empty file and becomes `{}`. A `days` that is present and wrong
+ * is not the same thing: `recordSnapshot` writes this file whole, so reading it as "no snapshots"
+ * would replace whatever it still holds on the next write. Readers therefore throw, and the write
+ * that would have happened does not happen.
+ */
 export function readSnapshots(file: string): SnapshotState {
   const state = readState(file, emptySnapshots())
-  if (!state.days || typeof state.days !== 'object' || Array.isArray(state.days)) state.days = {}
+  const days: unknown = (state as { days?: unknown }).days
+  if (days === undefined) return { ...state, days: {} }
+  if (!days || typeof days !== 'object' || Array.isArray(days)) {
+    throw new MarvisError(CODES.STATE_CORRUPT, { detail: SNAPSHOTS_FILE + ': days is not an object' })
+  }
   return state
 }
 
