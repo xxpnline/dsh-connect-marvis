@@ -65,7 +65,7 @@ v0.7.1 返工尾声（R6）新增 **D122/D123** 两条锁竞争测试（Windows 
 新增 **D131**（活着的持有者永不被回收）与 **D132**（释放不删他人的锁），两处变异验证均被抓住。
 修后同一探针 6 轮 20 并发全部 `input=20/20`、单轮从 38.4 秒降到 0.6 秒。
 
-当前基线 **1467 tests / 1466 pass / 0 fail / 1 skip**，两份通过数下限 1466。
+当前基线 **1468 tests / 1467 pass / 0 fail / 1 skip**，两份通过数下限 1467。
 
 第九轮（`0f3bae5`/`7d8e98c` 之后）新增四条，都是把"闸门自己有没有牙"变成可执行断言：`B-CA09`/`B-CA10`
 钉住 C-A09 的裁决（无 `--out` 的明文导出必须 exit 2，带 `--out` 只写文件），`B-CA11` 钉住导出的
@@ -244,15 +244,16 @@ node audit/spikes/leak-scan.mjs "$S" lib docs locale cordis.patch.yml README.md 
 ## 7. 测试:源码行数比（C 的硬门槛 ≥1:1）
 
 ```
-find tests -name '*.mjs' -exec cat {} + | wc -l   → 15439   (62 files, incl. the 3 tests/v0 fixtures)
-find src -name '*.ts' -o -name '*.tsx' | xargs cat | wc -l → 13848
-ratio                                              → 1.1148
+find tests -name '*.mjs' -exec wc -l {} + | tail -1        → 15531   (62 files)
+find src \( -name '*.ts' -o -name '*.tsx' \) -exec wc -l {} + | tail -1 → 13857   (58 files)
+ratio                                                     → 1.1208
 
-注：只数被套件执行的 `tests/*.test.mjs`（59 个文件）时为 15235 行，ratio 1.1002。两个口径都 ≥1:1。
+注：62 个 `tests/*.mjs` 全部被套件执行（59 个 `.test.mjs` + 3 个 `tests/v0` 夹具），
+所以两个口径在这里给出同一个 15531；上一版写"只数 59 个是 15235"是旧树的数字，已不适用。
 
-上一个时点（`7d8e98c`）这组数字是 15229 / 13749 / 1.1076，只数 `tests/*.test.mjs` 时是 15025 行——
-当时那一行的商写成了 1.3492，用旁边两个数字除不出来（15025/13749 = 1.0929），是记录错误，
-不是另一个口径；此处按实测重写，历史值保留在这一段里。
+历史时点：`7d8e98c` = 15229 / 13749 / 1.1076（`wc -l` 口径）。更早那一版把只数 `tests/*.test.mjs`
+的行数写成 15025、商写成 1.3492 —— 15025/13749 = 1.0929，用旁边两个数字除不出来，是记录错误，
+不是另一个口径。这一段数字在每次改动测试的提交之后都必须重测，不许沿用。
 ```
 
 ## 7b. T-STRUCT 的范围限制（闸 9 管什么、不管什么）
@@ -264,7 +265,7 @@ ratio                                              → 1.1148
 
 | 文件 | 行数 |
 | --- | --- |
-| `src/bin.ts` | 751 |
+| `src/bin.ts` | 752 |
 | `src/cloud-adapter.ts` | 677 |
 | `src/adapter.ts` | 586 |
 | `src/usage.ts` | 551 |

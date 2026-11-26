@@ -33,18 +33,21 @@
 
 ## 3. 目录即刻落盘 + 能力表可刷新（真验证，A 类）
 
-- 命令：`cd <A>/v4-g3 && node catalog-persist.mjs`
-- 输出：`v4-g3/catalog-persist.out`
-- 结果：真实 CDP + REST 刷新，`REFRESH_RESULT ok=true / count=28`；
-  `file exists immediately` PASS、`no draft/temp file left` PASS、
-  `new-process-style read sees catalog` PASS（28 模型）、`multiplier carrier present`
-  PASS、`listModels sees discovered catalog` PASS；
-  能力表 `capabilities ok` PASS，`totalActions=33 / lanes=7`，两次读取稳定。
+- 仓库内可复跑的证据（**这一条取代了旧的 `cd <A>/v4-g3 && node catalog-persist.mjs`**：
+  那份证据来自仓库外的构建副本，其 HEAD 为 `defafaa6`，早于 `refreshModelCatalog` 进入代码库，
+  所以它不可能是在测这个函数。保留旧命令会让读者以为它可复验，实际不可）
+- 测试：`tests/v2-core-models.test.mjs` Y114（注入 `cookieReader`+`fetchImpl`，断言
+  `ok/count`、`Ual-Access-Signature` 头，**并在同一进程内 `listModels({}, 'en', {home})` 立刻看到新模型**）、
+  Y115（作用域决定读哪个 state 目录）、Y116（失败刷新不破坏已有目录）；
+  `tests/v2-core-bin.test.mjs` B232/B233/B234（CLI 入口与失败面）。
+- 真机：`$A/cloud-final-v15-live.txt`（tarball 安装，Marvis 全关，云 provider 两轮）。
+- 已知限制：上面的成功路径用**注入的 fetch**，不是真实网络；真实刷新仍需 `MARVIS_ACCESS_KEY`
+  与可用的 CDP/cookie。这一点在 `CAPABILITIES-v0.7.md` 的 G5 行里同样写明。
 - 落盘：`stateDir()/models.json`，单次原子写（tmp+fsync+rename），无草稿、无 apply。
   新进程/新读取无需重新发现即可命中。
 - **安全说明**：`refreshModelCatalog()` 只接受 `options.accessKey` 或 `MARVIS_ACCESS_KEY`
   环境变量，未设则返回 `{ok:false,reason:'no_access_key'}`（不触网、不写盘）。
-  另有一个**协议签名常量** `REFRESH_ACCESS_KEY` 硬编码在 `src/cloud-refresh.ts:30`（详见该行
+  另有一个**协议签名常量** `REFRESH_ACCESS_KEY` 硬编码在 `src/cloud-refresh.ts:35`（详见该行
   上方 provenance 注释：出自 MIT 许可的 `yy158358/Marvis-proxy-public`，是客户端身份常量，
   不是用户秘密，且可被 `MARVIS_REFRESH_ACCESS_KEY` 覆盖）。证据脚本在运行时从历史
   probe 文件把 AK 读入内存，不打印、不写入落盘目录；断言落盘 JSON 不含

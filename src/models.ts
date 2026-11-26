@@ -39,7 +39,7 @@ interface ModelConfig {
 }
 
 /** Where the persisted catalogue lives. Must match the scope `refreshModelCatalog` wrote with. */
-interface CatalogScope {
+export interface CatalogScope {
   home?: string
   env?: Record<string, string | undefined>
 }

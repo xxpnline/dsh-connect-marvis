@@ -21,7 +21,7 @@ gates that verified their own input.
 | 4 | `verify:coverage` | every approved module is reachable from a test | untested modules, stale exemptions |
 | 5 | `verify:surface` | export names in `scripts/approved-exports.mjs` vs the built modules | removed exports, backdoors |
 | 6 | `verify:tests` | **the bytes of every test file** (`scripts/approved-tests.mjs`) plus a real suite run | rewritten tests, filler inflation, hollowed bodies |
-| 7 | `verify:env` | the **shape of the source**: every environment read must spell its name at the read site (no computed keys, no enumeration, no runtime-assembled names), the `process` surface is a closed ten-name whitelist, and eleven identifier forms that exist only to discover or disguise an environment are banned; plus a behavioural diff of all 38 modules with and without a test-runner environment **and** with and without `--test-*` argv | gating behaviour on `NODE_TEST_CONTEXT` & friends, computed `process.env[k]` lookups, environment enumeration, default-parameter aliases with runtime-assembled keys (round 6 B1, round 7 I9c, round 8 B1/B2) |
+| 7 | `verify:env` | the **shape of the source**: every environment read must spell its name at the read site (no computed keys, no enumeration, no runtime-assembled names), the `process` surface is a closed ten-name whitelist, and eleven identifier forms that exist only to discover or disguise an environment are banned; plus a behavioural diff of all 39 modules with and without a test-runner environment **and** with and without `--test-*` argv | gating behaviour on `NODE_TEST_CONTEXT` & friends, computed `process.env[k]` lookups, environment enumeration, default-parameter aliases with runtime-assembled keys (round 6 B1, round 7 I9c, round 8 B1/B2) |
 | 8 | `verify:fresh` | **the bytes of `lib/` against a fresh build of `src/`** — hashes the shipped tree, rebuilds, hashes again, and fails when the two disagree | a stale `lib/`: every gate above judges the bytes on disk, so a forgotten rebuild leaves seven greens over code that is not the code under review (round 8, reproducible-dimension finding) |
 | 9 | `verify:struct` | **the line budget the plan wrote for `src/client/**` and `src/web-routes*.ts`** — 500 lines per file, one line over is red | a rule that existed only as prose: `grep -rn T-STRUCT` over the code matched nothing, so `web-routes.ts` shipped through nine review rounds at 629 lines while every gate stayed green (round 9, maintainability-dimension finding) |
 
@@ -379,7 +379,7 @@ observe and started checking the **shape** of the code instead:
   `Reflect.ownKeys`, `Reflect.getOwnPropertyDescriptor`, `Object.hasOwn`, `node:test`,
   `worker_threads` — are banned outright;
 * and the shapes the AST layer reads are cross-checked against the behavioural diff, which still runs
-  the 38 modules with and without a test-runner environment and with and without `--test-*` argv.
+  the 39 modules with and without a test-runner environment and with and without `--test-*` argv.
 
 This works for this codebase because the codebase already complies. Measured with the TypeScript
 parser, all 41 `process.env` reads in `src/` are literal (23 destructuring defaults, 7 parameter

@@ -17,7 +17,7 @@ import test from 'node:test'
 
 import { normalizeConfig } from '../.v2-test/targets/config.js'
 import { CODES, MarvisError } from '../.v2-test/targets/errors.js'
-import { DEFAULT_MAX_TOKENS, DEFAULT_MODEL_ID, CONTEXT_WINDOW } from '../.v2-test/targets/models.js'
+import { DEFAULT_MAX_TOKENS, DEFAULT_MODEL_ID, CONTEXT_WINDOW, refreshModelCatalog } from '../.v2-test/targets/models.js'
 import { modelsPayload } from '../.v2-test/targets/web-routes-console.js'
 import {
   DAYS_MAX,
@@ -332,6 +332,26 @@ test('S23 modelsPayload exposes defaultModel metadata and guard-worded context w
   assert.equal(defaultModel.maxTokens, DEFAULT_MAX_TOKENS)
   assert.equal(typeof defaultModel.description, 'string', 'the default model has a localized description')
   assert.ok(defaultModel.description.length > 0)
+})
+
+test('S25 modelsPayload reads the catalogue of the home it is given, not the ambient one', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'marvis-v2-models-home-'))
+  const other = mkdtempSync(join(tmpdir(), 'marvis-v2-models-other-'))
+  const payload = { code: 0, providers: [{ provider: 'marvis', plans: [{ enable: 1, models: [{ model_id: 'scoped', name: 'Scoped' }] }] }] }
+  const written = await refreshModelCatalog({
+    home,
+    accessKey: 'k',
+    timeoutMs: 500,
+    cookieReader: async () => 'openid=a; accessToken=b',
+    fetchImpl: async () => ({ ok: true, status: 200, text: async () => JSON.stringify(payload) }),
+  })
+  assert.equal(written.ok, true, 'the refresh must succeed: ' + String(written.reason))
+
+  const here = modelsPayload({ config: {}, locale: 'en', home, env: {} })
+  assert.ok(here.models.some((model) => model.id === 'custom:scoped'), 'the home it was written to sees the model: ' + here.models.map((m) => m.id).join(','))
+
+  const elsewhere = modelsPayload({ config: {}, locale: 'en', home: other, env: {} })
+  assert.equal(elsewhere.models.some((model) => model.id === 'custom:scoped'), false, 'a different home must not see it')
 })
 
 test('S24 modelsPayload publishes custom models with prefixed ids and non-default flags', () => {
