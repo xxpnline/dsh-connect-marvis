@@ -57,6 +57,7 @@ export const APPROVED_EXPORT_SURFACE = Object.freeze({
   "web-routes": Object.freeze(["ROUTE_PATHS", "WEB_ROUTE_PREFIX", "createWebRoutes", "registerWebRoutes", "resetSummaryInflight"]),
   "web-routes-actions": Object.freeze(["ACTION_PATHS", "detectMachineAccount", "maskAccount", "policyPath", "readBody", "readPolicy", "runAction"]),
   "web-routes-console": Object.freeze(["ABSENT_CAPABILITIES", "SNAPSHOT_STALE_MS", "WALLET_STALE_MS", "buildChecks", "canWrite", "capabilitiesPayload", "diagnosticsPayload", "modelsPayload", "newestSnapshotAt", "poolPayload", "summarizeChecks"]),
+  "web-routes-summary": Object.freeze(["handleSummary", "resetSummaryInflight"]),
   "web-routes-util": Object.freeze(["DAYS_MAX", "DAYS_MIN", "TRANSPORT_CODES", "cacheStamp", "errorObject", "failure", "isLoopback", "parseDays", "safeMessage", "sanitizeParam", "sendJson", "warning"]),
   "web-routes-views": Object.freeze(["accountsView", "budgetView", "limiterView", "walletView"]),
 })
