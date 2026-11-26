@@ -127,12 +127,15 @@ node lib/bin.js doctor --json     # 健康检查：agent_ready / 鉴权来源 / 
 node lib/bin.js identity --json   # 本机登录账号：昵称、登录方式、openid 掩码、token 到期
 node lib/bin.js wallet --json     # 额度与积分概览（60s 节流，跨进程共享）
 node lib/bin.js models --json     # default + custom:<id>
+node lib/bin.js models refresh    # 从 REST 重新发现目录并立刻落盘（需 MARVIS_ACCESS_KEY）
+node lib/bin.js stats --json      # 用量/额度汇总（7 天窗口，--days 可改）
+node lib/bin.js daily --json      # 每日额度快照（非签到；同日第二次 created:false）
 node lib/bin.js login --json      # 通过 CDP 重新发现 token 并写入缓存
 node lib/bin.js accounts list     # 多账号：list / add --token-stdin / use / test / remove
 node lib/bin.js version
 ```
 
-`doctor` / `wallet` / `models` / `login` / `accounts` 成功退出码 0，运行期失败 1，用法错误 2；
+`doctor` / `wallet` / `models` / `stats` / `daily` / `login` / `accounts` 成功退出码 0，运行期失败 1，用法错误 2；
 `accounts` 还按 PLAN §2.6 使用 3（限流/冷却）、4（预算）、5（无账号）、6（状态锁/损坏）。
 `--lang zh|en` 强制语言；默认跟随 DSH settings `locale.preference`，再退到 `Intl`。
 

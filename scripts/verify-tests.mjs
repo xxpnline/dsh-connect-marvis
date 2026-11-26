@@ -65,7 +65,10 @@ const quiet = process.argv.includes('--quiet')
  * EPERM contention (1441, 8c56f43), D124/D125 for the tri-state staleness (1443, 8638036),
  * D126–D129 for the identity check, the spin budget and the two loop deadlines (1447, f7aa7f2), and
  * D130–D132 for the default deadline, holder liveness and release identity (1450, 0027f62), and then
- * the round-9 tests for the C-A09 export resolution and the secret scanner's own rules (1456).
+ * the round-9 tests for the C-A09 export resolution and the secret scanner's own rules (1456),
+ * and finally the entry-point tests the coverage review asked for: `models refresh` was a real
+ * function with no caller and `stats`/`daily` had no end-to-end test, so both got product
+ * entry points pinned by five tests (1461).
  *
  * The intermediate values 1444, 1445 and 1448 appear in earlier drafts of this comment but were
  * never committed as constants: those tests were written between commits. `git log -S` on the two
@@ -73,7 +76,7 @@ const quiet = process.argv.includes('--quiet')
  * pass — add tests instead. It must equal `ANCHOR_MIN_PASS` in `scripts/approved-tests.mjs`; the
  * pair is the anchor.
  */
-const APPROVED_MIN_PASS = 1456
+const APPROVED_MIN_PASS = 1461
 
 /** Minimum number of test FILES. Must equal `ANCHOR_MIN_TEST_FILES`. */
 const APPROVED_MIN_TEST_FILES = 59

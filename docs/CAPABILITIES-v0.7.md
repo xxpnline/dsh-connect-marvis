@@ -53,8 +53,8 @@
 | G2 | 会话复用（同 conversation_id） | ✅ 已验证 | `tests/adapter.test.mjs` U50 |
 | G3 | 限流/冷却/预算门 | ✅ 已验证 | 预算门在 gateway 连接之前，`scripts/integration.mjs` I05 `socketsOpened=0` |
 | G4 | 多账号池与失败换号 | ✅ 已验证 | `tests/accounts.test.mjs` A01–A08；401/402/429 映射 |
-| G5 | 模型目录自动读取 + 即刻落盘 | ⚠️ 库函数已验证，产品内不可触发 | `refreshModelCatalog()` 在 `src/models.ts:229`；全仓无调用点、无单测、CLI 无 `models refresh`、Web 只读，用户无法从产品内触发刷新（纯函数 `normalizeCatalog`/`diffModels` 等 7 个函数有测试，见 `tests/v2-core-models.test.mjs:19`） |
-| G6 | 额度/用量/每日快照 | ✅ 已验证 | `stats`/`daily` 子命令；快照文案为「每日额度快照（非签到）」 |
+| G5 | 模型目录自动读取 + 即刻落盘 | ✅ 已验证 | `refreshModelCatalog()` 在 `src/models.ts:229`，产品入口是 `dsh-connect-marvis models refresh`（`src/bin.ts` 的 `models` 分支；发现即落盘，后续所有进程的 `listModels` 立刻生效）。四条测试钉住入口与失败面：`tests/v2-core-bin.test.mjs` B232（无 accessKey → `no_access_key` 且 exit 1）、B233（后端不可达 → `unreachable` 且 exit 1）、B234（未知子命令 → exit 2）。真实刷新需要 `MARVIS_ACCESS_KEY` 与可用的 CDP/cookie，未在单测里伪造成功路径 |
+| G6 | 额度/用量/每日快照 | ✅ 已验证 | `stats`/`daily` 子命令；快照文案为「每日额度快照（非签到）」。端到端测试：`tests/v2-core-bin.test.mjs` B235（`stats --json` 走完整收集路径、`source` 合法、不可达网关进 `problems` 而不是崩）、B236（同日第二次 `daily` 返回 `created:false` 且路径不变、`checkin.supported=false`） |
 | G7 | Web 控制台 18 条 exact 路由 + `/marvis` prefix | ✅ 已验证 | `tests/v2-routes-*.test.mjs`（order/security/validation）与 `tests/web-routes.test.mjs` |
 | G8 | 客户端 UI：胶囊 + 五面板设置页 | ✅ 已验证 | `tests/client.test.mjs` 28 条；`settings.section` order=34、`conversation.input.model.label` priority=-1。**范围：仅 gateway provider**（见 N8） |
 | G9 | CLI（doctor/wallet/models/accounts/stats/daily/…） | ✅ 已验证 | `tests/v2-core-bin.test.mjs` 与 `tests/bin.test.mjs`；退出码 0–6 |

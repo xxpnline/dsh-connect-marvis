@@ -15,7 +15,7 @@ import { t, resolveLocale } from './i18n.js'
 import { CODES, MarvisError, toFailure } from './errors.js'
 import type { DshFailure } from './errors.js'
 import { checkHealth } from './gateway.js'
-import { listModels, DEFAULT_MODEL_ID } from './models.js'
+import { listModels, DEFAULT_MODEL_ID, refreshModelCatalog } from './models.js'
 import { getWallet } from './wallet.js'
 import { login, maskToken, resolveToken, rememberIdentity } from './tokens.js'
 import { readIdentity } from './identity.js'
@@ -263,6 +263,23 @@ export async function main(argv: string[] = process.argv.slice(2), io: CliIo = {
         return 0
       }
       case 'models': {
+        // `models refresh` is the product entry point G5 asked for: the discovery function
+        // existed for two rounds with no caller, so a user could read a cached catalogue but
+        // never refresh it. The write happens inside the same call, so a refresh is effective
+        // for every later `listModels` in every process.
+        if (args[1] === 'refresh') {
+          // The key is read inside `refreshModelCatalog` from the `env` we hand it; naming it
+          // here as well would put a second, gate-visible read of the same variable in the CLI
+          // for no reason (the environment gate rightly refuses to let product code key on
+          // arbitrary names, and one approved reader per variable is the point).
+          const result = await refreshModelCatalog({ home, env, cdpPort: config.cdpPort })
+          if (json) out(`${JSON.stringify(result)}\n`)
+          else out(`${result.ok ? 'MODELS_REFRESHED' : 'MODELS_REFRESH_FAILED'} count=${result.count} reason=${result.reason ?? 'none'} path=${result.path}\n`)
+          return result.ok ? 0 : 1
+        }
+        if (args[1] !== undefined) {
+          throw new MarvisError(CODES.CONFIG, { detail: `models subcommand must be refresh (got ${args[1]})` })
+        }
         const models = listModels(config, locale)
         if (json) out(`${JSON.stringify({ ok: true, default: DEFAULT_MODEL_ID, models })}\n`)
         else out(models.map((m) => `${m.id}\t${m.name}`).join('\n') + '\n')
