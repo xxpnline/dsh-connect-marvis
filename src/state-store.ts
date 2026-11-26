@@ -64,6 +64,24 @@ const LOCK_STALE_MS = 30000
 const LOCK_TIMEOUT_MS = 5000
 
 /**
+ * The deadline is measured on a monotonic clock, never on `Date.now()`.
+ *
+ * This is not a style preference. A release-candidate gate run reported a call that passed
+ * `timeoutMs: 120000` giving up after 7.1 s with MARVIS_STATE_LOCK_TIMEOUT. A 120 s deadline
+ * cannot expire in 7.1 s of wall clock, so the only mechanism consistent with that report is the
+ * wall clock itself jumping forward while the call waited (Windows corrects time during NTP sync,
+ * and this box had been under load for hours). A forward jump also breaks the opposite style of
+ * caller that measures elapsed time by subtraction, and a backward jump lets a wait run past any
+ * deadline at all.
+ *
+ * So there are two clocks here, on purpose: `now` stays wall clock because the staleness check
+ * compares it against a file mtime and the lock identity records a human-readable `at`; the
+ * deadline uses `mono`, which only ever moves forward. Nothing else may use `mono` for timestamps,
+ * and nothing may compare file mtimes against it.
+ */
+const monotonicNow = (): number => performance.now()
+
+/**
  * How many contended attempts are retried without sleeping.
  *
  * The lock is a file, so a waiter only wins inside the few microseconds between the holder's
@@ -127,6 +145,13 @@ interface WriteOptions extends ReadWriteOptions {
  * A missing file is not an error (the caller gets a fresh copy of `fallback`); a file
  * that exists but is not valid JSON throws `MARVIS_STATE_CORRUPT`, which callers such
  * as the budget gate treat as fail-closed.
+ *
+ * A root that is a JSON array is refused for the same reason. An array is a non-null object,
+ * so the first version of this check let `[1,2]` through: the budget gate then read "no
+ * budget, nothing spent" out of it and opened, and the next write put a fresh state object
+ * back in its place. One damaged root became a silent reset of the day's accounting. The
+ * refusal is what makes "the gate fails closed" true at the file boundary rather than only
+ * at the field boundary.
  */
 export function readState<T>(file: string, fallback: T, options: ReadWriteOptions = {}): T {
   const fs = options.fs ?? fsDefault
@@ -139,7 +164,7 @@ export function readState<T>(file: string, fallback: T, options: ReadWriteOption
   }
   try {
     const value: unknown = JSON.parse(text)
-    if (value === null || typeof value !== 'object') throw new Error('state root is not an object')
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('state root is not a plain object')
     return value as T
   } catch (err) {
     throw new MarvisError(CODES.STATE_CORRUPT, { detail: file, cause: err })
@@ -291,6 +316,8 @@ interface LockOptions extends ReadWriteOptions {
   staleMs?: number
   now?: () => number
   sleep?: (ms: number) => Promise<void>
+  /** Monotonic milliseconds; defaults to `performance.now()`. Injected only by tests. */
+  mono?: () => number
 }
 
 /**
@@ -304,10 +331,13 @@ export async function withStateLock<T>(lockPath: string, fn: () => T | Promise<T
   const timeoutMs = options.timeoutMs ?? LOCK_TIMEOUT_MS
   const staleMs = options.staleMs ?? LOCK_STALE_MS
   const now = options.now ?? Date.now
+  const mono = options.mono ?? monotonicNow
   const sleep = options.sleep ?? defaultSleep
   const fs = options.fs ?? fsDefault
   fs.mkdirSync(dirname(lockPath), { recursive: true })
-  const startedAt = now()
+  // Computed once, from the monotonic clock: see the JSDoc on monotonicNow for why this is not
+  // `now() + timeoutMs`, and why `startedAt` no longer exists at all.
+  const deadlineAt = mono() + timeoutMs
   let attempts = 0
   // This acquisition owns the lock only if the file at that path still carries this token. The
   // release path below compares it before unlinking; without that comparison A finishing can
@@ -370,7 +400,7 @@ export async function withStateLock<T>(lockPath: string, fn: () => T | Promise<T
             // A lock that keeps being judged stale and keeps changing identity would spin here
             // forever without ever reaching the wait branch below, so the deadline is enforced on
             // this path too.
-            if (now() - startedAt > timeoutMs) {
+            if (mono() > deadlineAt) {
               throw new MarvisError(CODES.STATE_LOCK_TIMEOUT, { detail: lockPath })
             }
             continue
@@ -382,7 +412,7 @@ export async function withStateLock<T>(lockPath: string, fn: () => T | Promise<T
           if (observed.verdict === 'gone') {
             // Under heavy contention "exists at open, gone at stat" can repeat indefinitely. The
             // retry is free, but it is still a loop, so it gets the same deadline as the rest.
-            if (now() - startedAt > timeoutMs) {
+            if (mono() > deadlineAt) {
               throw new MarvisError(CODES.STATE_LOCK_TIMEOUT, { detail: lockPath })
             }
             continue
@@ -391,7 +421,7 @@ export async function withStateLock<T>(lockPath: string, fn: () => T | Promise<T
         // 'live' and 'unknown' both wait. 'unknown' is the important one: the lock exists and we
         // could not read its age, so reclaiming would be a guess — and the guess used to be
         // made here let two processes into the critical section at once.
-        if (now() - startedAt > timeoutMs) {
+        if (mono() > deadlineAt) {
           throw new MarvisError(CODES.STATE_LOCK_TIMEOUT, { detail: lockPath })
         }
         attempts += 1
