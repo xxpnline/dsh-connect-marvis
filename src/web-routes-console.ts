@@ -84,7 +84,7 @@ export const SNAPSHOT_STALE_MS = 48 * 60 * 60 * 1000
 export const WALLET_STALE_MS = 120000
 
 export function modelsPayload(o: ConsoleContext) {
-  const models = listModels(o.config, o.locale).map((model) => ({
+  const models = listModels(o.config, o.locale, { home: o.home, env: o.env }).map((model) => ({
     id: model.id,
     name: model.name,
     description: model.description ?? null,

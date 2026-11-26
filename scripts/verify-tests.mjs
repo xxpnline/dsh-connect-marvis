@@ -69,8 +69,10 @@ const quiet = process.argv.includes('--quiet')
  * and finally the entry-point tests the coverage review asked for: `models refresh` was a real
  * function with no caller and `stats`/`daily` had no end-to-end test, so both got product
  * entry points pinned by five tests (1461), and then the round-9 secret-scanner tests that
- * pin the widened rules and the file-scoped allow-list (1463); Y114-Y116 add the G5 success path
- * and the catalogue-scope regression (1466).
+ * pin the widened rules and the file-scoped allow-list (1463 — that is what the tests were for; the
+ * constant itself jumped straight from 1456 to 1461, so 1463 was never a committed floor value).
+ * Y114-Y116 add the G5 success path and the catalogue-scope regression (1466); S25 pins the two
+ * HTTP readers to the same scope and takes it to 1467.
  *
  * The intermediate values 1444, 1445 and 1448 appear in earlier drafts of this comment but were
  * never committed as constants: those tests were written between commits. `git log -S` on the two
@@ -78,7 +80,7 @@ const quiet = process.argv.includes('--quiet')
  * pass — add tests instead. It must equal `ANCHOR_MIN_PASS` in `scripts/approved-tests.mjs`; the
  * pair is the anchor.
  */
-const APPROVED_MIN_PASS = 1466
+const APPROVED_MIN_PASS = 1467
 
 /** Minimum number of test FILES. Must equal `ANCHOR_MIN_TEST_FILES`. */
 const APPROVED_MIN_TEST_FILES = 59

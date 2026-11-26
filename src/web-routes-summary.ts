@@ -9,7 +9,7 @@
 import { AccountStore } from './accounts.js'
 import { CODES, MarvisError, type Locale } from './errors.js'
 import { readIdentity } from './identity.js'
-import { DEFAULT_MODEL_ID, listModels } from './models.js'
+import { DEFAULT_MODEL_ID, listModels, type CatalogScope } from './models.js'
 import { emptyUsageState, readUsage, summarizeUsage } from './usage.js'
 import { cacheStamp, safeMessage, sanitizeParam, warning } from './web-routes-util.js'
 import { accountsView, budgetView, limiterView, walletView } from './web-routes-views.js'
@@ -69,14 +69,14 @@ export function resetSummaryInflight() {
 }
 
 /** Echo, never invent: absent parameters stay null (PLAN-UI §2.2 `selection`). */
-function selectionView(url: URL, config: MarvisConfigWithIndex, locale: Locale) {
+function selectionView(url: URL, config: MarvisConfigWithIndex, locale: Locale, scope: CatalogScope) {
   const providerParam = url.searchParams.get('provider')
   const modelParam = url.searchParams.get('model')
   const effortParam = url.searchParams.get('reasoningEffort') ?? url.searchParams.get('effort')
   if (providerParam === null && modelParam === null && effortParam === null) {
     return { provider: null, model: null, reasoningEffort: null, source: 'unknown' }
   }
-  const models = listModels(config, locale)
+  const models = listModels(config, locale, scope)
   const requestedModel = modelParam === null ? '' : sanitizeParam(modelParam, '')
   return {
     provider: providerParam === null ? null : sanitizeParam(providerParam, '') || null,
@@ -184,7 +184,7 @@ export async function handleSummary(o: SummaryContext, url: URL, { days, now }: 
     accounts: accountsView(accounts, active?.id ?? null, now, o.locale),
     account,
     limiter,
-    selection: selectionView(url, o.config, o.locale),
+    selection: selectionView(url, o.config, o.locale, { home: o.home, env: o.env }),
     warnings,
   }
 
