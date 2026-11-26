@@ -482,10 +482,24 @@ const dir = tmpDir()
 })
 
 test("A151 a corrupt accounts.json is reported as STATE_CORRUPT", async () => {
-const dir = tmpDir()
+  // Not "reads as empty": an accounts field of the wrong type must be reported, because the next
+  // write would persist the empty list over whatever the file used to hold.
+  const dir = tmpDir()
   const store = new AccountStore({ home: dir, env: {} })
   writeState(store.file, { accounts: 'not-an-array' })
-  assert.deepEqual(store.list(), [])
+  assert.throws(() => store.list(), (err) => err.code === 'MARVIS_STATE_CORRUPT')
+})
+
+test("A151b a write refuses to overwrite a wrong-shaped accounts file", async () => {
+  const dir = tmpDir()
+  const store = new AccountStore({ home: dir, env: {} })
+  writeState(store.file, { accounts: 'not-an-array' })
+  await assert.rejects(
+    () => store.add({ label: 'a', host: '127.0.0.1', port: 1, token: 't' }),
+    (err) => err.code === 'MARVIS_STATE_CORRUPT',
+  )
+  const after = JSON.parse(readFileSync(store.file, 'utf8'))
+  assert.equal(after.accounts, 'not-an-array', 'the damaged field must be left as it was')
 })
 
 test("A152 markOk with injected clock uses ISO timestamps", async () => {
@@ -533,6 +547,20 @@ const dir = tmpDir()
   const list = store.list()
   list.length = 0
   assert.equal(store.list().length, 1)
+})
+
+test('A151c a null accounts field is corrupt and a write leaves it alone', async () => {
+  // Same rule as A151/A151b, for the value that slips past a `!= null` style guard.
+  const dir = tmpDir()
+  const store = new AccountStore({ home: dir, env: {} })
+  writeState(store.file, { accounts: null })
+  assert.throws(() => store.list(), (err) => err.code === "MARVIS_STATE_CORRUPT")
+  await assert.rejects(
+    () => store.add({ label: 'a', host: '127.0.0.1', port: 1, token: 't' }),
+    (err) => err.code === "MARVIS_STATE_CORRUPT",
+  )
+  const after = JSON.parse(readFileSync(store.file, "utf8"))
+  assert.equal(after.accounts, null, "the damaged field must be left as it was")
 })
 
 // ---- end of generated suite ----

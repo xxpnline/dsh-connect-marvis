@@ -293,6 +293,26 @@ export async function recordTurnUsage({
   return { date, cost, input, cached, output }
 }
 
+/**
+ * Why a usage file cannot be trusted to carry a budget, or null when it can.
+ *
+ * A missing field is an older file and stays tolerated. A field that is present and the wrong
+ * shape is not: reading it as "nothing spent" would un-spend the day, and this is the gate that
+ * decides whether a request may run, so that mistake is the expensive one.
+ */
+function budgetShapeError(state: unknown): string | null {
+  if (!isRecord(state)) return null
+  const raw = state.budget
+  if (raw === undefined) return null
+  if (!isRecord(raw)) return 'budget is not an object'
+  const badDate = raw.date !== undefined && typeof raw.date !== 'string'
+  const badUsed =
+    raw.usedTokens !== undefined &&
+    (typeof raw.usedTokens !== 'number' || !Number.isFinite(raw.usedTokens))
+  if (badDate || badUsed) return 'budget.date/usedTokens have the wrong type'
+  return null
+}
+
 interface BudgetResult {
   ok: boolean
   used: number
@@ -319,6 +339,10 @@ export function checkBudget({ state, config, now = Date.now() }: CheckBudgetOpti
   const limit = num(config?.budgetDailyTokens)
   if (config?.budgetEnabled === false) {
     return { ok: true, skipped: true, used: 0, limit, remaining: limit }
+  }
+  const shape = budgetShapeError(state)
+  if (shape !== null && config?.budgetFailClosed !== false) {
+    throw new MarvisError(CODES.STATE_CORRUPT, { detail: shape })
   }
   const today = dayKey(now)
   const budget: BudgetState =
@@ -351,6 +375,10 @@ export async function checkBudgetFile({ home, config, env = process.env, now = D
   await withStateLock(`${file}.lock`, () => {
     state = readState(file, emptyUsageState())
   })
+  const shape = budgetShapeError(state)
+  if (shape !== null && config?.budgetFailClosed !== false) {
+    throw new MarvisError(CODES.STATE_CORRUPT, { detail: shape })
+  }
   return checkBudget({ state: ensureUsageState(state), config, now })
 }
 

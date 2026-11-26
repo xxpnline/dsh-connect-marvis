@@ -320,10 +320,21 @@ test("U134 checkBudget treats a missing config limit as zero and fails closed", 
 assert.throws(() => checkBudget({ state: {}, config: {}, now: NOW }), (err) => err.code === CODES.BUDGET_EXCEEDED)
 })
 
-test("U135 checkBudget handles malformed state without throwing when limit is positive", async () => {
-const r = checkBudget({ state: { budget: 'bad' }, config: { budgetDailyTokens: 10 }, now: NOW })
-  assert.equal(r.used, 0)
-  assert.equal(r.remaining, 10)
+test("U135 checkBudget fails closed on a malformed budget field", async () => {
+  // A malformed budget must not read as "nothing spent": that is a silent budget reset, and this
+  // is the function the adapter calls before every turn. The old body of this test asserted
+  // used === 0, which made the fail-open look verified.
+  assert.throws(
+    () => checkBudget({ state: { budget: 'bad' }, config: { budgetDailyTokens: 10 }, now: NOW }),
+    (err) => err.code === CODES.STATE_CORRUPT,
+  )
+  const relaxed = checkBudget({
+    state: { budget: 'bad' },
+    config: { budgetDailyTokens: 10, budgetFailClosed: false },
+    now: NOW,
+  })
+  assert.equal(relaxed.used, 0)
+  assert.equal(relaxed.remaining, 10)
 })
 
 test("U136 checkBudgetFile reads the shared state file under the lock", async () => {

@@ -17,6 +17,7 @@ const NOW = Date.parse('2026-11-24T04:00:00.000Z')
 const ISO_NOW = new Date(NOW).toISOString()
 
 import { checkBudget, readBudget, todayKey, usagePath as budgetUsagePath } from '../.v2-test/targets/budget.js'
+import { checkBudgetFile } from '../.v2-test/targets/usage.js'
 import { writeState, readState } from '../.v2-test/targets/state-store.js'
 
 function budgetConfig(overrides = {}) {
@@ -130,11 +131,101 @@ test('B115 readBudget degrades to zero usage on corrupt state when budgetFailClo
   writeFileSync(budgetUsagePath({ home: dir, config, env: {} }), '{bad')
   assert.equal(readBudget({ home: dir, config, env: {}, now: NOW }).usedTokens, 0)
 })
-test('B116 readBudget ignores a non-object budget field', () => {
+test('B116 readBudget fails closed on a non-object budget field', () => {
+  // A file that parses but has the wrong shape must not read as "nothing spent today": that is a
+  // silent budget reset, which is the one thing the fail-closed rule exists to prevent.
   const dir = tmpDir()
   const config = budgetConfig({ stateDir: dir })
   writeState(budgetUsagePath({ home: dir, config, env: {} }), { budget: 'oops' })
+  assert.throws(
+    () => readBudget({ home: dir, config, env: {}, now: NOW }),
+    (err) => err.code === 'MARVIS_STATE_CORRUPT',
+  )
+})
+
+test('B116b a wrong-shaped budget degrades to zero only when budgetFailClosed is false', () => {
+  const dir = tmpDir()
+  const config = { ...budgetConfig({ stateDir: dir }), budgetFailClosed: false }
+  writeState(budgetUsagePath({ home: dir, config, env: {} }), { budget: 'oops' })
   assert.equal(readBudget({ home: dir, config, env: {}, now: NOW }).usedTokens, 0)
+})
+
+test('B116c a budget with a non-numeric usedTokens fails closed instead of reading as zero', () => {
+  const dir = tmpDir()
+  const config = budgetConfig({ stateDir: dir })
+  writeState(budgetUsagePath({ home: dir, config, env: {} }), {
+    budget: { date: '2026-01-01', usedTokens: 'lots' },
+  })
+  assert.throws(
+    () => readBudget({ home: dir, config, env: {}, now: NOW }),
+    (err) => err.code === 'MARVIS_STATE_CORRUPT',
+  )
+})
+
+test('B116d a null budget field is corrupt, not an empty day', () => {
+  // null is a present field. Reading it as zero would un-spend the day, which is exactly the
+  // fail-open B116 was written to stop; a missing field stays tolerated, a null one does not.
+  const dir = tmpDir()
+  const config = budgetConfig({ stateDir: dir })
+  writeState(budgetUsagePath({ home: dir, config, env: {} }), { budget: null })
+  assert.throws(
+    () => readBudget({ home: dir, config, env: {}, now: NOW }),
+    (err) => err.code === "MARVIS_STATE_CORRUPT",
+  )
+  const relaxed = { ...config, budgetFailClosed: false }
+  assert.equal(readBudget({ home: dir, config: relaxed, env: {}, now: NOW }).usedTokens, 0)
+})
+
+test('B117 the budget gate fails closed on a malformed budget field', async () => {
+  // checkBudgetFile is what src/adapter.ts and src/cloud-adapter.ts call before every turn.
+  // ensureUsageState() used to replace a non-record budget with the empty one, so the gate saw
+  // "nothing spent today" and let the request through. The file on disk is the evidence; judge
+  // it before normalising it away.
+  const dir = tmpDir()
+  const config = budgetConfig({ stateDir: dir })
+  const file = budgetUsagePath({ home: dir, config, env: {} })
+  writeState(file, { budget: "oops" })
+  await assert.rejects(
+    () => checkBudgetFile({ home: dir, config, env: {} }),
+    (err) => err.code === "MARVIS_STATE_CORRUPT",
+  )
+})
+
+test('B117b the gate degrades to zero only when budgetFailClosed is false', async () => {
+  const dir = tmpDir()
+  const config = { ...budgetConfig({ stateDir: dir }), budgetFailClosed: false }
+  writeState(budgetUsagePath({ home: dir, config, env: {} }), { budget: "oops" })
+  const res = await checkBudgetFile({ home: dir, config, env: {} })
+  assert.equal(res.ok, true)
+  assert.equal(res.used, 0)
+})
+
+test('B117c the gate rejects a null budget and a non-numeric usedTokens', async () => {
+  const dir = tmpDir()
+  const config = budgetConfig({ stateDir: dir })
+  const file = budgetUsagePath({ home: dir, config, env: {} })
+  writeState(file, { budget: null })
+  await assert.rejects(
+    () => checkBudgetFile({ home: dir, config, env: {} }),
+    (err) => err.code === "MARVIS_STATE_CORRUPT",
+  )
+  writeState(file, { budget: { date: todayKey(Date.now()), usedTokens: "lots" } })
+  await assert.rejects(
+    () => checkBudgetFile({ home: dir, config, env: {} }),
+    (err) => err.code === "MARVIS_STATE_CORRUPT",
+  )
+})
+
+test('B117d the gate still honours a well-formed budget from a previous day', async () => {
+  // The rule must not turn a new day into a failure: a different date legitimately means 0 spent.
+  const dir = tmpDir()
+  const config = budgetConfig({ stateDir: dir })
+  writeState(budgetUsagePath({ home: dir, config, env: {} }), {
+    budget: { date: "2000-01-01", usedTokens: 999999 },
+  })
+  const res = await checkBudgetFile({ home: dir, config, env: {} })
+  assert.equal(res.used, 0)
+  assert.equal(res.ok, true)
 })
 
 // ---- end of generated suite ----
