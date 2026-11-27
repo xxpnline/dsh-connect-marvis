@@ -28,13 +28,93 @@ interface Report {
   errors?: DiagError[]
   checkedAt?: string
 }
+interface DiagCheck {
+  id?: string
+  label?: string
+  labelEn?: string
+  level?: string
+  detail?: string
+}
+interface CheckSummary {
+  ok?: number
+  warn?: number
+  fail?: number
+}
 interface DiagnosticsData {
   summary?: unknown
-  diagnostics?: { report?: Report; generatedAt?: string }
+  diagnostics?: {
+    report?: Report
+    generatedAt?: string
+    checks?: DiagCheck[]
+    summary?: CheckSummary
+  }
 }
 interface DiagnosticsTabProps {
   text: unknown
   data: unknown
+}
+
+/** A marker may not contain whitespace, so ids that do are folded to dashes. */
+function checkMarker(check: DiagCheck, index: number): string {
+  var raw = String(check.id || 'check-' + index)
+  return raw.replace(/[^A-Za-z0-9._:-]/g, '-')
+}
+
+function checkLevel(level: string | undefined): string {
+  return level === 'ok' || level === 'warn' || level === 'fail' ? level : 'warn'
+}
+
+function checkLabel(check: DiagCheck, text: Text): string {
+  if (localeId() === 'zh') return check.label || check.id || ''
+  return check.labelEn || check.label || check.id || ''
+}
+
+/** Counts come from the server; when they are missing they are derived so the badge never lies. */
+function checkCounts(checks: DiagCheck[], summary: CheckSummary | undefined): CheckSummary {
+  if (summary && (typeof summary.ok === 'number' || typeof summary.warn === 'number' || typeof summary.fail === 'number')) {
+    return { ok: Number(summary.ok || 0), warn: Number(summary.warn || 0), fail: Number(summary.fail || 0) }
+  }
+  var counts: CheckSummary = { ok: 0, warn: 0, fail: 0 }
+  checks.forEach(function (check) {
+    var level = checkLevel(check.level)
+    counts[level as 'ok' | 'warn' | 'fail'] = Number(counts[level as 'ok' | 'warn' | 'fail'] || 0) + 1
+  })
+  return counts
+}
+
+function checksSection(payload: { checks?: DiagCheck[]; summary?: CheckSummary }, text: Text): React.ReactElement | null {
+  var checks = payload.checks
+  if (!Array.isArray(checks) || checks.length === 0) return null
+  var counts = checkCounts(checks, payload.summary)
+  var line = String(text.diagChecksSummary || '{ok}/{warn}/{fail}')
+  line = line.replace('{ok}', String(counts.ok)).replace('{warn}', String(counts.warn)).replace('{fail}', String(counts.fail))
+  return React.createElement(
+    Section,
+    { title: text.diagChecks, ui: 'marvis-diag-checks' },
+    React.createElement(
+      'div',
+      { className: 'dcm-checks', 'data-dsh-ui': 'marvis-checks' },
+      React.createElement(
+        'p',
+        { className: 'dcm-checks-summary', 'data-dsh-ui': 'marvis-checks-summary' },
+        React.createElement('span', { className: 'dcm-badge dcm-check-ok' }, String(counts.ok) + ' ' + String(text.diagLevelOk || 'ok')),
+        React.createElement('span', { className: 'dcm-badge dcm-check-warn' }, String(counts.warn) + ' ' + String(text.diagLevelWarn || 'warn')),
+        React.createElement('span', { className: 'dcm-badge dcm-check-fail' }, String(counts.fail) + ' ' + String(text.diagLevelFail || 'fail')),
+        React.createElement('span', { className: 'dcm-muted' }, line),
+      ),
+      checks.map(function (check, index) {
+        var level = checkLevel(check.level)
+        var marker = 'marvis-check-' + checkMarker(check, index)
+        return React.createElement(
+          'div',
+          { key: marker, className: 'dcm-check dcm-check-' + level, 'data-dsh-ui': marker, 'data-level': level },
+          React.createElement('span', { className: 'dcm-check-dot' }),
+          React.createElement('span', { className: 'dcm-check-label' }, checkLabel(check, text)),
+          React.createElement('span', { className: 'dcm-check-detail' }, check.detail || ''),
+        )
+      }),
+    ),
+  )
 }
 
 export function DiagnosticsTab(props: DiagnosticsTabProps): React.ReactElement {
@@ -44,9 +124,11 @@ export function DiagnosticsTab(props: DiagnosticsTabProps): React.ReactElement {
   if (!payload || !payload.report) return React.createElement('p', { className: 'dcm-muted' }, text.noData)
   var report = payload.report
   var gateway = report.gateway || {}
+  var checks = checksSection(payload, text)
   return React.createElement(
     'div',
     null,
+    checks,
     React.createElement(
       Section,
       { title: text.diagConnection, ui: 'marvis-diag-connection' },

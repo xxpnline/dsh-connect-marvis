@@ -1,9 +1,26 @@
 import * as React from 'react'
 import { ActionResult } from '../ui.js'
+import { ProgressBar } from '../charts.js'
+import { relativeTime } from '../format.js'
 
 type Text = Record<string, string>
 type ActionFn = (kind: string, ref: string | null, payload?: Record<string, unknown>) => void
 
+/** The gateway listens here unless the operator says otherwise (mirrors src/config.ts). */
+export const DEFAULT_GATEWAY_PORT = 10123
+
+interface Account {
+  id: string
+  label?: string
+  active?: unknown
+  benched?: unknown
+  host?: string
+  port?: string | number
+  lastOkAt?: unknown
+  tokenMasked?: string
+  lastError?: { code?: string; message?: string }
+  wallet?: { avail?: unknown; total?: unknown }
+}
 interface ActivityItem {
   at?: unknown
   kind?: string
@@ -28,6 +45,13 @@ interface ResultLike {
   ok?: boolean
   text: React.ReactNode
 }
+export interface AccountDraft {
+  label?: string
+  host?: string
+  port?: string
+  token?: string
+  [field: string]: string | undefined
+}
 interface ActivityRowsParams {
   activity: ActivityItem[]
 }
@@ -40,13 +64,62 @@ interface BodyParams {
   total: number
   selectAll: () => void
   selectNone: () => void
-  rows: React.ReactElement[]
+  table: React.ReactElement
   policy: Policy
   pool: PoolLike
   importMode: string
   setImportMode: (value: string) => void
   fileRef: React.RefObject<HTMLInputElement | null>
   activityRows: React.ReactElement[]
+  addForm?: React.ReactElement
+}
+interface AccountTableParams {
+  text: Text
+  accounts: Account[]
+  selected: Record<string, boolean>
+  busy: boolean | undefined
+  act: ActionFn
+  toggle: (id: string, on: boolean) => void
+  now: number
+}
+interface AddFormParams {
+  text: Text
+  form: AccountDraft
+  setField: (field: string, value: string) => void
+  busy: boolean | undefined
+  act: ActionFn
+  compact?: boolean
+}
+
+/**
+ * Turn the draft into the one-row import payload.
+ *
+ * The console has no `accounts-add` route and does not need one: `accounts-import` already
+ * accepts a full document, and a single-account document is the same thing with one row. That
+ * keeps the write surface at eighteen actions instead of nineteen.
+ */
+export function addAccountPayload(form: AccountDraft | null | undefined): {
+  accounts: { label: string; host: string; port: number; token: string }[]
+} {
+  const draft = form || {}
+  const rawPort = String(draft.port || '').trim()
+  const port = /^\d+$/.test(rawPort) ? Number(rawPort) : DEFAULT_GATEWAY_PORT
+  return {
+    accounts: [
+      {
+        label: String(draft.label || '').trim(),
+        host: String(draft.host || '').trim() || '127.0.0.1',
+        port,
+        token: String(draft.token || '').trim(),
+      },
+    ],
+  }
+}
+
+/** A draft is submittable once it names the account and carries a token. */
+export function draftReady(form: AccountDraft | null | undefined): boolean {
+  const draft = form || {}
+  return String(draft.label || '').trim().length > 0 && String(draft.token || '').trim().length > 0
 }
 
 export function ActivityRows(p: ActivityRowsParams): React.ReactElement[] {
@@ -65,6 +138,194 @@ export function ActivityRows(p: ActivityRowsParams): React.ReactElement[] {
       React.createElement('span', null, detail.join(' · ')),
     )
   })
+}
+
+function accountActions(account: Account, p: AccountTableParams): React.ReactElement[] {
+  var buttons: React.ReactElement[] = []
+  if (!account.active) {
+    buttons.push(React.createElement('button', {
+      key: 'use',
+      type: 'button',
+      className: 'dcm-button dcm-small',
+      disabled: p.busy,
+      onClick: function () { p.act('use', account.id) },
+      'data-dsh-ui': 'marvis-use-' + account.id,
+    }, p.text.use))
+  }
+  buttons.push(React.createElement('button', {
+    key: 'test',
+    type: 'button',
+    className: 'dcm-button dcm-small',
+    disabled: p.busy,
+    onClick: function () { p.act('test', account.id) },
+    'data-dsh-ui': 'marvis-test-' + account.id,
+  }, p.text.test))
+  buttons.push(React.createElement('button', {
+    key: 'refresh',
+    type: 'button',
+    className: 'dcm-button dcm-small',
+    disabled: p.busy,
+    onClick: function () { p.act('refresh', account.id) },
+    'data-dsh-ui': 'marvis-refresh-account-' + account.id,
+  }, p.text.refreshOne))
+  buttons.push(React.createElement('button', {
+    key: 'remove',
+    type: 'button',
+    className: 'dcm-button dcm-small dcm-danger',
+    disabled: p.busy,
+    onClick: function () { p.act('remove', account.id) },
+    'data-dsh-ui': 'marvis-remove-' + account.id,
+  }, p.text.remove))
+  return buttons
+}
+
+function accountRow(account: Account, p: AccountTableParams): React.ReactElement[] {
+  var wallet = account.wallet
+  // No wallet reading means no wallet line at all: a stray dash under the endpoint reads like
+  // a failed lookup rather than "this account has not been probed yet".
+  var walletCell = wallet && Number(wallet.total) > 0
+    ? React.createElement(ProgressBar, {
+        ui: 'marvis-bar-wallet-' + account.id,
+        label: p.text.walletBar,
+        value: (Number(wallet.avail) / Number(wallet.total)) * 100,
+        forceError: false,
+      })
+    : null
+  var stateCell = account.benched
+    ? React.createElement('span', { className: 'dcm-badge dcm-danger' }, p.text.benched)
+    : account.active
+      ? React.createElement('span', { className: 'dcm-badge dcm-badge-on' }, p.text.active)
+      : React.createElement('span', { className: 'dcm-muted' }, '—')
+  var endpoint = (account.host || '127.0.0.1') + (account.port ? ':' + account.port : '')
+  var main = React.createElement(
+    'tr',
+    {
+      key: account.id,
+      'data-dsh-ui': 'marvis-account-' + account.id,
+      'data-active': account.active ? '1' : '0',
+      'data-selected': p.selected[account.id] === true ? '1' : '0',
+    },
+    React.createElement(
+      'td',
+      { className: 'dcm-td-pick' },
+      React.createElement('input', {
+        type: 'checkbox',
+        checked: p.selected[account.id] === true,
+        disabled: p.busy,
+        onChange: function (event: React.ChangeEvent<HTMLInputElement>) { p.toggle(account.id, event.target.checked) },
+        'aria-label': account.label,
+        'data-dsh-ui': 'marvis-pick-' + account.id,
+      }),
+    ),
+    React.createElement(
+      'td',
+      null,
+      React.createElement('strong', null, account.label),
+      React.createElement('div', { className: 'dcm-caption dcm-muted' }, account.tokenMasked || ''),
+    ),
+    React.createElement('td', null, stateCell),
+    React.createElement(
+      'td',
+      null,
+      React.createElement('span', null, endpoint),
+      React.createElement('div', { className: 'dcm-caption dcm-muted' }, p.text.lastOkAt + ': ' + (relativeTime(account.lastOkAt, p.text, p.now) || '—')),
+      walletCell,
+    ),
+    React.createElement('td', { className: 'dcm-td-ops' }, React.createElement('div', { className: 'dcm-actions' }, accountActions(account, p))),
+  )
+  if (!account.lastError) return [main]
+  var reason = account.lastError.code || ''
+  var message = account.lastError.message ? ' · ' + account.lastError.message : ''
+  return [
+    main,
+    React.createElement(
+      'tr',
+      { key: account.id + '-error', className: 'dcm-row-error', 'data-dsh-ui': 'marvis-account-error-' + account.id },
+      React.createElement(
+        'td',
+        { colSpan: 5, className: 'dcm-danger dcm-caption' },
+        p.text.lastError + ': ' + reason + message,
+      ),
+    ),
+  ]
+}
+
+/** The pool as a table: one row per account, with the actions in the last column. */
+export function AccountTable(p: AccountTableParams): React.ReactElement {
+  var body: React.ReactElement[] = []
+  p.accounts.forEach(function (account) {
+    accountRow(account, p).forEach(function (row) { body.push(row) })
+  })
+  return React.createElement(
+    'table',
+    { className: 'dcm-table dcm-account-table', 'data-dsh-ui': 'marvis-account-table' },
+    React.createElement(
+      'thead',
+      null,
+      React.createElement(
+        'tr',
+        null,
+        React.createElement('th', { className: 'dcm-td-pick' }, React.createElement('span', { className: 'dcm-sr' }, p.text.poolPick || 'select')),
+        React.createElement('th', null, p.text.accountTableLabel || 'Account'),
+        React.createElement('th', null, p.text.accountTableState || 'State'),
+        React.createElement('th', null, p.text.accountTableEndpoint || 'Endpoint'),
+        React.createElement('th', null, p.text.accountTableActions || 'Actions'),
+      ),
+    ),
+    React.createElement('tbody', null, body),
+  )
+}
+
+/**
+ * Add one account by hand.
+ *
+ * This is the same write as the import file, so it posts the same payload shape; nothing here
+ * touches tokens over the wire beyond the single row the operator typed.
+ */
+export function AddAccountForm(p: AddFormParams): React.ReactElement {
+  var field = function (key: string, label: string, placeholder: string, type: string) {
+    return React.createElement(
+      'label',
+      { key: key, className: 'dcm-field' },
+      React.createElement('span', { className: 'dcm-field-k' }, label),
+      React.createElement('input', {
+        type: type,
+        value: p.form[key] || '',
+        placeholder: placeholder,
+        disabled: p.busy,
+        spellCheck: false,
+        autoComplete: 'off',
+        onChange: function (event: React.ChangeEvent<HTMLInputElement>) { p.setField(key, event.target.value) },
+        'data-dsh-ui': 'marvis-add-' + key,
+      }),
+    )
+  }
+  return React.createElement(
+    'div',
+    { className: 'dcm-add' + (p.compact ? ' dcm-add-compact' : ''), 'data-dsh-ui': 'marvis-add-form' },
+    React.createElement('p', { className: 'dcm-muted' }, p.text.addAccountHint),
+    React.createElement(
+      'div',
+      { className: 'dcm-add-grid' },
+      field('label', p.text.addAccountLabel || 'Label', p.text.addAccountLabelPh || 'e.g. Main', 'text'),
+      field('host', p.text.addAccountHost || 'Host', '127.0.0.1', 'text'),
+      field('port', p.text.addAccountPort || 'Port', String(DEFAULT_GATEWAY_PORT), 'text'),
+      field('token', p.text.addAccountToken || 'Token', p.text.addAccountTokenPh || 'paste the account token', 'password'),
+    ),
+    React.createElement(
+      'div',
+      { className: 'dcm-actions' },
+      React.createElement('button', {
+        type: 'button',
+        className: 'dcm-button',
+        disabled: p.busy || !draftReady(p.form),
+        onClick: function () {
+          p.act('import', null, { payload: addAccountPayload(p.form), mode: 'merge' })
+        },
+        'data-dsh-ui': 'marvis-add-submit',
+      }, p.text.addAccountSubmit || 'Add'),
+    ),
+  )
 }
 
 export function renderAccountsBody(p: BodyParams): React.ReactElement {
@@ -98,7 +359,7 @@ export function renderAccountsBody(p: BodyParams): React.ReactElement {
           'data-dsh-ui': 'marvis-redetect',
         }, p.text.redetect),
       ),
-      React.createElement('ul', { className: 'dcm-list' }, p.rows),
+      p.table,
     ),
     React.createElement(
       'section',
@@ -144,6 +405,7 @@ export function renderAccountsBody(p: BodyParams): React.ReactElement {
       { className: 'dcm-section' },
       React.createElement('h3', { className: 'dcm-section-title' }, p.text.exportAccounts + ' / ' + p.text.importAccounts),
       React.createElement('p', { className: 'dcm-muted' }, p.text.exportWarn),
+      p.addForm || null,
       React.createElement(
         'div',
         { className: 'dcm-actions' },

@@ -105,6 +105,9 @@ export function usageDays(usage: unknown): { date: string; total: number }[] {
     if (!Number.isFinite(total)) continue
     out.push({ date: isRecord(row) && row.date ? String(row.date) : '', total })
   }
+  // The gateway hands `/usage-days` back newest-first; a trend has to read oldest-first.
+  // Sort here rather than at the source so every caller (chart, tests, future tabs) agrees.
+  out.sort((left, right) => (left.date < right.date ? -1 : left.date > right.date ? 1 : 0))
   return out
 }
 
