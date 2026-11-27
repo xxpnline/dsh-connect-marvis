@@ -23,7 +23,7 @@ netstat -ano | grep ':9222 .*LISTENING'          → 无输出
 > **本文件 §2–§6 的时点**：正文是从 v0.7.0 到 R12 的累积记录，每一段的数字都属于写下它的那一轮，
 > 不追溯改写（各段结尾都注明了当时的值）。`v07-live/` 是 v0.7.0 的工作目录，**不属于本仓库**；
 > 当前 head 的同类证据在 `../.plan-review/artifacts/v2/cloud-final-head-r17.txt`（同树构建、整套测试、九道闸、
-> 28 组攻击）、`v19-cloud/`（打包产物真机）、`v18b-multiturn/`（同一 session 两轮）、`v18b-web/`（served app）、
+> 其中 12 组在本树重跑）、`v19-web-chat/`（served app 内两轮真对话）、`v18-multiturn/`（headless 同一 session 两轮）、`v18-web/`（served app 八项 HTTP 断言）、
 > `r12-corrupt-gate/`（损坏态被拒）、`v17-product-probe.txt`（Marvis 零进程下产品模块读凭据并现算 uskey）。
 > 判"这一段是 A 类"时，请先看它自己写的时点，再看那份时点的文件是否还在。
 
