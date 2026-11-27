@@ -14,7 +14,7 @@
   `@deepseek-ai/*` 裸 import，因此不受 profile 里 peer 版本漂移影响。
 - 适配器实现运行中 DSH（0.2.2-rc.5）实际调用的 `prepareCall()` / `stream()` 契约，
   `model.context = { contextWindow }`。
-- 真实运行证据（全部在仓库外，路径相对本仓库）：`../.plan-review/artifacts/v2/cloud-final-head-r17.txt`
+- 真实运行证据（全部在仓库外，路径相对本仓库）：`../../.plan-review/artifacts/v2/cloud-final-head-r17.txt`
   （构建、整套测试、九道闸的同一棵树。攻击矩阵在这棵树上重跑 12 组、全绿 0 红；其余 16 组未在本树重跑，
   而九道闸脚本的逻辑与 `f99ff30` 那轮 28/28 全绿逐字节相同、`verify-tests.mjs` 的全部改动只是注释与下限常量
   ——那份文件明写它没有宣称"28 组都在本树被抓到过"）、
@@ -216,4 +216,4 @@ v0.3 U1–U4（只读路由、输入框胶囊、模型标签槽、额度快照�
 
 已知限制与主动不做项见 `docs/CAPABILITIES-v0.7.md` §3/§4；Gate 0 边界限制见
 `../.plan-review/artifacts/v2/GATE0-CLOUD.md` §9。
-实现状态总表见 `../.plan-review/artifacts/v2/STATUS.md`。
+实现状态总表见 `../../.plan-review/artifacts/v2/PLAN-7D.md` 与 `../../.plan-review/artifacts/v2/VERDICT-FINAL.md`（`STATUS.md` 从未生成，不再引用）。

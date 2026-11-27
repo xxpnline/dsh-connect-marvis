@@ -36,7 +36,7 @@ CUTOVER_COMPLETE
 
 ## §5.5 回滚收尾
 - `v0.5.1` tag = `e69ec9d33e94363f606d70be2b31b42dac76a997`。
-- `git worktree add --detach rollback-v051 v0.5.1` 后独立 `node --test --test-reporter=tap lib/*.test.mjs` → 222/221/0/1 exit 0（`C:/Users/NORMAN/.plan-review/artifacts/v2/cutover-rollback-test.tap`）。
+- `git worktree add --detach rollback-v051 v0.5.1` 后独立 `node --test --test-reporter=tap lib/*.test.mjs` → 222/221/0/1 exit 0（`../../.plan-review/artifacts/v2/cutover-rollback-test.tap`；本轮核对时该文件已不在，`C:` 前缀是当时记错了盘符，见 D 类）。
 - desktop profile 两文件 `sha256sum -c $A/desktop-baseline-v2.txt` 全 OK（`package.json`=`3e9a48cd…`、`cordis.patch.yml`=`3a4b11f0…`）——cutover 全程未碰用户桌面实例。
 - worktree 已 remove，剩余仅主 worktree；`.v2-out/`、`.v2-test/` 未入库（`git ls-files` 确认 0 命中）。
 

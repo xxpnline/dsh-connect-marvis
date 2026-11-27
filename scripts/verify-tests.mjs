@@ -78,8 +78,8 @@ const quiet = process.argv.includes('--quiet')
  *
  * The intermediate values 1444, 1445 and 1448 appear in earlier drafts of this comment but were
  * never committed as constants: those tests were written between commits. `git log -S` on the two
- * floor constants returns 1439/1441/1443/1447/1450/1452/1456/1461/1466/1467/1476/1481 and nothing else; 1470 and 1472 are
- * values a comment claimed and no tree ever carried. Never lower this to make a deletion
+ * floor constants returns 1439/1441/1443/1447/1450/1452/1456/1461/1466/1467/1476/1481/1485 and nothing else; 1470, 1472 and
+ * 1483 are values a comment claimed or a working tree held, and no commit ever carried them. Never lower this to make a deletion
  * pass — add tests instead. It must equal `ANCHOR_MIN_PASS` in `scripts/approved-tests.mjs`; the
  * pair is the anchor.
  */
