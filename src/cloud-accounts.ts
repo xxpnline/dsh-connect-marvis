@@ -23,6 +23,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync,
 import { dirname, join } from 'node:path'
 
 import { readCredentials, type CloudCredentials } from './cloud-credentials.js'
+import { decodeNickname } from './identity.js'
 import { CODES, MarvisError } from './errors.js'
 import { stateDir } from './state-store.js'
 
@@ -94,7 +95,9 @@ function normalizeRecord(raw: unknown): CloudAccountRecord | null {
   if (!openid || !accessToken) return null
   return {
     openid,
-    label: str(raw.label) || tailOf(openid),
+    // The cookie carries the nickname URI-encoded, and vaults written before v0.9 kept the raw
+    // form on disk; decode on read so both shapes render as the same name in the console.
+    label: decodeNickname(str(raw.label)) || tailOf(openid),
     loginType: str(raw.loginType) === 'WX' ? 'WX' : 'QC',
     accessToken,
     refreshToken: str(raw.refreshToken),
@@ -295,7 +298,7 @@ export function importLiveAccount(options: CloudAccountsOptions = {}): CloudAcco
   const nowMs = (options.now ?? Date.now)()
   const record: CloudAccountRecord = {
     openid: credentials.openid,
-    label: credentials.nickname || tailOf(credentials.openid),
+    label: decodeNickname(credentials.nickname) || tailOf(credentials.openid),
     loginType: credentials.loginType,
     accessToken: credentials.accessToken,
     refreshToken: credentials.refreshToken,
