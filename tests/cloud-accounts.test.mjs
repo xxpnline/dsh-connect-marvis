@@ -1,0 +1,215 @@
+/**
+ * K-ACC01..K-ACC12: the cloud account vault.
+ *
+ * The vault is the only place a cloud login survives the client being closed, so the rules it
+ * must not break are: a damaged file is never silently reset (that would delete tokens the user
+ * cannot re-derive), the HTTP projection never carries token material, and a spent login code
+ * is reported as a spent code rather than as an empty account.
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join, dirname } from 'node:path'
+import { tmpdir } from 'node:os'
+
+import {
+  authorizeUrl,
+  cloudAccountsPath,
+  exchangeCallback,
+  listAccounts,
+  maskAccount,
+  parseCallback,
+  readCloudAccounts,
+  removeAccount,
+  renameAccount,
+  selectAccount,
+  upsertAccount,
+  writeCloudAccounts,
+} from '../lib/cloud-accounts.js'
+
+function sandbox() {
+  const home = mkdtempSync(join(tmpdir(), 'marvis-acc-'))
+  return {
+    home,
+    env: { MARVIS_STATE_DIR: join(home, 'state') },
+    now: () => 1_700_000_000_000,
+    dispose: () => rmSync(home, { recursive: true, force: true }),
+  }
+}
+
+function record(openid, overrides = {}) {
+  return {
+    openid,
+    label: 'acct-' + openid.slice(-4),
+    loginType: 'QC',
+    accessToken: 'mv_token_' + openid,
+    refreshToken: 'rt_' + openid,
+    guid: 'g1',
+    expiresAt: 2_000_000_000,
+    savedAt: 1_700_000_000_000,
+    ...overrides,
+  }
+}
+
+test('K-ACC01 an empty vault lists nothing and does not create a file', () => {
+  const box = sandbox()
+  try {
+    const state = readCloudAccounts(box)
+    assert.deepEqual(state, { version: 1, active: null, accounts: [] })
+    assert.equal(listAccounts(box).accounts.length, 0)
+  } finally {
+    box.dispose()
+  }
+})
+
+test('K-ACC02 the first account becomes active, later ones do not steal it', () => {
+  const box = sandbox()
+  try {
+    upsertAccount(record('openid-aaaa'), box)
+    const afterSecond = upsertAccount(record('openid-bbbb'), box)
+    assert.equal(afterSecond.active, 'openid-aaaa')
+    assert.equal(afterSecond.accounts.length, 2)
+  } finally {
+    box.dispose()
+  }
+})
+
+test('K-ACC03 select, rename and remove move exactly one account', () => {
+  const box = sandbox()
+  try {
+    upsertAccount(record('openid-aaaa'), box)
+    upsertAccount(record('openid-bbbb'), box)
+    assert.equal(selectAccount('openid-bbbb', box).active, 'openid-bbbb')
+    renameAccount('openid-bbbb', '  示例 用户  ', box)
+    const listed = listAccounts(box)
+    assert.equal(listed.accounts.find((a) => a.openid === 'openid-bbbb').label, '示例 用户')
+    const afterRemove = removeAccount('openid-bbbb', box)
+    assert.equal(afterRemove.accounts.length, 1)
+    assert.equal(afterRemove.active, 'openid-aaaa', 'removing the active account falls back to the first one left')
+  } finally {
+    box.dispose()
+  }
+})
+
+test('K-ACC04 the HTTP projection never carries token material', () => {
+  const box = sandbox()
+  try {
+    upsertAccount(record('openid-aaaa'), box)
+    const view = listAccounts(box).accounts[0]
+    const keys = Object.keys(view).sort()
+    assert.deepEqual(keys, ['active', 'expired', 'expiresAt', 'hasRefresh', 'label', 'loginType', 'openid', 'savedAt', 'tail'])
+    const json = JSON.stringify(view)
+    assert.ok(!json.includes('mv_token_'), 'the access token must not appear')
+    assert.ok(!json.includes('rt_'), 'the refresh token must not appear')
+  } finally {
+    box.dispose()
+  }
+})
+
+test('K-ACC05 a damaged vault is an error, not an empty vault', () => {
+  const box = sandbox()
+  try {
+    const file = cloudAccountsPath(box)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, '{not json', 'utf8')
+    assert.throws(() => readCloudAccounts(box), /STATE_CORRUPT|MARVIS_STATE_CORRUPT/)
+    writeFileSync(file, '[]', 'utf8')
+    assert.throws(() => readCloudAccounts(box), /STATE_CORRUPT|MARVIS_STATE_CORRUPT/)
+  } finally {
+    box.dispose()
+  }
+})
+
+test('K-ACC06 a written vault is readable and keeps the active pointer', () => {
+  const box = sandbox()
+  try {
+    const state = { version: 1, active: null, accounts: [record('openid-aaaa'), record('openid-bbbb')] }
+    writeCloudAccounts(state, box)
+    const reread = readCloudAccounts(box)
+    assert.equal(reread.accounts.length, 2)
+    assert.equal(reread.active, 'openid-aaaa', 'a null pointer resolves to the first account')
+    const text = readFileSync(cloudAccountsPath(box), 'utf8')
+    assert.ok(text.includes('mv_token_openid-aaaa'), 'the token is stored, only never published')
+  } finally {
+    box.dispose()
+  }
+})
+
+test('K-ACC07 an unknown account is refused, and the vault is untouched', () => {
+  const box = sandbox()
+  try {
+    upsertAccount(record('openid-aaaa'), box)
+    assert.throws(() => selectAccount('openid-zzzz', box), /no such account/)
+    assert.throws(() => removeAccount('openid-zzzz', box), /no such account/)
+    assert.equal(readCloudAccounts(box).accounts.length, 1)
+  } finally {
+    box.dispose()
+  }
+})
+
+test('K-ACC08 an empty display name is refused', () => {
+  const box = sandbox()
+  try {
+    upsertAccount(record('openid-aaaa'), box)
+    assert.throws(() => renameAccount('openid-aaaa', '   ', box), /cannot be empty/)
+    assert.equal(listAccounts(box).accounts[0].label, 'acct-aaaa')
+  } finally {
+    box.dispose()
+  }
+})
+
+test('K-ACC09 the authorize URL carries the app id and our callback', () => {
+  const qq = authorizeUrl('QC', 'st1')
+  assert.ok(qq.startsWith('https://graph.qq.com/oauth2.0/authorize?'))
+  assert.ok(qq.includes('client_id=1903794758'))
+  assert.ok(qq.includes('state=st1'))
+  assert.ok(decodeURIComponent(qq).includes('login_type=QC'))
+  const wx = authorizeUrl('WX', 'st2')
+  assert.ok(wx.startsWith('https://open.weixin.qq.com/connect/qrconnect?'))
+  assert.ok(wx.includes('appid=wxb650708317d56f88'))
+})
+
+test('K-ACC10 the callback parser accepts a URL, a bare query and a naked code', () => {
+  assert.deepEqual(parseCallback('https://x/y?code=abc&state=s1'), { code: 'abc', state: 's1' })
+  assert.deepEqual(parseCallback('code=abc&state=s2'), { code: 'abc', state: 's2' })
+  assert.deepEqual(parseCallback('  abc  '), { code: 'abc', state: '' })
+  assert.deepEqual(parseCallback(''), { code: '', state: '' })
+})
+
+test('K-ACC11 the exchange reads credentials out of Set-Cookie on a NON-followed redirect', async () => {
+  const seen = []
+  const fakeFetch = async (url, init) => {
+    seen.push({ url: String(url), redirect: init.redirect })
+    const headers = new Headers()
+    headers.append('set-cookie', 'accesstoken=mv_live_token; Path=/; HttpOnly')
+    headers.append('set-cookie', 'openid=openid-live; Path=/')
+    headers.append('set-cookie', 'refreshtoken=rt_live; Path=/')
+    headers.append('set-cookie', 'expires_in=7200; Path=/')
+    headers.append('set-cookie', 'logintype=1; Path=/')
+    return new Response('', { status: 302, headers })
+  }
+  const record = await exchangeCallback({ callback: 'https://x/y?code=the-code&state=st', loginType: 'QC', fetchImpl: fakeFetch })
+  assert.equal(seen.length, 1)
+  assert.equal(seen[0].redirect, 'manual', 'a followed redirect would throw the credentials away')
+  assert.ok(seen[0].url.includes('code=the-code'))
+  assert.equal(record.openid, 'openid-live')
+  assert.equal(record.accessToken, 'mv_live_token')
+  assert.equal(record.refreshToken, 'rt_live')
+  assert.equal(record.loginType, 'QC')
+  assert.ok(record.expiresAt > 0)
+})
+
+test('K-ACC12 a spent code is reported as a rejected login, and a codeless callback never hits the network', async () => {
+  let calls = 0
+  const spent = async () => {
+    calls += 1
+    return new Response('{"code":-107,"msg":"RC_NO_AUTH_ERR"}', { status: 200 })
+  }
+  await assert.rejects(
+    () => exchangeCallback({ callback: 'https://x/y?code=used', fetchImpl: spent }),
+    /login rejected \(code -107\)/,
+  )
+  assert.equal(calls, 1)
+  await assert.rejects(() => exchangeCallback({ callback: 'https://x/y?state=only', fetchImpl: spent }), /no code/)
+  assert.equal(calls, 1, 'a callback without a code must not reach the network')
+})

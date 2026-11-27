@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Five-tab CONTENT acceptance for the Marvis settings console (v0.4), zero dependencies.
+ * Six-tab CONTENT acceptance for the Marvis settings console (v0.8), zero dependencies.
  *
- * Scope: only the five console tabs. Composer capsule / model gating / off-paint parity
+ * Scope: only the six console tabs. Composer capsule / model gating / off-paint parity
  * live in ui-browser.mjs and are deliberately not touched here.
  *
  *   node scripts/ui-tabs-check.mjs <token> [--port 17801]
@@ -18,7 +18,7 @@
  *      entry path: [aria-label="打开侧边栏"] -> [aria-label="账号菜单"] ->
  *      [role="menuitem"] whose text starts with 设置 -> the "Marvis" button in
  *      [role="dialog"].
- *   3. Clicks 总览 / 账号池 / 模型 / 能力 / 诊断 in order. Per tab it asserts the console
+ *   3. Clicks 总览 / 账号池 / 模型 / 能力 / 云端账号 / 诊断 in order. Per tab it asserts the console
  *      switched to that tab and that the tab body contains at least one
  *      [data-dsh-ui^="marvis-card-"] or a non-empty text block, then prints the first
  *      120 chars of that tab's visible text.
@@ -27,10 +27,10 @@
  *      .dsh-tmp/marvis-plan/artifacts/ui-v04-tabs/<tab-id>.png (base64 written directly,
  *      no image dependency).
  *
- * Screenshot names use the ASCII tab id (overview/accounts/models/capabilities/diagnostics);
+ * Screenshot names use the ASCII tab id (overview/accounts/models/capabilities/cloud/diagnostics);
  * each log line also carries the Chinese label.
  *
- * Last line: `UI_TABS_PASS 5` or `UI_TABS_FAIL <failed-tabs>`; exit code 1 on failure.
+ * Last line: `UI_TABS_PASS <tabs>` or `UI_TABS_FAIL <failed-tabs>`; exit code 1 on failure.
  */
 import fs from 'node:fs'
 import http from 'node:http'
@@ -47,6 +47,7 @@ const TABS = [
   { id: 'accounts', label: '账号池' },
   { id: 'models', label: '模型' },
   { id: 'capabilities', label: '能力' },
+  { id: 'cloud', label: '云端账号' },
   { id: 'diagnostics', label: '诊断' },
 ]
 
@@ -309,7 +310,7 @@ try {
     throw new Error('settings console did not open (menu=' + opened.menu + ' item=' + opened.item + ' marvis=' + opened.marvis + ' panel=' + opened.panel + ')')
   }
 
-  // ---- 4. drive the five tabs ---------------------------------------------
+  // ---- 4. drive the six tabs ----------------------------------------------
   for (const tab of TABS) {
     const result = results.find((entry) => entry.id === tab.id)
     const before = exceptions.length
@@ -466,5 +467,5 @@ for (const result of results) {
   }
 }
 console.log(`TABS ${results.map((result) => `${result.id}:${result.ok ? 'ok' : 'fail'}`).join(' ')}`)
-console.log(failed === 0 ? 'UI_TABS_PASS 5' : `UI_TABS_FAIL ${failed}`)
+console.log(failed === 0 ? `UI_TABS_PASS ${TABS.length}` : `UI_TABS_FAIL ${failed}`)
 process.exit(failed === 0 ? 0 : 1)

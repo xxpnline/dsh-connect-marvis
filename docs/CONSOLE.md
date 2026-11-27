@@ -1,20 +1,21 @@
-# CONSOLE · Marvis 设置页控制台（v0.4）
+# CONSOLE · Marvis 设置页控制台（v0.4，v0.8 加云端账号）
 
-这份文档回答三件事：五个 tab 各展示什么、数据来自哪条路由；八个写动作的语义、请求体与状态码；以及为什么这里没有签到和积分。
+这份文档回答三件事：六个 tab 各展示什么、数据来自哪条路由；十三个写动作（账号池 8 + 云端账号 5）的语义、请求体与状态码；以及为什么这里没有签到和积分。
 
-给两种人看：照着用的人，和照着审的人。每条断言都能在下面五个文件里 grep 到。
+给两种人看：照着用的人，和照着审的人。每条断言都能在下面六个文件里 grep 到。
 
 | 事实来源 | 本文引用的部分 |
 | --- | --- |
 | `lib/web-routes.js` | `ROUTE_PATHS`、`guard()`、信封与状态码政策 |
-| `lib/web-routes-actions.js` | 八个写动作、`readBody()`、`maskAccount()` |
+| `lib/web-routes-actions.js` | 账号池的八个写动作、`readBody()`、`maskAccount()` |
+| `lib/web-routes-cloud.js` | 云端账号的五个写动作、`readJsonBody()`（16 KiB 上限） |
 | `lib/web-routes-console.js` | models / capabilities / diagnostics payload、`ABSENT_CAPABILITIES` |
 | `lib/capabilities.js` | 7 条 lane、31 + 2 条 action 的 tier 与 risk |
-| `lib/client.js` | 五个 tab 的取数与渲染、活动记录 |
+| `lib/client.js` | 六个 tab 的取数与渲染、活动记录 |
 
 行号核对于 2026-11-23 19:05。`web-routes.js` 与 `web-routes-actions.js` 已稳定，`client.js` 仍在被并行改动，行号漂了就按函数名 grep。
 
-## 1. 五个 tab：看到什么，来自哪里
+## 1. 六个 tab：看到什么，来自哪里
 
 tab 列表是 `client.js` 的 `TABS`（当前 :1471），中文标题在 `COPY`（:57）。取数**全局一次**：`readAll()`（:407）用 `Promise.allSettled` 同时打七个 GET，任一条失败只让对应 tab 空着：
 
@@ -32,17 +33,19 @@ tab 列表是 `client.js` 的 `TABS`（当前 :1471），中文标题在 `COPY`�
 | `accounts` | 账号池 | 账号池（勾选/批量测试/重新探测）+ 导入导出 + 活动记录 | summary、activity、8 个 POST |
 | `models` | 模型 | 模型列表、上下文与输出上限、推理强度缺失说明 | models |
 | `capabilities` | 能力 | 7 条 lane 的分组与 action 名，末尾 `absent` 清单 | capabilities |
+| `cloud` | 云端账号 | 云端账号列表（登录方式、到期时间、当前/过期徽章）+ 导入/扫码/粘贴回调三条入口 | cloud-accounts、cloud-authorize、5 个 cloud-* POST |
 | `diagnostics` | 诊断 | `report` 五段：连接、状态、限流、预算、错误 | diagnostics |
 
 - **overview**（`OverviewTab`，:957）：`balance` 显示 `wallet.avail` 与 `remainingPct` 进度条；`today` 是 `budget.usedTokens`，提示里给 `remainingTokens` 与 `over`；`days` 是 `estimatedDaysLeft`，`observedDays < 2` 时 hint 只显示"观测不足 (n/2)"；`rate` 是 `limiter.today429`；`model` 显示 `selection.model`。
 - **accounts**（`AccountsTab`，:1088）分三段。账号池：每行 checkbox、label、active/benched 徽章、`lastOkAt` 相对时间、余额进度条、`tokenMasked`、`lastError.code`，按钮是切换（仅非 active）/测试/刷新额度/移除；顶部有全选、全不选、批量测试（`{refs}`）、重新探测。导入导出：导出按钮（`includeTokens:false`，永远只给掩码）、merge/replace 下拉、文件选择后 `FileReader` 读 JSON 并 POST。**含 token 的导出已从 UI 移除**（C-A09 裁决）：需要明文备份时走 CLI `dsh-connect-marvis accounts export --include-tokens --out <file>`，文件以 0600 写入。活动记录：`activity.items` 每条渲染 `kind`、时间、`label`/`passed/tested`/`+added`/`code`/`reason`。空池时只显示 `addViaCli` 的 CLI 命令与"重新探测"。
 - **models**（`ModelsTab`，:1344）：`models[]` 的 name、默认徽章、id、最大上下文、最大输出，附"上限是保护值，不是实测窗口"，以及"推理强度：Marvis 未提供"。
 - **capabilities**（`CapabilitiesTab`，:1371）：`gateway.lanes` 每条一个 Section，标题 `${lane.lane} · ${lane.actions.length}`；末尾 `absent` 只渲染 `id` 与 `note`。
+- **cloud**（`CloudPanel`，v0.8）：调用 `GET /marvis/cloud-accounts` 拿 vault 的**掩码投影**（`label`/`tail`/`loginType`/`expiresAt`/`active`/`expired`），从不把 token 放进 React state；三条入口依次是「导入桌面端登录态」(`POST /marvis/cloud-import`)、「QQ/微信扫码」(`GET /marvis/cloud-authorize?type=QC|WX` 拿到授权页 URL 后 `window.open`)、「粘贴回调 URL」(`POST /marvis/cloud-login` 带 `{callback,loginType,state}`）。每行三个动作：设为当前 / 重命名 / 移除。
 - **diagnostics**（`DiagnosticsTab`，:1403）：只读 `payload.report`：`gateway` 的 host/port/reachable/agentReady/authSource/maskedToken、`version`/`stateDir`/`models.length`、`limiter`、`budget`、`errors[]` 与 `checkedAt`。
 
-## 2. 十六条路由
+## 2. 二十五条路由
 
-前缀 `WEB_ROUTE_PREFIX = '/marvis'`（`web-routes.js:51`），路由表 `ROUTE_PATHS`（:60）。v0.4 收口时从 12 条扩到 16 条：新加的 4 个 `accounts-*` 与 `activity` 都是追加在表尾，表头注释说明"只能追加，T44 断言索引"。
+前缀 `WEB_ROUTE_PREFIX = '/marvis'`（`web-routes.js:51`），路由表 `ROUTE_PATHS`（:60）。v0.4 收口时从 12 条扩到 16 条：新加的 4 个 `accounts-*` 与 `activity` 都是追加在表尾，表头注释说明"只能追加，T44 断言索引"。v0.5 追加 `pool` 与 `pool-policy`；v0.8 追加 7 条 `cloud-*`（2 GET + 5 POST），全部同样只追加、不改既有索引。
 
 | # | 方法 | 路径 | 用途 |
 | --- | --- | --- | --- |
@@ -61,13 +64,22 @@ tab 列表是 `client.js` 的 `TABS`（当前 :1471），中文标题在 `COPY`�
 | 13 | POST | `/marvis/accounts-import` | 导入账号池 JSON |
 | 14 | POST | `/marvis/accounts-redetect` | 重新识别本机登录 |
 | 15 | GET | `/marvis/activity` | 本地活动日志 |
-| 16 | GET | `/marvis/routes` | 路由自描述 |
+| 16 | GET | `/marvis/pool` | 账号池策略与探测结果 |
+| 17 | POST | `/marvis/pool-policy` | 写账号池策略 |
+| 18 | GET | `/marvis/routes` | 路由自描述 |
+| 19 | GET | `/marvis/cloud-accounts` | 云端账号 vault 的掩码投影 |
+| 20 | GET | `/marvis/cloud-authorize?type=QC` 或 `type=WX` | 生成扫码授权页 URL 与 state |
+| 21 | POST | `/marvis/cloud-import` | 导入桌面端登录态（需客户端已关闭） |
+| 22 | POST | `/marvis/cloud-select` | 切换当前云端账号 |
+| 23 | POST | `/marvis/cloud-remove` | 移除云端账号 |
+| 24 | POST | `/marvis/cloud-rename` | 重命名云端账号 |
+| 25 | POST | `/marvis/cloud-login` | 用回调 URL 兑换并写入 cookie |
 
-第 17 个 handler 是前缀兜底 `notFoundEndpoint()`（`web-routes.js:520`，在 :535 追加）：`/marvis` 下其余路径统一 404，**只看 loopback、不看 method**——`POST /marvis/nope` 也是 404 而不是 405。
+第 26 个 handler 是前缀兜底 `notFoundEndpoint()`（`web-routes.js:520`，在 :535 追加）：`/marvis` 下其余路径统一 404，**只看 loopback、不看 method**——`POST /marvis/nope` 也是 404 而不是 405。
 
 只读路由都走 `readEndpoint`（:481），`?days` 统一经 `parseDays`（`web-routes-util.js:95`）校验为 1–90 的整数，默认 7，否则 400；`/summary` 的 `fresh=1` 绕过钱包 60 秒缓存，`fresh=0` 参与 single-flight（`walletOnce`，:102-113）：同一 token 的并发轮询只开一个网关连接。`/activity` 的 `limit` 默认 50、上限 200（`activityPayload`，:389）。`/routes` 只返回静态元数据，不读依赖、不碰网络。
 
-## 3. 八个写动作
+## 3. 账号池的八个写动作
 
 共同点（`runAction`，`web-routes-actions.js:148`）：body 必须是 JSON 对象，上限 `MAX_BODY = 256 * 1024`（:79）；`ref`/`refs` 经 `sanitizeParam` 只留 `[A-Za-z0-9._:-]` 且 ≤64 字符；成功一律 200 并带 `action`。所有返回的账号都过 `maskAccount()`。除 `account-refresh` 外，每个动作都会向 `<stateDir>/activity.jsonl` 追加一条活动（`appendActivity`）。
 
@@ -103,6 +115,22 @@ tab 列表是 `client.js` 的 `TABS`（当前 :1471），中文标题在 `COPY`�
 | 500 | 非 MarvisError 的异常 | 只可能是 bug |
 
 动作模块发的是老式 `{ok:false,error:'forbidden'}`；`actionEndpoint`（`web-routes.js:506`）在 `runAction` 之前装 `withEnvelopeShim`（:441），它包住 `res.end`，把 `ok:false` 且 `error` 不是对象的 body 改写成 `{ok:false,error:{code,message}}` 并保留顶层 `message`。副作用是：`ok:false` 且**根本没有** `error` 字段的响应（批量测试全挂、`redetect` 未找到）会被补上 `LEGACY_TRANSPORT` 落到的 internal 码，读起来像 bug，实际是"没找到/全没通过"。
+
+### 3b. 云端账号的五个写动作（v0.8）
+
+五个动作都在 `lib/web-routes-cloud.js`，body 上限是 **16 KiB**（`MAX_BODY`），不是账号池的 256 KiB；loopback 与 405 的守卫由同一个 `guard()` 在调用前完成。返回一律带 `active`/`accounts`/`count` 的掩码投影，**token 永不离开模块**。
+
+| 动作 | 请求体 | 返回 |
+| --- | --- | --- |
+| `cloud-import` | 无（不读 body） | `{imported:{...掩码账号}, ...vault}` |
+| `cloud-select` | `{"openid"}` 必填 | vault（`active` 已切换） |
+| `cloud-remove` | `{"openid"}` 必填 | vault |
+| `cloud-rename` | `{"openid","label"}` 都必填 | vault |
+| `cloud-login` | `{"callback","loginType"?,"state"?}`，`callback` 必填 | vault + `account`（新账号的掩码） |
+
+- `cloud-import` 调 `importLiveAccount()`：读桌面端 cookie 库 → 生成记录 → `upsertAccount()`。客户端开着时 cookie 库被独占，读会失败（`MARVIS_AUTH`），所以 `loginHint` 明确要求先关客户端。
+- `cloud-login` 先用 `exchangeCallback()` 把回调 URL 兑换成 8 条 Set-Cookie，再 `upsertAccount()` 并自动设为当前。登录 code 一次性，重复提交是 domain 失败（200 + `ok:false`），不是 500。
+- 未知 `openid`、空 `label` 都是 `CODES.CONFIG` → 400；形状对但业务不成立（找不到账号、code 已用）走 200。
 
 ## 4. 守卫顺序：先 loopback，再 method，最后读体
 
@@ -173,7 +201,7 @@ echo "${#TOK}"   # 43；重启就换，旧值立刻失效
 B=http://127.0.0.1:17801
 
 curl -s -m 5 $B/marvis/summary | head -c 400; echo
-curl -s -m 5 $B/marvis/routes | grep -o '"path":"[^"]*"' | wc -l        # 16
+curl -s -m 5 $B/marvis/routes | grep -o '"path":"[^"]*"' | wc -l        # 25
 curl -s -m 5 "$B/marvis/activity?limit=3" | head -c 300; echo
 curl -s -m 8 -X POST -H 'Content-Type: application/json' -d '{"includeTokens":false}' $B/marvis/accounts-export | head -c 300; echo
 curl -s -m 10 -X POST -H 'Content-Type: application/json' -d '{"refs":[]}' $B/marvis/accounts-test-batch | head -c 300; echo
@@ -183,12 +211,16 @@ curl -s -i -m 5 -X GET $B/marvis/account-use | grep -E '^(HTTP|Allow)'
 curl -s -m 5 -H 'Origin: https://evil.example' $B/marvis/summary; echo
 curl -s -m 5 -X POST $B/marvis/nope; echo
 curl -s -o /dev/null -w '%{http_code}\n' -m 5 "$B/?token=deadbeef"                # 401
+# v0.8 云端账号：读是掩码投影，登录入口只给 URL
+curl -s -m 5 $B/marvis/cloud-accounts | head -c 300; echo          # {"ok":true,"active":null,"accounts":[],"count":0,…}
+curl -s -m 5 "$B/marvis/cloud-authorize?type=QC" | head -c 200; echo
+curl -s -m 5 -X POST -H 'Content-Type: application/json' -d '{}' $B/marvis/cloud-select; echo   # 400：缺 openid
 ```
 
 本机 2026-11-23 19:00 的实测结果：
 
 - `summary` 以 `{"ok":true,"generatedAt":…` 开头，前 400 字节里能看到 `provider` 与 `budget` 的开头，`wallet` 在更后面。
-- `routes` 计数 **16**；`activity` 返回 `{ok,total,limit,items[]}`。
+- `routes` 计数 **25**（v0.8）；`activity` 返回 `{ok,total,limit,items[]}`。
 - `export` 返回 `{"ok":true,"action":"accounts-export","includeTokens":false,"payload":{"format":"dsh-connect-marvis/accounts","version":1,…}}`。
 - `batch` 返回 `{"ok":true,"action":"accounts-test-batch","tested":1,"passed":1,"failed":0,"results":[…],"accounts":[…]}`。
 - `import {}` 是 400：`{"ok":false,"error":{"code":"MARVIS_CONFIG","message":"Marvis provider 配置无效。"},"message":…,"action":"accounts-import"}`。

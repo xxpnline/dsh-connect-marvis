@@ -81,7 +81,7 @@ v0.4 的关键断言：
 
 - **I01–I14**：见 §2.3，覆盖「不只是能登录，还不泄漏、不越权、不因 CDP 掉线而坏」。
 - **web-routes 31 条**：7 GET + 4 POST 的 200/401/403/405、跨源拒绝、错误 `safeMessage` 去 token/UUID、POST 动作参数校验。
-- **client 21 条**：五个 tab 的 id/中文标题、`data-dsh-ui` 标记、设置页入口与胶囊数据整形。
+- **client 28 条**：六个 tab 的 id/中文标题、`data-dsh-ui` 标记、设置页入口与胶囊数据整形。
 - **U07/U09/U57–U59/U66–U69/U65**：v0.1 既有真实期望值（usage 扣 cached、WS 单参数、disposer 释放、1005→AUTH、插件元数据），本轮随 181 全绿一并执行，断言本身未改。
 
 ### 2.2 `scripts/ui-browser.mjs` 的 13 项断言（19:10 实跑 13/13）

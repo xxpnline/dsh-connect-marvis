@@ -7,7 +7,7 @@
  *   2. exact numbers    — capsule uses full grouped digits, never `9M`
  *   3. model label      — `Marvis · <model>` with the "no effort levels" title
  *   4. off/paint parity — a non-marvis row looks exactly like no registration at all
- *   5. settings page    — five tabs, account card, readable figures
+ *   5. settings page    — six tabs, account card, readable figures
  *   6. no exceptions    — `Runtime.exceptionThrown` count stays 0
  *
  *   node scripts/ui-browser.mjs --url "http://127.0.0.1:17801/?token=..." --out <dir>
@@ -155,7 +155,7 @@ await shoot('settings-overview.png')
 
 // each non-overview tab must render its own content without an exception
 const tabProbe = {}
-for (const tab of ['accounts', 'models', 'capabilities', 'diagnostics']) {
+for (const tab of ['accounts', 'models', 'capabilities', 'cloud', 'diagnostics']) {
   const ok = await evaluate(`(() => { const b = document.querySelector('[data-dsh-ui="marvis-tab-${tab}"]'); if (!b) return false; b.click(); return true })()`)
   await sleep(900)
   const text = await evaluate(`document.querySelector('[data-dsh-ui="marvis-settings"]')?.innerText || ''`)
@@ -184,12 +184,12 @@ const checks = [
   { name: 'model-label-brand', ok: Boolean(snapshot?.label && /^Marvis · /.test(snapshot.label.text) && /未提供推理强度|does not expose reasoning effort/.test(snapshot.label.title)), detail: snapshot?.label || null },
   { name: 'off-paint-equal', ok: offPaintEqual, detail: { off: offLines, paint: paintLines } },
   { name: 'settings-opened', ok: menuOpened === true && navClicked === true && Boolean(overviewBox) },
-  { name: 'five-tabs', ok: Boolean(overview && overview.tabs.length === 5), detail: overview?.tabs || null },
+  { name: 'six-tabs', ok: Boolean(overview && overview.tabs.length === 6), detail: overview?.tabs || null },
   { name: 'account-card', ok: Boolean(overview && overview.cards.includes('account') && overview.account.length > 0), detail: overview?.account || null },
   { name: 'figures-grouped', ok: Boolean(overview && /\d{1,3}(,\d{3})+/.test(overview.balance)), detail: overview?.balance || null },
   { name: 'all-tabs-render', ok: Object.values(tabProbe).every((x) => x.clicked && x.chars > 40), detail: tabProbe },
   { name: 'no-runtime-exceptions', ok: exceptions.length === 0, detail: exceptions.slice(0, 3) },
-  { name: 'artifacts', ok: ['foreign-state.png', 'pill-state.png', 'settings-overview.png', 'tab-accounts.png', 'tab-models.png', 'tab-capabilities.png', 'tab-diagnostics.png'].every((f) => fs.existsSync(join(out, f))) },
+  { name: 'artifacts', ok: ['foreign-state.png', 'pill-state.png', 'settings-overview.png', 'tab-accounts.png', 'tab-models.png', 'tab-capabilities.png', 'tab-cloud.png', 'tab-diagnostics.png'].every((f) => fs.existsSync(join(out, f))) },
 ]
 const passed = checks.filter((check) => check.ok).length
 const result = {

@@ -1,0 +1,389 @@
+/**
+ * The cloud account vault: several Marvis logins kept on disk, one of them active.
+ *
+ * Why this exists (v0.8): reading the live cookie jar only ever exposes the account that the
+ * Marvis desktop client is *currently* signed in as. Switching accounts inside the client
+ * therefore silently changed who the plugin talked as, and a signed-out account left the
+ * plugin with nothing. The vault keeps what the user actually logged in with, survives the
+ * client being closed, and lets the console show who is who.
+ *
+ * ── What is stored, and what is not ────────────────────────────────────────────────
+ * Access and refresh tokens are stored in clear text in `<stateDir>/cloud-accounts.json`
+ * (`chmod 0600` is attempted and is a no-op on NTFS; the real boundary is the ACL on the
+ * user's home directory). Nothing here is ever returned over HTTP: `maskAccount()` is the
+ * only shape the routes publish, and it carries no token material at all.
+ *
+ * ── Login is verified by the server, not by the caller ─────────────────────────────
+ * `exchangeCallback()` accepts the URL the browser landed on and does the token exchange
+ * itself, with a non-following redirect policy: the credentials of this provider arrive as
+ * `Set-Cookie` on a 302, so following the redirect would throw them away. A callback that
+ * carries no usable `code` is rejected before any network call.
+ */
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, chmodSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+import { readCredentials, type CloudCredentials } from './cloud-credentials.js'
+import { CODES, MarvisError } from './errors.js'
+import { stateDir } from './state-store.js'
+
+export const CLOUD_ACCOUNTS_FILE = 'cloud-accounts.json'
+export const CLOUD_LOGIN_AUTHORIZE_QQ = 'https://graph.qq.com/oauth2.0/authorize'
+export const CLOUD_LOGIN_AUTHORIZE_WX = 'https://open.weixin.qq.com/connect/qrconnect'
+export const CLOUD_LOGIN_CALLBACK = 'https://yybadaccess.3g.qq.com/marvis_client_login/marvis_oauth'
+const QQ_APP_ID = '1903794758'
+const WX_APP_ID = 'wxb650708317d56f88'
+const LOGIN_TYPE_ID: Record<string, string> = { QC: '1', WX: '2' }
+
+export interface CloudAccountRecord {
+  openid: string
+  /** User-facing name: the client nickname when we have one, else an editable label. */
+  label: string
+  loginType: string
+  accessToken: string
+  refreshToken: string
+  guid: string
+  /** Unix seconds, advisory (the upstream accepts an expired token for a while). */
+  expiresAt: number
+  savedAt: number
+}
+
+export interface CloudAccountState {
+  version: 1
+  active: string | null
+  accounts: CloudAccountRecord[]
+}
+
+export interface CloudAccountView {
+  openid: string
+  label: string
+  tail: string
+  loginType: string
+  expiresAt: number
+  savedAt: number
+  expired: boolean
+  hasRefresh: boolean
+  active: boolean
+}
+
+export interface CloudAccountsOptions {
+  home?: string
+  env?: NodeJS.ProcessEnv
+  now?: () => number
+}
+
+export function cloudAccountsPath(options: CloudAccountsOptions = {}): string {
+  return join(stateDir({ home: options.home, env: options.env }), CLOUD_ACCOUNTS_FILE)
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function str(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+function num(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0
+}
+
+function normalizeRecord(raw: unknown): CloudAccountRecord | null {
+  if (!isRecord(raw)) return null
+  const openid = str(raw.openid)
+  const accessToken = str(raw.accessToken)
+  if (!openid || !accessToken) return null
+  return {
+    openid,
+    label: str(raw.label) || tailOf(openid),
+    loginType: str(raw.loginType) === 'WX' ? 'WX' : 'QC',
+    accessToken,
+    refreshToken: str(raw.refreshToken),
+    guid: str(raw.guid),
+    expiresAt: num(raw.expiresAt),
+    savedAt: num(raw.savedAt),
+  }
+}
+
+/**
+ * Read the vault. A missing file is an empty vault (first run); a *damaged* one is an error.
+ * Silently resetting it would delete tokens the user cannot re-derive without logging in
+ * again, so this follows the same rule as `usage.json`: unreadable is not empty.
+ */
+export function readCloudAccounts(options: CloudAccountsOptions = {}): CloudAccountState {
+  const file = cloudAccountsPath(options)
+  if (!existsSync(file)) return { version: 1, active: null, accounts: [] }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    throw new MarvisError(CODES.STATE_CORRUPT, { detail: `${CLOUD_ACCOUNTS_FILE} is not valid JSON` })
+  }
+  if (!isRecord(parsed)) throw new MarvisError(CODES.STATE_CORRUPT, { detail: `${CLOUD_ACCOUNTS_FILE} root is not an object` })
+  // Two shapes exist in the wild: the array this module writes, and an older object map keyed by
+  // openid (that is what the first capture script produced). Read both; the next write normalises
+  // to the array form. Silently dropping the map form would report "no accounts" over a file that
+  // visibly lists two, which is the same class of lie as treating a corrupt file as empty.
+  const rawAccounts = Array.isArray(parsed.accounts)
+    ? parsed.accounts
+    : isRecord(parsed.accounts)
+      ? Object.values(parsed.accounts)
+      : []
+  const accounts: CloudAccountRecord[] = []
+  for (const raw of rawAccounts) {
+    const record = normalizeRecord(raw)
+    if (record) accounts.push(record)
+  }
+  const active = str(parsed.active)
+  return { version: 1, active: accounts.some((a) => a.openid === active) ? active : accounts[0]?.openid ?? null, accounts }
+}
+
+export function writeCloudAccounts(state: CloudAccountState, options: CloudAccountsOptions = {}): string {
+  // A writer that can persist `undefined` is a corruptor: `JSON.stringify(undefined, null, 2)` is
+  // `undefined`, so this used to leave a 10-byte file containing the word `undefined` — and the
+  // next reader reports STATE_CORRUPT on a file the product itself wrote. Refuse instead.
+  if (!isRecord(state) || !Array.isArray((state as { accounts?: unknown }).accounts)) {
+    throw new MarvisError(CODES.CONFIG, { detail: `${CLOUD_ACCOUNTS_FILE} cannot be written without a state object` })
+  }
+  const file = cloudAccountsPath(options)
+  mkdirSync(dirname(file), { recursive: true })
+  const staging = `${file}.tmp-${process.pid}`
+  writeFileSync(staging, `${JSON.stringify(state, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
+  renameSync(staging, file)
+  try {
+    chmodSync(file, 0o600)
+  } catch {
+    /* NTFS: best effort only, see the module header */
+  }
+  return file
+}
+
+export function tailOf(openid: string): string {
+  const clean = openid.trim()
+  if (clean.length <= 4) return clean
+  return clean.slice(-4)
+}
+
+export function maskAccount(record: CloudAccountRecord, activeOpenid: string | null, nowMs = Date.now()): CloudAccountView {
+  return {
+    openid: record.openid,
+    label: record.label || tailOf(record.openid),
+    tail: tailOf(record.openid),
+    loginType: record.loginType,
+    expiresAt: record.expiresAt,
+    savedAt: record.savedAt,
+    expired: record.expiresAt > 0 ? record.expiresAt * 1000 <= nowMs : false,
+    hasRefresh: record.refreshToken.length > 0,
+    active: record.openid === activeOpenid,
+  }
+}
+
+export function listAccounts(options: CloudAccountsOptions = {}): { active: string | null; accounts: CloudAccountView[] } {
+  const state = readCloudAccounts(options)
+  const nowMs = (options.now ?? Date.now)()
+  return { active: state.active, accounts: state.accounts.map((record) => maskAccount(record, state.active, nowMs)) }
+}
+
+/** Insert or replace one account; the first account becomes active. */
+export function upsertAccount(record: CloudAccountRecord, options: CloudAccountsOptions = {}): CloudAccountState {
+  const state = readCloudAccounts(options)
+  const index = state.accounts.findIndex((item) => item.openid === record.openid)
+  if (index >= 0) state.accounts[index] = { ...state.accounts[index], ...record }
+  else state.accounts.push(record)
+  if (!state.active) state.active = record.openid
+  writeCloudAccounts(state, options)
+  return state
+}
+
+export function removeAccount(openid: string, options: CloudAccountsOptions = {}): CloudAccountState {
+  const state = readCloudAccounts(options)
+  const before = state.accounts.length
+  state.accounts = state.accounts.filter((item) => item.openid !== openid)
+  if (state.accounts.length === before) {
+    throw new MarvisError(CODES.CONFIG, { detail: `no such account: ${tailOf(openid)}` })
+  }
+  if (state.active === openid) state.active = state.accounts[0]?.openid ?? null
+  writeCloudAccounts(state, options)
+  return state
+}
+
+export function selectAccount(openid: string, options: CloudAccountsOptions = {}): CloudAccountState {
+  const state = readCloudAccounts(options)
+  if (!state.accounts.some((item) => item.openid === openid)) {
+    throw new MarvisError(CODES.CONFIG, { detail: `no such account: ${tailOf(openid)}` })
+  }
+  state.active = openid
+  writeCloudAccounts(state, options)
+  return state
+}
+
+export function renameAccount(openid: string, label: string, options: CloudAccountsOptions = {}): CloudAccountState {
+  const clean = label.trim().slice(0, 40)
+  if (!clean) throw new MarvisError(CODES.CONFIG, { detail: 'a name cannot be empty' })
+  const state = readCloudAccounts(options)
+  const record = state.accounts.find((item) => item.openid === openid)
+  if (!record) throw new MarvisError(CODES.CONFIG, { detail: `no such account: ${tailOf(openid)}` })
+  record.label = clean
+  writeCloudAccounts(state, options)
+  return state
+}
+
+/** The account the plugin should talk as, or null when the vault is empty. */
+export function activeAccount(options: CloudAccountsOptions = {}): CloudAccountRecord | null {
+  const state = readCloudAccounts(options)
+  if (!state.active) return null
+  return state.accounts.find((item) => item.openid === state.active) ?? null
+}
+
+export function credentialsFromAccount(record: CloudAccountRecord, cookieDb = ''): CloudCredentials {
+  return {
+    accessToken: record.accessToken,
+    openid: record.openid,
+    guid: record.guid,
+    qimei36: record.guid,
+    loginType: record.loginType,
+    refreshToken: record.refreshToken,
+    expiresAt: record.expiresAt,
+    nickname: record.label,
+    source: 'direct',
+    cookieDb,
+  }
+}
+
+/**
+ * Import whatever the desktop client is signed in as right now.
+ *
+ * The client keeps the cookie database open while it runs (shared-lock: both a copy and a
+ * read-only open fail with EBUSY), so this only works while it is closed — the route turns
+ * that failure into a human sentence instead of a stack trace.
+ */
+export function importLiveAccount(options: CloudAccountsOptions = {}): CloudAccountView {
+  const credentials = readCredentials()
+  const nowMs = (options.now ?? Date.now)()
+  const record: CloudAccountRecord = {
+    openid: credentials.openid,
+    label: credentials.nickname || tailOf(credentials.openid),
+    loginType: credentials.loginType,
+    accessToken: credentials.accessToken,
+    refreshToken: credentials.refreshToken,
+    guid: credentials.guid,
+    expiresAt: credentials.expiresAt,
+    savedAt: nowMs,
+  }
+  const state = upsertAccount(record, options)
+  return maskAccount(record, state.active, nowMs)
+}
+
+export function authorizeUrl(loginType: string, state: string): string {
+  const callback = `${CLOUD_LOGIN_CALLBACK}?login_type=${loginType === 'WX' ? 'WX' : 'QC'}`
+  if (loginType === 'WX') {
+    const query = new URLSearchParams({
+      appid: WX_APP_ID,
+      redirect_uri: callback,
+      response_type: 'code',
+      scope: 'snsapi_login',
+      state,
+    })
+    return `${CLOUD_LOGIN_AUTHORIZE_WX}?${query.toString()}#wechat_redirect`
+  }
+  const query = new URLSearchParams({
+    response_type: 'code',
+    client_id: QQ_APP_ID,
+    redirect_uri: callback,
+    state,
+    scope: 'snsapi_login',
+  })
+  return `${CLOUD_LOGIN_AUTHORIZE_QQ}?${query.toString()}`
+}
+
+/** Accept a full callback URL, a bare query string, or a naked code. */
+export function parseCallback(text: string): { code: string; state: string } {
+  const clean = (text ?? '').trim().replace(/^['"]|['"]$/g, '')
+  if (!clean) return { code: '', state: '' }
+  if (!clean.includes('code=')) {
+    // A URL that carries no code is a landing page we cannot use; treating it as a naked code
+    // would send the whole address upstream and come back as an opaque `-107`.
+    if (clean.includes('://')) return { code: '', state: '' }
+    return { code: clean, state: '' }
+  }
+  const query = clean.includes('?') ? clean.slice(clean.indexOf('?') + 1).split('#')[0] : clean.split('#')[0]
+  const params = new URLSearchParams(query)
+  return { code: params.get('code') ?? '', state: params.get('state') ?? '' }
+}
+
+function credentialsFromSetCookie(headers: Headers, loginType: string): CloudAccountRecord | null {
+  const jar: Record<string, string> = {}
+  const raw = typeof headers.getSetCookie === 'function' ? headers.getSetCookie() : []
+  for (const line of raw) {
+    const first = line.split(';', 1)[0] ?? ''
+    const at = first.indexOf('=')
+    if (at > 0) jar[first.slice(0, at).trim()] = first.slice(at + 1).trim()
+  }
+  const accessToken = jar.accesstoken ?? ''
+  const openid = jar.openid ?? ''
+  if (!accessToken || !openid) return null
+  const expiresIn = Number(jar.expires_in ?? 0)
+  return {
+    openid,
+    label: tailOf(openid),
+    loginType: jar.logintype === '2' ? 'WX' : loginType === 'WX' ? 'WX' : 'QC',
+    accessToken,
+    refreshToken: jar.refreshtoken ?? '',
+    guid: jar.guid ?? '',
+    expiresAt: Number.isFinite(expiresIn) && expiresIn > 0 ? Math.floor(Date.now() / 1000) + expiresIn : 0,
+    savedAt: Date.now(),
+  }
+}
+
+/**
+ * Exchange the callback for credentials. `redirect: 'manual'` is mandatory: the tokens come
+ * back as `Set-Cookie` on a 302, and a followed redirect discards them.
+ */
+export async function exchangeCallback(input: {
+  callback: string
+  loginType?: string
+  state?: string
+  fetchImpl?: typeof fetch
+}): Promise<CloudAccountRecord> {
+  const parsed = parseCallback(input.callback)
+  if (!parsed.code) throw new MarvisError(CODES.CONFIG, { detail: 'the callback has no code in it' })
+  const loginType = (input.loginType ?? 'QC') === 'WX' ? 'WX' : 'QC'
+  const query = new URLSearchParams({ login_type: loginType, code: parsed.code })
+  const state = parsed.state || input.state || ''
+  if (state) query.set('state', state)
+  const doFetch = input.fetchImpl ?? fetch
+  const response = await doFetch(`${CLOUD_LOGIN_CALLBACK}?${query.toString()}`, {
+    method: 'GET',
+    redirect: 'manual',
+    headers: {
+      accept: 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
+      'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0 Safari/537.36',
+    },
+  })
+  const record = credentialsFromSetCookie(response.headers, loginType)
+  if (record) return record
+  // Upstream reports a spent/already-consumed code as 200 + `{"code":-107}`.
+  let detail = `login rejected (HTTP ${response.status})`
+  try {
+    const body = (await response.text()).slice(0, 200)
+    const match = /"code"\s*:\s*(-?\d+)/.exec(body)
+    if (match) detail = `login rejected (code ${match[1]})`
+  } catch {
+    /* body already consumed or unreadable */
+  }
+  throw new MarvisError(CODES.AUTH, { detail })
+}
+
+export function loginTypeId(loginType: string): string {
+  return LOGIN_TYPE_ID[loginType] ?? '1'
+}
+
+/** Best-effort cleanup for a staging file left behind by a crashed write. */
+export function discardStaging(options: CloudAccountsOptions = {}): void {
+  const file = cloudAccountsPath(options)
+  const staging = `${file}.tmp-${process.pid}`
+  try {
+    if (existsSync(staging)) rmSync(staging, { force: true })
+  } catch {
+    /* nothing to do */
+  }
+}

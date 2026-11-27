@@ -341,13 +341,13 @@ function textOfFor(t, locale = 'zh') {
   return t.COPY[locale]
 }
 
-test('C13 all five tab labels come from COPY and exist in zh and en', () => {
+test('C13 all six tab labels come from COPY and exist in zh and en', () => {
   const { module } = loadBundle()
   const t = module.__test
-  assert.equal(t.TABS.length, 5, 'exactly five tabs')
+  assert.equal(t.TABS.length, 6, 'exactly six tabs')
   assert.deepEqual(
     Array.from(t.TABS).map((tab) => tab.id),
-    ['overview', 'accounts', 'models', 'capabilities', 'diagnostics'],
+    ['overview', 'accounts', 'models', 'capabilities', 'cloud', 'diagnostics'],
   )
   for (const tab of t.TABS) {
     for (const locale of ['zh', 'en']) {
@@ -360,8 +360,8 @@ test('C13 all five tab labels come from COPY and exist in zh and en', () => {
     assert.ok(typeof t.COPY.zh[tab.key] === 'string' && typeof t.COPY.en[tab.key] === 'string')
   }
   const labels = Array.from(t.TABS, (tab) => t.COPY.en[tab.key])
-  assert.equal(new Set(labels).size, 5, 'tab labels are distinct')
-  assert.deepEqual(labels, ['Overview', 'Accounts', 'Models', 'Capabilities', 'Diagnostics'])
+  assert.equal(new Set(labels).size, 6, 'tab labels are distinct')
+  assert.deepEqual(labels, ['Overview', 'Accounts', 'Models', 'Capabilities', 'Cloud', 'Diagnostics'])
   // The rendered TabBar carries each label, not a hard-coded string.
   const bar = render(t.TabBar, {
     tabs: t.TABS.map((tab) => ({ id: tab.id, label: t.COPY.zh[tab.key] })),
@@ -370,7 +370,7 @@ test('C13 all five tab labels come from COPY and exist in zh and en', () => {
   })
   // The stub's createElement always wraps children in an array; flatten to the text.
   const texts = collect(bar, (node) => node.type === 'button').map((node) => [].concat(node.children).join(''))
-  assert.deepEqual(Array.from(texts), ['总览', '账号池', '模型', '能力', '诊断'])
+  assert.deepEqual(Array.from(texts), ['总览', '账号池', '模型', '能力', '云端账号', '诊断'])
 })
 
 test('C14 OverviewTab draws no polyline when there is only one snapshot point', () => {
@@ -524,9 +524,9 @@ test('C18 TabBar keyboard: ArrowRight/Left/Home/End move the selection', () => {
   const tabs = t.TABS.map((tab) => ({ id: tab.id, label: tab.key }))
   const tree = render(t.TabBar, { tabs, active: 'overview', onSelect: (id) => selected.push(id) })
   const buttons = collect(tree, (node) => node.type === 'button')
-  assert.equal(buttons.length, 5)
+  assert.equal(buttons.length, 6)
   // Roving tabIndex: exactly the active tab is in the tab order.
-  assert.deepEqual(Array.from(buttons, (b) => b.props.tabIndex), [0, -1, -1, -1, -1])
+  assert.deepEqual(Array.from(buttons, (b) => b.props.tabIndex), [0, -1, -1, -1, -1, -1])
   for (const b of buttons) assert.equal(typeof b.props.onKeyDown, 'function', 'every tab handles keys')
   assert.equal(tree.props.role, 'tablist')
 
@@ -653,7 +653,7 @@ test('C20 every rendered data-dsh-ui marker is non-empty and unique per screen',
     onSelect: () => {},
   })
   const tabs = collect(tabStrip, (node) => node.props && node.props.role === 'tab')
-  assert.equal(tabs.length, 5)
+  assert.equal(tabs.length, 6)
   for (const tab of tabs) assert.match(tab.props['data-dsh-ui'], /^marvis-tab-/)
 })
 

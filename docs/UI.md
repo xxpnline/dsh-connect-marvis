@@ -181,9 +181,9 @@ UI_BROWSER_PASS 7/7
   `ui-browser.mjs` 保留真实鼠标事件无妨（更接近用户操作），但**它不是必要条件**，
   不要把这条当成宿主契约。
 
-## 8. v0.4 五 tab 控制台（2026-11-23）
+## 8. v0.4 五 tab 控制台（2026-11-23；v0.8 起为六 tab）
 
-设置页从「六张卡的单页」升级为 **五个 tab**：`总览 / 账号池 / 模型 / 能力 / 诊断`，
+设置页从「六张卡的单页」升级为 **六个 tab**（v0.8 加「云端账号」）：`总览 / 账号池 / 模型 / 能力 / 云端账号 / 诊断`，
 并且第一次有了写能力。
 
 - **读写路由**：`createWebRoutes()` 返回 12 条（11 exact + 1 个 `/marvis` 前缀 404 兜底）。
@@ -208,7 +208,7 @@ UI_BROWSER_PASS 7/7
 3. `[role="menuitem"]` 中 `textContent` 以「设置」开头的项
 4. `[role="dialog"]` 里文本等于 `Marvis` 的按钮
 
-断言（实测 7/7 通过，产物 `ui-identity-out/settings.png`）：五个 tab 名称、`data-dsh-ui`
+断言（实测 7/7 通过，产物 `ui-identity-out/settings.png`）：六个 tab 名称、`data-dsh-ui`
 以 `marvis-card-` 开头的卡片含 `account`、页面文本含真实昵称与 `oAN1****(28)`、
 `Runtime.exceptionThrown` 为 0。
 
@@ -235,8 +235,8 @@ UI_BROWSER_PASS 7/7
 一律丢弃（A09 用例），字符串再经 `scrubText` 抹 UUID 与凭据形状——这正是 v0.2 R12「安全工具自己成了泄漏源」
 的同类风险，所以由写入端而不是读取端兜底。
 
-浏览器验收：`node scripts/ui-tabs-check.mjs <token> --port 17801` 会在五个 tab 之后回到「账号池」，
-断言 9 个标记齐全且活动区存在（有记录或明确的空态），最后一行 `UI_TABS_PASS 5`。
+浏览器验收：`node scripts/ui-tabs-check.mjs <token> --port 17801` 会在六个 tab 之后回到「账号池」，
+断言 9 个标记齐全且活动区存在（有记录或明确的空态），最后一行 `UI_TABS_PASS 6`（v0.8 起按 `TABS.length` 动态打印）。
 
 ## 11. 自动换号策略（v0.5.1）
 

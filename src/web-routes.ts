@@ -34,6 +34,7 @@ import { emptyUsageState, readUsage, summarizeUsage } from './usage.js'
 import { getWallet, peekWalletCache } from './wallet.js'
 import { ACTION_PATHS, runAction } from './web-routes-actions.js'
 import { handleSummary } from './web-routes-summary.js'
+import { cloudAccountsPayload, cloudAuthorizePayload, runCloudAction, type CloudRouteContext } from './web-routes-cloud.js'
 import { capabilitiesPayload, diagnosticsPayload, modelsPayload, poolPayload } from './web-routes-console.js'
 import { TRANSPORT_CODES, cacheStamp, errorObject, failure, isLoopback, parseDays, safeMessage, sendJson, warning } from './web-routes-util.js'
 
@@ -75,6 +76,14 @@ export const ROUTE_PATHS = Object.freeze([
   Object.freeze({ id: 'pool-policy', path: ACTION_PATHS.poolPolicy, kind: 'exact', methods: Object.freeze(['POST']) }),
   // Appended last on purpose: it keeps every action index above stable.
   Object.freeze({ id: 'routes', path: `${WEB_ROUTE_PREFIX}/routes`, kind: 'exact', methods: Object.freeze(['GET']) }),
+  // v0.8 cloud account vault. Append-only, same reason as `routes` above.
+  Object.freeze({ id: 'cloud-accounts', path: `${WEB_ROUTE_PREFIX}/cloud-accounts`, kind: 'exact', methods: Object.freeze(['GET']) }),
+  Object.freeze({ id: 'cloud-authorize', path: `${WEB_ROUTE_PREFIX}/cloud-authorize`, kind: 'exact', methods: Object.freeze(['GET']) }),
+  Object.freeze({ id: 'cloud-import', path: `${WEB_ROUTE_PREFIX}/cloud-import`, kind: 'exact', methods: Object.freeze(['POST']) }),
+  Object.freeze({ id: 'cloud-select', path: `${WEB_ROUTE_PREFIX}/cloud-select`, kind: 'exact', methods: Object.freeze(['POST']) }),
+  Object.freeze({ id: 'cloud-remove', path: `${WEB_ROUTE_PREFIX}/cloud-remove`, kind: 'exact', methods: Object.freeze(['POST']) }),
+  Object.freeze({ id: 'cloud-rename', path: `${WEB_ROUTE_PREFIX}/cloud-rename`, kind: 'exact', methods: Object.freeze(['POST']) }),
+  Object.freeze({ id: 'cloud-login', path: `${WEB_ROUTE_PREFIX}/cloud-login`, kind: 'exact', methods: Object.freeze(['POST']) }),
 ])
 
 const ACTION_IDS = new Set([
@@ -87,6 +96,11 @@ const ACTION_IDS = new Set([
   'accounts-import',
   'accounts-redetect',
   'pool-policy',
+  'cloud-import',
+  'cloud-select',
+  'cloud-remove',
+  'cloud-rename',
+  'cloud-login',
 ])
 
 export interface RouteDeps {
@@ -102,6 +116,8 @@ export interface RouteDeps {
   detectAccount?: (input: { home?: string; env?: NodeJS.ProcessEnv; store?: AccountStore }) => Promise<unknown>
   poolPolicy?: () => unknown
   now?: () => number
+  /** Injected in tests so the login exchange never touches the network. */
+  fetchImpl?: typeof fetch
 }
 
 interface RouteOptions {
@@ -138,6 +154,7 @@ function context({ config, home, env = process.env, locale = 'en', deps = {} }: 
       limiterSnapshot: deps.limiterSnapshot,
       detectAccount: deps.detectAccount,
       poolPolicy: deps.poolPolicy,
+      fetchImpl: deps.fetchImpl,
     },
   }
 }
@@ -300,6 +317,8 @@ function readEndpoint(o: Context, spec: RouteSpec) {
       else if (spec.id === 'diagnostics') payload = { ...(await diagnosticsPayload(o as unknown as Parameters<typeof diagnosticsPayload>[0])), ...cacheStamp(now, now, 0) }
       else if (spec.id === 'activity') payload = activityPayload(o, url, now)
       else if (spec.id === 'pool') payload = { ...poolPayload(o as unknown as Parameters<typeof poolPayload>[0], now), ...cacheStamp(now, now, 0) }
+      else if (spec.id === 'cloud-accounts') payload = cloudAccountsPayload(cloudContext(o))
+      else if (spec.id === 'cloud-authorize') payload = cloudAuthorizePayload(cloudContext(o), url.searchParams.get('type') ?? 'QC')
       else payload = routesPayload()
       return sendJson(res, 200, payload)
     } catch (err) {
@@ -314,6 +333,14 @@ function actionEndpoint(o: Context, spec: RouteSpec) {
     // this file even if the actions module changes underneath us.
     if (!guard(req, res, spec)) return
     withEnvelopeShim(o, res, spec)
+    if (spec.id.startsWith('cloud-')) {
+      try {
+        const payload = await runCloudAction(spec.id, req as unknown as Parameters<typeof runCloudAction>[1], cloudContext(o))
+        return sendJson(res, 200, payload)
+      } catch (err) {
+        return sendFailure(o, res, err)
+      }
+    }
     return runAction(o as unknown as Parameters<typeof runAction>[0], spec.id, req as unknown as Parameters<typeof runAction>[2], res)
   }
 }
@@ -333,6 +360,14 @@ interface WebRoute {
   kind: string
   path: string
   handler: (req: IncomingMessage, res: ServerResponse) => unknown
+}
+
+/**
+ * Everything a cloud route needs, and nothing else: no gateway, no account pool. The
+ * injected `fetchImpl` lets tests drive the login exchange without the network.
+ */
+function cloudContext(o: Context): CloudRouteContext {
+  return { home: o.home, env: o.env, now: o.now, fetchImpl: o.deps.fetchImpl }
 }
 
 export function createWebRoutes(options: RouteOptions = {}) {
