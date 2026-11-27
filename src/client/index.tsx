@@ -1,15 +1,16 @@
 // V3 client index.tsx — lead 独占草稿（机械迁移 lib/client.js:13-26, 27-56, 1856-1996）
 // 三席交付后 cp 到 P/src/client/index.tsx。具名导出（spike GO，禁止 export default factory）。
-import { PACKAGE_ID, SECTION_SLOT, ICON_SLOT, SECTION_ORDER, PILL_SLOT, LABEL_SLOT, PILL_ORDER, REFRESH_MS, MODEL_LABEL_OFF, SUMMARY_PATH, MODELS_PATH, CAPABILITIES_PATH, DIAGNOSTICS_PATH } from './types.js'
+import { PACKAGE_ID, SECTION_SLOT, ICON_SLOT, SECTION_ORDER, PILL_SLOT, LABEL_SLOT, PILL_ORDER, DOCK_SLOT, DOCK_ORDER, OPTIONS_SLOT, OPTIONS_ORDER, REFRESH_MS, MODEL_LABEL_OFF, SUMMARY_PATH, MODELS_PATH, CAPABILITIES_PATH, DIAGNOSTICS_PATH } from './types.js'
 import { COPY, copy, copyKeys, copyValue, readLocaleService, setHostLocale } from './locale.js'
 import { formatBalance, formatPercent, formatDays, formatCompact, formatFull, connectionText, relativeTime, usageDays, shortDate } from './format.js'
 import { createPoller } from './data.js'
-import { recordModelSelection, activeSelection, liveSelection, shouldShowPill, providerIdOf, subscribeSelection, labelText, modelCardHint, modelLabelTitle, resetSelection } from './selection.js'
+import { recordModelSelection, activeSelection, liveSelection, shouldShowPill, providerIdOf, subscribeSelection, labelText, modelCardHint, modelLabelTitle, resetSelection, isMarvisProvider } from './selection.js'
 import { CSS, STYLE_ID, installStyles } from './styles.js'
 import { TabBar, Card, Row, Section, ActionResult } from './ui.js'
 import { UsageTrend, ProgressBar, Sparkline } from './charts.js'
 import { TABS, SettingsPage } from './shell.js'
 import { Pill, PillPanel, ModelLabel, SectionIcon, neighbourOrder, pillText, pillTitle } from './capsule.js'
+import { ComposerDock, ModelMenuAccounts, MailboxPanel, MailboxBody, readAccounts, readHealth, healthLine, badgeText, dateText, clockText, useCloudVault } from './composer.js'
 import { OverviewTab } from './panels/overview.js'
 import { AccountsTab } from './panels/accounts.js'
 import { ModelsTab } from './panels/models.js'
@@ -96,6 +97,11 @@ export function apply(ctx: ClientCtx): void {
   )
   registerSlot(ICON_SLOT, { name: ICON_SLOT, id: PACKAGE_ID }, SectionIcon)
   registerSlot(PILL_SLOT, { name: PILL_SLOT, id: PACKAGE_ID + '-pill', order: PILL_ORDER }, Pill)
+  // The ambient composer row: same information as the capsule, but always visible while
+  // the conversation is on a Marvis provider, so the reading is not hidden behind a click.
+  registerSlot(DOCK_SLOT, { name: DOCK_SLOT, id: PACKAGE_ID + '-dock', order: DOCK_ORDER }, ComposerDock)
+  // The account choice inside the model picker: the host lists models, not who pays.
+  registerSlot(OPTIONS_SLOT, { name: OPTIONS_SLOT, id: PACKAGE_ID + '-options', order: OPTIONS_ORDER }, ModelMenuAccounts)
   // priority -1 shadows the host's priority-0 cell on this single slot (lowest renders).
   if (!MODEL_LABEL_OFF) registerSlot(LABEL_SLOT, { name: LABEL_SLOT, id: PACKAGE_ID + '-model-label', priority: -1 }, ModelLabel)
 
@@ -119,4 +125,7 @@ export const __test = {
   CapabilitiesTab, DiagnosticsTab, SettingsPage, UsageTrend, ProgressBar,
   Sparkline, ActionResult, Pill, PillPanel, ModelLabel,
   relativeTime, usageDays, shortDate,
+  ComposerDock, MailboxPanel, MailboxBody, readAccounts, readHealth,
+  healthLine, badgeText, dateText, clockText, DOCK_SLOT, DOCK_ORDER, ModelMenuAccounts, OPTIONS_SLOT,
+  isMarvisProvider,
 }

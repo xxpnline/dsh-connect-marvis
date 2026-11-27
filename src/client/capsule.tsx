@@ -7,9 +7,11 @@ import {
   subscribeSelection,
   recordModelSelection,
   providerIdOf,
+  isMarvisProvider,
   labelText,
   modelLabelTitle,
 } from './selection.js'
+import { MailboxBody, activeAccountTail } from './composer.js'
 
 // lib/client.js:20-25 treats react-dom as an OPTIONAL host dependency: it tries
 // require('react-dom') in a try/catch and falls back to null (PillPanel then
@@ -156,6 +158,9 @@ export function PillPanel(props: PillPanelProps): React.ReactElement {
         React.createElement('span', null, row[1]),
       )
     }),
+    // The cloud vault is a different list from the local gateway pool above: it gets its
+    // own table with a switch per row and the verdict of the last server check.
+    React.createElement(MailboxBody, { text: props.text }),
   )
   if (typeof document === 'undefined' || !document.body) return panel
   if (ReactDOM && ReactDOM.createPortal) return ReactDOM.createPortal(panel, document.body)
@@ -166,13 +171,25 @@ export function ModelLabel(props: ModelLabelProps): React.ReactElement {
   // Render-time side effect on a module variable (no setState here) — this is how the
   // capsule learns which provider the conversation has selected.
   recordModelSelection(props)
-  var owner = providerIdOf(props) === 'marvis'
+  var owner = isMarvisProvider(providerIdOf(props))
   var text = labelText(props)
   if (!owner) return React.createElement(React.Fragment, null, text)
+  // The host renders `model.name` as a plain string, so the only place a plugin can add a
+  // second reading is this cell. The tail names the cloud account that will pay for the
+  // call; it stays absent until a vault read has told us which account is active.
+  var tail = activeAccountTail()
+  if (!tail) {
+    return React.createElement(
+      'span',
+      { className: 'dcm-model-label', 'data-dsh-ui': 'marvis-model-label', title: modelLabelTitle(props) || undefined },
+      text,
+    )
+  }
   return React.createElement(
     'span',
     { className: 'dcm-model-label', 'data-dsh-ui': 'marvis-model-label', title: modelLabelTitle(props) || undefined },
     text,
+    React.createElement('span', { className: 'dcm-model-tail', 'data-dsh-ui': 'marvis-model-tail' }, ' · ' + tail),
   )
 }
 

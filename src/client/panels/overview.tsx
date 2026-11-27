@@ -3,7 +3,7 @@ import { Card } from '../ui.js'
 import { UsageTrend, ProgressBar, Sparkline } from '../charts.js'
 import { dash, formatBalance, formatDays, formatPercent } from '../format.js'
 import { localeId } from '../locale.js'
-import { activeSelection, liveSelection, modelCardHint } from '../selection.js'
+import { activeSelection, isMarvisProvider, liveSelection, modelCardHint } from '../selection.js'
 
 type Text = Record<string, string>
 
@@ -75,7 +75,7 @@ export function OverviewTab(props: OverviewTabProps): React.ReactElement {
   var activeProviderId = activeSelection()
   var activeModelName = live ? live.model : null
   var activeEffort = live ? live.reasoningEffort : null
-  if ((!selection || !selection.model) && activeProviderId === 'marvis' && activeModelName) {
+  if ((!selection || !selection.model) && isMarvisProvider(activeProviderId) && activeModelName) {
     selection = { provider: 'marvis', model: activeModelName, reasoningEffort: activeEffort, source: 'client' }
   }
   var snapshots = data.snapshots && data.snapshots.points ? data.snapshots.points : []

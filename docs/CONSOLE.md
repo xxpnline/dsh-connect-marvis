@@ -2,6 +2,11 @@
 
 这份文档回答三件事：六个 tab 各展示什么、数据来自哪条路由；十四个写动作（账号池 8 + 云端账号 6）的语义、请求体与状态码；以及为什么这里没有签到和积分。
 
+> **v1.0.0 起还有两个对话侧座位**（不在设置页）：`conversation.composer.dock` 的 `Marvis · N 个账号` 一行，
+> 以及 `conversation.input.model.options` 的模型菜单账号入口。两者都只在 `marvis` / `marvis-cloud` provider
+> 下渲染，读的是同一条 `/marvis/cloud-accounts`；切号走 `cloud-select`，体检走 `cloud-check`。
+> 输入框胶囊点开后的面板底部也是同一张账号表（`MailboxBody`）。
+
 给两种人看：照着用的人，和照着审的人。每条断言都能在下面六个文件里 grep 到。
 
 | 事实来源 | 本文引用的部分 |
@@ -31,9 +36,9 @@ tab 列表是 `client.js` 的 `TABS`（当前 :1471），中文标题在 `COPY`�
 | --- | --- | --- | --- |
 | `overview` | 总览 | 7 张卡：`account`/`balance`/`today`/`days`/`accounts`/`rate`/`model`，下方用量趋势与快照 | summary、usage-days、snapshots |
 | `accounts` | 账号池 | 账号池（勾选/批量测试/重新探测）+ 导入导出 + 活动记录 | summary、activity、8 个 POST |
-| `models` | 模型 | 模型列表、上下文与输出上限、推理强度缺失说明 | models |
+| `models` | 模型 | 本机 gateway 单模型 + `marvis-cloud` 的 7 个 slot（上下文/输出上限/vision/routedTo）、推理强度缺失说明 | models、cloud-models |
 | `capabilities` | 能力 | 7 条 lane 的分组与 action 名，末尾 `absent` 清单 | capabilities |
-| `cloud` | 云端账号 | 云端账号列表（登录方式、到期时间、当前/过期徽章）+ 导入/扫码/粘贴回调三条入口 | cloud-accounts、cloud-authorize、5 个 cloud-* POST |
+| `cloud` | 云端账号 | 云端账号列表（登录方式、到期时间、当前/过期徽章、体检四态）+ 检查登录状态 + 死号「重新登录」+ 导入/扫码/粘贴回调三条入口 | cloud-accounts、cloud-authorize、6 个 cloud-* POST |
 | `diagnostics` | 诊断 | `report` 五段：连接、状态、限流、预算、错误 | diagnostics |
 
 - **overview**（`OverviewTab`，:957）：`balance` 显示 `wallet.avail` 与 `remainingPct` 进度条；`today` 是 `budget.usedTokens`，提示里给 `remainingTokens` 与 `over`；`days` 是 `estimatedDaysLeft`，`observedDays < 2` 时 hint 只显示"观测不足 (n/2)"；`rate` 是 `limiter.today429`；`model` 显示 `selection.model`。

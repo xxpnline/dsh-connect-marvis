@@ -24,6 +24,15 @@ export const REFRESH_MS = 5 * 60 * 1000
 export const PILL_SLOT = 'conversation.input.right'
 export const LABEL_SLOT = 'conversation.input.model.label'
 export const PILL_ORDER = 4
+// The ambient row under the composer card (a LIST slot). The host's own stats line sits
+// at order 0 and the three connector plugins all took 10/11, so 12 lands after them.
+export const DOCK_SLOT = 'conversation.composer.dock'
+export const DOCK_ORDER = 12
+
+// An entry in the model picker's root menu (a LIST slot declared by
+// `conversation.input.model`). Last in the menu, after the shipped agent-team toggle.
+export const OPTIONS_SLOT = 'conversation.input.model.options'
+export const OPTIONS_ORDER = 20
 // Test-only switch (Gate 0 three-state experiment): skip the model.label registration entirely.
 export const MODEL_LABEL_OFF = typeof globalThis !== 'undefined' && (globalThis as { __DCM_MODEL_LABEL_OFF__?: boolean }).__DCM_MODEL_LABEL_OFF__ === true
 
