@@ -87,6 +87,11 @@ export const ROUTE_PATHS = Object.freeze([
   // v0.9: probe (and top up) the lease of every vaulted login. POST so it can carry a single
   // `openid`; without a body it walks the whole vault.
   Object.freeze({ id: 'cloud-check', path: `${WEB_ROUTE_PREFIX}/cloud-check`, kind: 'exact', methods: Object.freeze(['POST']) }),
+  // v1.1: the console opens a QR round itself — a headless browser paints the vendor's code and
+  // the callback is read back from the address bar, so nobody has to paste a URL.
+  Object.freeze({ id: 'cloud-qr-start', path: `${WEB_ROUTE_PREFIX}/cloud-qr-start`, kind: 'exact', methods: Object.freeze(['POST']) }),
+  Object.freeze({ id: 'cloud-qr-poll', path: `${WEB_ROUTE_PREFIX}/cloud-qr-poll`, kind: 'exact', methods: Object.freeze(['POST']) }),
+  Object.freeze({ id: 'cloud-qr-cancel', path: `${WEB_ROUTE_PREFIX}/cloud-qr-cancel`, kind: 'exact', methods: Object.freeze(['POST']) }),
 ])
 
 const ACTION_IDS = new Set([
@@ -105,6 +110,9 @@ const ACTION_IDS = new Set([
   'cloud-rename',
   'cloud-login',
   'cloud-check',
+  'cloud-qr-start',
+  'cloud-qr-poll',
+  'cloud-qr-cancel',
 ])
 
 export interface RouteDeps {

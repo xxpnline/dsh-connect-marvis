@@ -2,8 +2,8 @@
   "source": "lib/*.js @ v0.5.1 (e69ec9d)",
   "target": "src/*.ts (v0.6.0 / v2)",
   "note": "31 runtime JS modules. V0 ports 3 leaf pilots; client is deferred to V3. VERIFIED by lead 2026-11-23: 31 files, 0 cycles.",
-  "runtimeTotal": 41,
-  "approvedRuntimeTotal": 41,
+  "runtimeTotal": 42,
+  "approvedRuntimeTotal": 42,
   "entries": [
     {
       "from": "lib/errors.js",
@@ -215,6 +215,11 @@
     {
       "from": "lib/web-routes-cloud.js",
       "to": "src/web-routes-cloud.ts",
+      "status": "ported"
+    },
+    {
+      "from": "lib/qr-login.js",
+      "to": "src/qr-login.ts",
       "status": "ported"
     }
   ]

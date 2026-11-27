@@ -1,176 +1,19 @@
 import * as React from 'react'
 import { Row, Section } from '../ui.js'
 import { fetchJson, postJson } from '../data.js'
-
-type Text = Record<string, string>
-
-interface CloudAccount {
-  openid: string
-  label: string
-  tail: string
-  loginType: string
-  expiresAt: number
-  savedAt: number
-  expired: boolean
-  hasRefresh: boolean
-  active: boolean
-}
-
-interface CloudState {
-  active: string | null
-  accounts: CloudAccount[]
-}
-
-/** Server-side aliveness of one login, as `/marvis/cloud-check` reported it. */
-interface CloudHealth {
-  state: string
-  reason: string
-}
-
-function readHealth(payload: unknown): Record<string, CloudHealth> {
-  const seen: Record<string, CloudHealth> = {}
-  if (!isRecord(payload) || !Array.isArray(payload.checked)) return seen
-  for (const raw of payload.checked) {
-    if (!isRecord(raw) || typeof raw.openid !== 'string') continue
-    seen[raw.openid] = { state: String(raw.state ?? 'unknown'), reason: String(raw.reason ?? '') }
-  }
-  return seen
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
-}
-
-function readState(payload: unknown): CloudState | null {
-  if (!isRecord(payload) || !Array.isArray(payload.accounts)) return null
-  const accounts: CloudAccount[] = []
-  for (const raw of payload.accounts) {
-    if (!isRecord(raw)) continue
-    accounts.push({
-      openid: String(raw.openid ?? ''),
-      label: String(raw.label ?? ''),
-      tail: String(raw.tail ?? ''),
-      loginType: String(raw.loginType ?? 'QC'),
-      expiresAt: Number(raw.expiresAt ?? 0),
-      savedAt: Number(raw.savedAt ?? 0),
-      expired: raw.expired === true,
-      hasRefresh: raw.hasRefresh === true,
-      active: raw.active === true,
-    })
-  }
-  return { active: typeof payload.active === 'string' ? payload.active : null, accounts }
-}
-
-function dateText(unixSeconds: number): string {
-  if (!unixSeconds) return '—'
-  const date = new Date(unixSeconds * 1000)
-  const pad = (value: number): string => String(value).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
-}
-
-/** Copy lookups are index reads: the dictionary may not carry a key yet. */
-function pick(text: Text, key: string): string {
-  return text[key] ?? key
-}
-
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
-}
-
-/**
- * One row of the vault: who it is, whether it still works, and what you can do to it.
- *
- * Written with `createElement` like the rest of this client, never JSX: the bundle is loaded by a
- * host-side module loader that provides `react` and nothing else, and a JSX build would emit a
- * jsx-runtime dependency this package must not require.
- */
-function accountLine(
-  account: CloudAccount,
-  text: Text,
-  busy: boolean,
-  health: CloudHealth | undefined,
-  actions: {
-    onSelect: (openid: string) => void
-    onRename: (account: CloudAccount) => void
-    onRemove: (account: CloudAccount) => void
-    onRelogin: (account: CloudAccount) => void
-  },
-): React.ReactElement {
-  const key = account.tail || account.openid || 'x'
-  const badge = account.active ? pick(text, 'cloudActive') : account.expired ? pick(text, 'cloudExpired') : ''
-  // `expired` above is arithmetic on the stored lease; the server's answer wins when we have it,
-  // because a record can be "not expired yet" and already dropped (measured 2026-11-27).
-  const dead = health ? health.state === 'expired' || health.state === 'unknown' : account.expired
-  const healthText = health
-    ? health.state === 'live' || health.state === 'renewed'
-      ? pick(text, 'cloudAlive')
-      : `${pick(text, 'cloudDead')}${health.reason ? ` (${health.reason})` : ''}`
-    : pick(text, 'dockUnchecked')
-  const kind = account.loginType === 'WX' ? pick(text, 'cloudKindWx') : pick(text, 'cloudKindQq')
-  return React.createElement(
-    'tr',
-    {
-      key: account.openid,
-      'data-dsh-ui': 'marvis-cloud-row-' + key,
-      className: account.active ? 'dcm-mail-row-on' : undefined,
-    },
-    React.createElement(
-      'th',
-      { scope: 'row', className: 'dcm-cloud-who' },
-      React.createElement(
-        'button',
-        {
-          type: 'button',
-          className: 'dcm-mail-switch',
-          'data-dsh-ui': 'marvis-cloud-pick-' + key,
-          disabled: busy || account.active,
-          onClick: () => actions.onSelect(account.openid),
-        },
-        account.label || key,
-      ),
-      React.createElement('span', { className: 'dcm-muted' }, ' · ' + key),
-      account.active
-        ? React.createElement('span', { className: 'dcm-mail-mark', 'data-dsh-ui': 'marvis-cloud-current-' + key }, pick(text, 'dockCurrent'))
-        : null,
-    ),
-    React.createElement(
-      'td',
-      { className: 'dcm-mail-state', 'data-dsh-ui': 'marvis-cloud-state-' + key },
-      kind,
-      ' · ',
-      healthText,
-      badge ? ' · ' + badge : '',
-    ),
-    React.createElement(
-      'td',
-      { className: 'dcm-mail-num', 'data-dsh-ui': 'marvis-cloud-expiry-' + key },
-      dateText(account.expiresAt),
-    ),
-    React.createElement(
-      'td',
-      { className: 'dcm-cloud-ops' },
-      dead
-        ? React.createElement(
-            'button',
-            { type: 'button', className: 'dcm-button dcm-small', 'data-dsh-ui': 'marvis-cloud-relogin-' + key, disabled: busy, onClick: () => actions.onRelogin(account) },
-            pick(text, 'cloudRelogin'),
-          )
-        : null,
-      ' ',
-      React.createElement(
-        'button',
-        { type: 'button', className: 'dcm-button dcm-small', 'data-dsh-ui': 'marvis-cloud-rename-' + key, disabled: busy, onClick: () => actions.onRename(account) },
-        pick(text, 'cloudRename'),
-      ),
-      ' ',
-      React.createElement(
-        'button',
-        { type: 'button', className: 'dcm-button dcm-small dcm-danger', 'data-dsh-ui': 'marvis-cloud-remove-' + key, disabled: busy, onClick: () => actions.onRemove(account) },
-        pick(text, 'cloudRemove'),
-      ),
-    ),
-  )
-}
+import {
+  dateText,
+  errorText,
+  pick,
+  readHealth,
+  readQrSession,
+  readState,
+  accountLine,
+  type CloudHealth,
+  type CloudState,
+  type QrSession,
+  type Text,
+} from './cloud-parts.js'
 
 /**
  * The cloud account vault panel (v0.8).
@@ -200,6 +43,9 @@ export function CloudPanel(props: { text: Text }): React.ReactElement {
   const healthPair = React.useState<Record<string, CloudHealth>>({})
   const health = healthPair[0]
   const setHealth = healthPair[1]
+  const qrPair = React.useState<QrSession | null>(null)
+  const qr = qrPair[0]
+  const setQr = qrPair[1]
 
   const refresh = React.useCallback(function (): void {
     fetchJson('/marvis/cloud-accounts')
@@ -246,12 +92,17 @@ export function CloudPanel(props: { text: Text }): React.ReactElement {
   const startLogin = function (type: string): void {
     setBusy(true)
     setMessage('')
-    fetchJson(`/marvis/cloud-authorize?type=${type}`)
-      .then((payload) => {
-        if (!isRecord(payload) || typeof payload.url !== 'string') throw new Error('no authorize url')
-        setPending({ state: String(payload.state ?? ''), type })
-        window.open(payload.url, '_blank', 'noopener,noreferrer')
-        setMessage(pick(text, 'cloudLoginOpened'))
+    setQr(null)
+    // Remember which provider was asked for: the paste box below is the fallback path for the
+    // same attempt, so it has to exchange under the same login type.
+    setPending({ state: '', type })
+    postJson('/marvis/cloud-qr-start', { loginType: type })
+      .then((payload: unknown) => {
+        const session = readQrSession(payload)
+        if (!session) throw new Error('no session')
+        setQr(session)
+        setMessage(session.phase === 'failed' ? `${text.actionFailed}: ${session.reason}` : pick(text, 'cloudQrOpened'))
+        if (session.phase === 'pending') pollQr(session.id)
       })
       .catch((err: unknown) => {
         setMessage(`${text.actionFailed}: ${errorText(err)}`)
@@ -259,6 +110,54 @@ export function CloudPanel(props: { text: Text }): React.ReactElement {
       .finally(() => {
         setBusy(false)
       })
+  }
+
+  /**
+   * Follow the round until the phone approves. The callback itself never comes to the client:
+   * once the session reports `scanned` the panel posts the session id and the server finishes
+   * the exchange with the device guid the round was opened under.
+   */
+  const pollQr = function (sessionId: string): void {
+    let tries = 0
+    const tick = function (): void {
+      tries += 1
+      postJson('/marvis/cloud-qr-poll', { sessionId })
+        .then((payload: unknown) => {
+          const session = readQrSession(payload)
+          if (!session) return
+          setQr(session)
+          if (session.phase === 'scanned') {
+            finishQr(session.id)
+            return
+          }
+          if (session.phase === 'pending' && tries < 400) {
+            window.setTimeout(tick, 1000)
+            return
+          }
+          if (session.phase !== 'pending' && session.phase !== 'done') {
+            setMessage(`${text.actionFailed}: ${session.reason || pick(text, 'cloudQrExpired')}`)
+          }
+        })
+        .catch(() => {
+          /* a dropped poll is not a failed round; the next tick retries */
+          if (tries < 400) window.setTimeout(tick, 1500)
+        })
+    }
+    window.setTimeout(tick, 1000)
+  }
+
+  const finishQr = function (sessionId: string): void {
+    run(pick(text, 'cloudLoginSubmit'), () => postJson('/marvis/cloud-login', { sessionId }))
+    setQr(null)
+  }
+
+  const cancelQr = function (): void {
+    const current = qr
+    setQr(null)
+    if (!current) return
+    postJson('/marvis/cloud-qr-cancel', { sessionId: current.id }).catch(() => {
+      /* the round dies with the process anyway */
+    })
   }
 
   const submitLogin = function (): void {
@@ -272,6 +171,51 @@ export function CloudPanel(props: { text: Text }): React.ReactElement {
       }),
     )
     setCallback('')
+  }
+
+  /**
+   * The QR card. It renders an `<img>` from a `data:` URL the server painted, so nothing here
+   * needs a network fetch of its own, and the fallback paste box below keeps working when the
+   * browser cannot be driven at all.
+   */
+  const qrCard = function (): React.ReactElement | null {
+    if (!qr) return null
+    if (qr.phase === 'pending' && qr.qr) {
+      return React.createElement(
+        'div',
+        { key: 'qr', className: 'dcm-qr', 'data-dsh-ui': 'marvis-qr' },
+        React.createElement('img', {
+          key: 'img',
+          className: 'dcm-qr-img',
+          'data-dsh-ui': 'marvis-qr-img',
+          src: qr.qr,
+          alt: pick(text, 'cloudQrAlt'),
+          width: 220,
+          height: 220,
+        }),
+        React.createElement('p', { key: 'hint', className: 'dcm-muted' }, pick(text, 'cloudQrHint')),
+        React.createElement(
+          'button',
+          { key: 'cancel', type: 'button', 'data-dsh-ui': 'marvis-qr-cancel', onClick: cancelQr },
+          pick(text, 'cloudQrCancel'),
+        ),
+      )
+    }
+    if (qr.phase === 'scanned') {
+      return React.createElement(
+        'p',
+        { key: 'qr', 'data-dsh-ui': 'marvis-qr-scanned', className: 'dcm-muted' },
+        pick(text, 'cloudQrScanned'),
+      )
+    }
+    if (qr.phase === 'failed' || qr.phase === 'expired') {
+      return React.createElement(
+        'p',
+        { key: 'qr', 'data-dsh-ui': 'marvis-qr-failed', className: 'dcm-muted' },
+        `${pick(text, qr.phase === 'expired' ? 'cloudQrExpired' : 'cloudQrFailed')}${qr.reason ? ` (${qr.reason})` : ''}`,
+      )
+    }
+    return null
   }
 
   const accounts = state ? state.accounts : []
@@ -354,6 +298,7 @@ export function CloudPanel(props: { text: Text }): React.ReactElement {
       Section,
       { title: pick(text, 'cloudLoginTitle'), ui: 'cloud-login' },
       React.createElement('p', { key: 'hint', className: 'dcm-muted' }, pick(text, 'cloudLoginHint')),
+      qrCard(),
       React.createElement('textarea', {
         key: 'paste',
         value: callback,

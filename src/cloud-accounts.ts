@@ -18,7 +18,13 @@
  * itself, with a non-following redirect policy: the credentials of this provider arrive as
  * `Set-Cookie` on a 302, so following the redirect would throw them away. A callback that
  * carries no usable `code` is rejected before any network call.
+ *
+ * The exchange is also picky about the device header: without a non-empty `Ual-Access-Guid`
+ * the endpoint answers `-109 RC_PARAMS_INVALID` before it even looks at the code (measured
+ * 2026-11-27), and a code that already reached the endpoint in a browser is spent, which is
+ * why the QR flow keeps the callback host unreachable and comes here instead.
  */
+import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, chmodSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
@@ -347,7 +353,7 @@ export function parseCallback(text: string): { code: string; state: string } {
   return { code: params.get('code') ?? '', state: params.get('state') ?? '' }
 }
 
-function credentialsFromSetCookie(headers: Headers, loginType: string): CloudAccountRecord | null {
+function credentialsFromSetCookie(headers: Headers, loginType: string, fallbackGuid = ''): CloudAccountRecord | null {
   const jar: Record<string, string> = {}
   const raw = typeof headers.getSetCookie === 'function' ? headers.getSetCookie() : []
   for (const line of raw) {
@@ -365,7 +371,39 @@ function credentialsFromSetCookie(headers: Headers, loginType: string): CloudAcc
     loginType: jar.logintype === '2' ? 'WX' : loginType === 'WX' ? 'WX' : 'QC',
     accessToken,
     refreshToken: jar.refreshtoken ?? '',
-    guid: jar.guid ?? '',
+    guid: jar.guid || fallbackGuid,
+    expiresAt: Number.isFinite(expiresIn) && expiresIn > 0 ? Math.floor(Date.now() / 1000) + expiresIn : 0,
+    savedAt: Date.now(),
+  }
+}
+
+/**
+ * Some deployments answer the exchange with the credentials in the body rather than in a
+ * cookie jar (`{"user_info":{…}}`). Accept that shape too — the endpoint is the same one the
+ * reference proxy talks to, and it has been seen both ways.
+ */
+function credentialsFromBody(body: unknown, loginType: string, guid: string): CloudAccountRecord | null {
+  if (!isRecord(body)) return null
+  const container = body.user_info ?? body.userInfo
+  if (!isRecord(container)) return null
+  const pick = (...keys: string[]): string => {
+    for (const key of keys) {
+      const value = container[key]
+      if (typeof value === 'string' && value.trim()) return value.trim()
+    }
+    return ''
+  }
+  const accessToken = pick('access_token', 'accessToken')
+  const openid = pick('openid', 'openId', 'open_id')
+  if (!accessToken || !openid) return null
+  const expiresIn = Number(container.expires_in ?? container.expiresIn ?? 0)
+  return {
+    openid,
+    label: tailOf(openid),
+    loginType: loginType === 'WX' ? 'WX' : 'QC',
+    accessToken,
+    refreshToken: pick('refresh_token', 'refreshToken'),
+    guid: pick('guid') || guid,
     expiresAt: Number.isFinite(expiresIn) && expiresIn > 0 ? Math.floor(Date.now() / 1000) + expiresIn : 0,
     savedAt: Date.now(),
   }
@@ -374,11 +412,17 @@ function credentialsFromSetCookie(headers: Headers, loginType: string): CloudAcc
 /**
  * Exchange the callback for credentials. `redirect: 'manual'` is mandatory: the tokens come
  * back as `Set-Cookie` on a 302, and a followed redirect discards them.
+ *
+ * `guid` is the device id the exchange is filed under. The endpoint rejects the call with
+ * `-109 RC_PARAMS_INVALID` when the header is missing, before it looks at the code at all
+ * (measured 2026-11-27), so a value is always sent; callers that started the round pass the
+ * guid they generated, everyone else gets a fresh one.
  */
 export async function exchangeCallback(input: {
   callback: string
   loginType?: string
   state?: string
+  guid?: string
   fetchImpl?: typeof fetch
 }): Promise<CloudAccountRecord> {
   const parsed = parseCallback(input.callback)
@@ -387,6 +431,7 @@ export async function exchangeCallback(input: {
   const query = new URLSearchParams({ login_type: loginType, code: parsed.code })
   const state = parsed.state || input.state || ''
   if (state) query.set('state', state)
+  const deviceGuid = (input.guid ?? '').trim() || randomBytes(16).toString('hex')
   const doFetch = input.fetchImpl ?? fetch
   const response = await doFetch(`${CLOUD_LOGIN_CALLBACK}?${query.toString()}`, {
     method: 'GET',
@@ -394,15 +439,25 @@ export async function exchangeCallback(input: {
     headers: {
       accept: 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
       'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0 Safari/537.36',
+      'Ual-Access-Guid': deviceGuid,
     },
   })
-  const record = credentialsFromSetCookie(response.headers, loginType)
+  const record = credentialsFromSetCookie(response.headers, loginType, deviceGuid)
   if (record) return record
-  // Upstream reports a spent/already-consumed code as 200 + `{"code":-107}`.
+  // Some deployments answer 200 with the credentials in the body instead of a cookie jar; the
+  // proxy this was modelled on accepts both shapes, so we do too.
   let detail = `login rejected (HTTP ${response.status})`
   try {
-    const body = (await response.text()).slice(0, 200)
-    const match = /"code"\s*:\s*(-?\d+)/.exec(body)
+    const raw = (await response.text()).slice(0, 2000)
+    let body: unknown = null
+    try {
+      body = JSON.parse(raw)
+    } catch {
+      body = null
+    }
+    const fromBody = credentialsFromBody(body, loginType, deviceGuid)
+    if (fromBody) return fromBody
+    const match = /"code"\s*:\s*(-?\d+)/.exec(raw)
     if (match) detail = `login rejected (code ${match[1]})`
   } catch {
     /* body already consumed or unreadable */
