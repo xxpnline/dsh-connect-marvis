@@ -1,6 +1,6 @@
-# CONSOLE · Marvis 设置页控制台（v0.4，v0.8 加云端账号，v0.9 加登录体检）
+# CONSOLE · Marvis 设置页控制台（v0.4，v0.8 加云端账号，v0.9 加登录体检，v1.1 加扫码登录）
 
-这份文档回答三件事：六个 tab 各展示什么、数据来自哪条路由；十四个写动作（账号池 8 + 云端账号 6）的语义、请求体与状态码；以及为什么这里没有签到和积分。
+这份文档回答三件事：六个 tab 各展示什么、数据来自哪条路由；十七个写动作（账号池 8 + 云端账号 9）的语义、请求体与状态码；以及为什么这里没有签到和积分。
 
 > **v1.0.0 起还有两个对话侧座位**（不在设置页）：`conversation.composer.dock` 的 `Marvis · N 个账号` 一行，
 > 以及 `conversation.input.model.options` 的模型菜单账号入口。两者都只在 `marvis` / `marvis-cloud` provider
@@ -13,7 +13,7 @@
 | --- | --- |
 | `lib/web-routes.js` | `ROUTE_PATHS`、`guard()`、信封与状态码政策 |
 | `lib/web-routes-actions.js` | 账号池的八个写动作、`readBody()`、`maskAccount()` |
-| `lib/web-routes-cloud.js` | 云端账号的六个写动作（含 `cloud-check`）、`readJsonBody()`（16 KiB 上限） |
+| `lib/web-routes-cloud.js` | 云端账号的九个写动作（含 `cloud-check` 与三条 `cloud-qr-*`）、`readJsonBody()`（16 KiB 上限） |
 | `lib/web-routes-console.js` | models / capabilities / diagnostics payload、`ABSENT_CAPABILITIES` |
 | `lib/capabilities.js` | 7 条 lane、31 + 2 条 action 的 tier 与 risk |
 | `lib/client.js` | 六个 tab 的取数与渲染、活动记录 |
@@ -48,9 +48,9 @@ tab 列表是 `client.js` 的 `TABS`（当前 :1471），中文标题在 `COPY`�
 - **cloud**（`CloudPanel`，v0.8）：调用 `GET /marvis/cloud-accounts` 拿 vault 的**掩码投影**（`label`/`tail`/`loginType`/`expiresAt`/`active`/`expired`），从不把 token 放进 React state；三条入口依次是「导入桌面端登录态」(`POST /marvis/cloud-import`)、「QQ/微信扫码」(`GET /marvis/cloud-authorize?type=QC|WX` 拿到授权页 URL 后 `window.open`)、「粘贴回调 URL」(`POST /marvis/cloud-login` 带 `{callback,loginType,state}`）。每行三个动作：设为当前 / 重命名 / 移除。
 - **diagnostics**（`DiagnosticsTab`，:1403）：只读 `payload.report`：`gateway` 的 host/port/reachable/agentReady/authSource/maskedToken、`version`/`stateDir`/`models.length`、`limiter`、`budget`、`errors[]` 与 `checkedAt`。
 
-## 2. 二十六条路由
+## 2. 二十九条路由
 
-前缀 `WEB_ROUTE_PREFIX = '/marvis'`（`web-routes.js:51`），路由表 `ROUTE_PATHS`（:60）。v0.4 收口时从 12 条扩到 16 条：新加的 4 个 `accounts-*` 与 `activity` 都是追加在表尾，表头注释说明"只能追加，T44 断言索引"。v0.5 追加 `pool` 与 `pool-policy`；v0.8 追加 7 条 `cloud-*`（2 GET + 5 POST）；v0.9 追加第 8 条 `cloud-check`（POST，登录体检 + 顺带续期），全部同样只追加、不改既有索引。
+前缀 `WEB_ROUTE_PREFIX = '/marvis'`（`web-routes.js:51`），路由表 `ROUTE_PATHS`（:60）。v0.4 收口时从 12 条扩到 16 条：新加的 4 个 `accounts-*` 与 `activity` 都是追加在表尾，表头注释说明"只能追加，T44 断言索引"。v0.5 追加 `pool` 与 `pool-policy`；v0.8 追加 7 条 `cloud-*`（2 GET + 5 POST）；v0.9 追加第 8 条 `cloud-check`（POST，登录体检 + 顺带续期）；v1.1 追加三条 `cloud-qr-*`（POST，控制台自己开一个一次性浏览器把二维码画出来并读回调），全部同样只追加、不改既有索引。
 
 | # | 方法 | 路径 | 用途 |
 | --- | --- | --- | --- |
@@ -80,8 +80,11 @@ tab 列表是 `client.js` 的 `TABS`（当前 :1471），中文标题在 `COPY`�
 | 24 | POST | `/marvis/cloud-rename` | 重命名云端账号 |
 | 25 | POST | `/marvis/cloud-login` | 用回调 URL 兑换并写入 cookie |
 | 26 | POST | `/marvis/cloud-check` | 逐账号问服务端"还活着吗"，租约将尽则顺带续期 |
+| 27 | POST | `/marvis/cloud-qr-start` | 开一次扫码登录轮次，返回二维码（data URL）与 session id |
+| 28 | POST | `/marvis/cloud-qr-poll` | 轮询轮次状态：`pending` / `scanned` / `done` / `failed` / `expired` |
+| 29 | POST | `/marvis/cloud-qr-cancel` | 主动关掉轮次并回收临时浏览器目录 |
 
-第 27 个 handler 是前缀兜底 `notFoundEndpoint()`（`web-routes.js:520`，在 :535 追加）：`/marvis` 下其余路径统一 404，**只看 loopback、不看 method**——`POST /marvis/nope` 也是 404 而不是 405。
+第 30 个 handler 是前缀兜底 `notFoundEndpoint()`（`web-routes.js:520`，在 :535 追加）：`/marvis` 下其余路径统一 404，**只看 loopback、不看 method**——`POST /marvis/nope` 也是 404 而不是 405。
 
 只读路由都走 `readEndpoint`（:481），`?days` 统一经 `parseDays`（`web-routes-util.js:95`）校验为 1–90 的整数，默认 7，否则 400；`/summary` 的 `fresh=1` 绕过钱包 60 秒缓存，`fresh=0` 参与 single-flight（`walletOnce`，:102-113）：同一 token 的并发轮询只开一个网关连接。`/activity` 的 `limit` 默认 50、上限 200（`activityPayload`，:389）。`/routes` 只返回静态元数据，不读依赖、不碰网络。
 
@@ -122,7 +125,7 @@ tab 列表是 `client.js` 的 `TABS`（当前 :1471），中文标题在 `COPY`�
 
 动作模块发的是老式 `{ok:false,error:'forbidden'}`；`actionEndpoint`（`web-routes.js:506`）在 `runAction` 之前装 `withEnvelopeShim`（:441），它包住 `res.end`，把 `ok:false` 且 `error` 不是对象的 body 改写成 `{ok:false,error:{code,message}}` 并保留顶层 `message`。副作用是：`ok:false` 且**根本没有** `error` 字段的响应（批量测试全挂、`redetect` 未找到）会被补上 `LEGACY_TRANSPORT` 落到的 internal 码，读起来像 bug，实际是"没找到/全没通过"。
 
-### 3b. 云端账号的六个写动作（v0.8，v0.9 加体检）
+### 3b. 云端账号的九个写动作（v0.8，v0.9 加体检，v1.1 加扫码）
 
 六个动作都在 `lib/web-routes-cloud.js`，body 上限是 **16 KiB**（`MAX_BODY`），不是账号池的 256 KiB；loopback 与 405 的守卫由同一个 `guard()` 在调用前完成。返回一律带 `active`/`accounts`/`count` 的掩码投影，**token 永不离开模块**。
 
@@ -132,11 +135,17 @@ tab 列表是 `client.js` 的 `TABS`（当前 :1471），中文标题在 `COPY`�
 | `cloud-select` | `{"openid"}` 必填 | vault（`active` 已切换） |
 | `cloud-remove` | `{"openid"}` 必填 | vault |
 | `cloud-rename` | `{"openid","label"}` 都必填 | vault |
-| `cloud-login` | `{"callback","loginType"?,"state"?}`，`callback` 必填 | vault + `account`（新账号的掩码） |
+| `cloud-login` | `{"callback","loginType"?,"state"?,"guid"?}` 或 `{"sessionId"}`，二者必居其一 | vault + `account`（新账号的掩码） |
 | `cloud-check` | `{"openid"?}`，缺省体检整库 | vault + `checked[]`（每账号 `state` / `reason` / `expiresInSeconds`） |
+| `cloud-qr-start` | `{"loginType"?}`，缺省 `QC` | `{session:{id,loginType,phase,qr,reason,remainingMs}}`；浏览器起不来时 `phase:"failed"` 且 `reason` 说明原因，**不抛 500** |
+| `cloud-qr-poll` | `{"sessionId"}` 必填 | `{session}`，未知 id 是 `session:null` |
+| `cloud-qr-cancel` | `{"sessionId"}` 必填 | `{ok,cancelled:true}` |
 
+- `cloud-qr-start` 在**找不到 Chromium 系浏览器**时不是崩溃：`findBrowser()` 抛 `MARVIS_CLOUD_UNAVAILABLE`，路由把它折成 `phase:"failed"` 的一次轮次，面板继续显示下方粘贴框。
 - `cloud-import` 调 `importLiveAccount()`：读桌面端 cookie 库 → 生成记录 → `upsertAccount()`。客户端开着时 cookie 库被独占，读会失败（`MARVIS_AUTH`），所以 `loginHint` 明确要求先关客户端。
 - `cloud-login` 先用 `exchangeCallback()` 把回调 URL 兑换成 8 条 Set-Cookie，再 `upsertAccount()` 并自动设为当前。登录 code 一次性，重复提交是 domain 失败（200 + `ok:false`），不是 500。
+- **兑换必须带 `Ual-Access-Guid` 请求头**（2026-11-27 实测）：缺这个头时端点回 `-109 RC_PARAMS_INVALID`，带任意非空值才会进入真正的 code 校验（`-107 RC_NO_AUTH_ERR`）。扫码轮次自己生成一个随机 guid 并用它为授权和兑换，`cloud-login` 用 `sessionId` 时从轮次里取同一个值；直接粘贴回调 URL 时若没给 `guid`，模块会随机生成一个。
+- 扫码轮次（v1.1）在插件进程里起一个一次性 headless Chromium，用 `--host-resolver-rules` 把回调域名打死：手机扫码后浏览器会跳向回调地址、连接失败，但**地址栏保留带 code 的 URL**，插件从 CDP 读出来自己兑换。二维码是从登录 iframe 的执行上下文里量出 `img` 的 rect、再按主帧 iframe 的偏移裁图，所以面板直接显示可扫的图，不需要用户复制任何地址。轮次 240 秒过期，`cloud-qr-cancel` 或成功兑换都会杀掉浏览器并删临时 profile。
 - 未知 `openid`、空 `label` 都是 `CODES.CONFIG` → 400；形状对但业务不成立（找不到账号、code 已用）走 200。
 - `cloud-check` 是只读的登录体检：`checkLogin()` 打 `/marvis_client_login/marvis_check_login`，**不延长租约**；只有体检发现「租约过半」时才对那一个账号调 `refreshToken()`，并把新的 `expiresAt` / `accessToken` / `savedAt` 写回 vault（`updateAccountTokens()`）。四态：`live`（活着，租约还够）、`renewed`（活着且刚续期）、`expired`（服务端没这个会话，`reason` 是服务端原话，如 `redis: nil`）、`unknown`（网络或传输失败，**不当作死号**）。体检一个死号不会影响别的账号：会话键是 `(openid, accessToken, guid)` 三元组，实测互不覆盖。
 

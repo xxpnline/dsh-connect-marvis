@@ -27,6 +27,15 @@ import {
   type CloudAccountsOptions,
 } from './cloud-accounts.js'
 import { checkLogin, refreshToken, shouldRefresh } from './cloud-refresh.js'
+import {
+  closeQrSession,
+  markQrSessionDone,
+  qrSessionGuid,
+  readQrSession,
+  startQrSession,
+  type QrSessionOptions,
+  type QrSessionView,
+} from './qr-login.js'
 import { safeMessage } from './web-routes-util.js'
 
 const MAX_BODY = 16 * 1024
@@ -35,6 +44,8 @@ export interface CloudRouteContext extends CloudAccountsOptions {
   /** Injected in tests so the exchange never touches the network. */
   fetchImpl?: typeof fetch
   random?: () => number
+  /** Browser override for the QR round; tests point this at a stub or `null`. */
+  qr?: QrSessionOptions
 }
 
 interface ReqLike {
@@ -108,6 +119,52 @@ export function cloudAuthorizePayload(context: CloudRouteContext = {}, loginType
   const state = `${Date.now().toString(36)}${Math.floor(random() * 1e6).toString(36)}`
   const type = loginType === 'WX' ? 'WX' : 'QC'
   return { ok: true, loginType: type, state, url: authorizeUrl(type, state) }
+}
+
+/**
+ * Open the in-console sign-in round: a headless browser paints the vendor's QR, and once the
+ * phone approves we come back with the callback address instead of asking the user to paste it.
+ *
+ * The browser is a heavy, failure-prone dependency, so every failure is a `reason` on the
+ * returned view rather than a thrown error — the console keeps the paste path next to it.
+ */
+/**
+ * The reason the console prints under a failed round. `safeMessage()` keeps a 200-character
+ * budget, and the shipped text for a coded error is already longer than that, so the one part
+ * that says what actually went wrong (the detail) would be cut off. Quote the detail first.
+ */
+function reasonText(err: unknown): string {
+  if (err instanceof MarvisError && err.detail) return `${err.code}: ${safeMessage(err.detail)}`
+  return safeMessage(err)
+}
+
+export async function cloudQrStartPayload(
+  context: CloudRouteContext = {},
+  loginType = 'QC',
+): Promise<{ ok: true; session: QrSessionView }> {
+  const type = loginType === 'WX' ? 'WX' : 'QC'
+  try {
+    const session = await startQrSession(type, context.qr ?? {})
+    return { ok: true, session }
+  } catch (err) {
+    return {
+      ok: true,
+      session: {
+        id: '',
+        loginType: type,
+        phase: 'failed',
+        qr: '',
+        callback: '',
+        reason: reasonText(err),
+        remainingMs: 0,
+      },
+    }
+  }
+}
+
+/** Poll one round; `id` is required because a stale tab must not read someone else's round. */
+export function cloudQrPollPayload(id: string): { ok: true; session: QrSessionView | null } {
+  return { ok: true, session: readQrSession(id) }
 }
 
 export interface CloudActionResult {
@@ -239,19 +296,40 @@ export async function runCloudAction(
     renameAccount(openid, label, context)
     return cloudAccountsPayload(context)
   }
-  if (id === 'cloud-login') {
-    const callback = requireString(body, 'callback')
+  if (id === 'cloud-qr-start') {
     const loginType = typeof body.loginType === 'string' ? body.loginType : 'QC'
+    return await cloudQrStartPayload(context, loginType)
+  }
+  if (id === 'cloud-qr-poll') {
+    const sessionId = requireString(body, 'sessionId')
+    return cloudQrPollPayload(sessionId)
+  }
+  if (id === 'cloud-qr-cancel') {
+    const sessionId = requireString(body, 'sessionId')
+    closeQrSession(sessionId)
+    return { ok: true, cancelled: true }
+  }
+  if (id === 'cloud-login') {
+    // Two shapes: a pasted callback (no round), or the callback a QR round just produced. The
+    // round knows the device guid the authorisation was opened with, and the endpoint files the
+    // session under it, so the exchange has to quote that exact value.
+    const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : ''
+    const session = sessionId ? readQrSession(sessionId) : null
+    const callback = typeof body.callback === 'string' && body.callback.trim() ? body.callback.trim() : session?.callback ?? ''
+    if (!callback) throw new MarvisError(CODES.CONFIG, { detail: '`callback` is required' })
+    const loginType = typeof body.loginType === 'string' ? body.loginType : session?.loginType ?? 'QC'
     const record = await exchangeCallback({
       callback,
       loginType,
       state: typeof body.state === 'string' ? body.state : '',
+      guid: sessionId ? qrSessionGuid(sessionId) : typeof body.guid === 'string' ? body.guid : '',
       fetchImpl: context.fetchImpl,
     })
     const nowMs = (context.now ?? Date.now)()
     const saved = { ...record, savedAt: nowMs }
     const state = upsertAccount(saved, context)
     selectAccount(saved.openid, context)
+    if (sessionId) markQrSessionDone(sessionId)
     return {
       ...cloudAccountsPayload(context),
       active: state.active,

@@ -260,3 +260,66 @@ test('K-WRC12 the cloud-check action merges the health report with the masked va
     box.dispose()
   }
 })
+
+// --- v1.1: the in-console sign-in round ------------------------------------------------------
+
+test('K-WRC13 a QR round that cannot start a browser is a shaped failure, not a thrown route', async () => {
+  // Starting a browser is the heavy, fragile part. The console keeps the paste box as a
+  // fallback, so this route must report the failure instead of turning it into a 500.
+  const { cloudQrStartPayload } = await import('../lib/web-routes-cloud.js')
+  const payload = await cloudQrStartPayload({ qr: { browserPath: 'H:/definitely/not/a/browser.exe' } }, 'WX')
+  assert.equal(payload.ok, true)
+  assert.equal(payload.session.phase, 'failed')
+  assert.equal(payload.session.loginType, 'WX')
+  assert.equal(payload.session.qr, '')
+  assert.match(payload.session.reason, /browser not found/)
+})
+
+test('K-WRC14 polling and cancelling an unknown round is empty rather than an error', async () => {
+  const { cloudQrPollPayload } = await import('../lib/web-routes-cloud.js')
+  const unknown = 'qr_deadbeefdead'
+  assert.deepEqual(cloudQrPollPayload(unknown), { ok: true, session: null })
+  // Cancel with a session id is accepted; the round was never open, so nothing changes.
+  const payload = await runCloudAction('cloud-qr-cancel', req({ sessionId: unknown }), {})
+  assert.equal(payload.ok, true)
+  // Poll without a session id is a shaped 400, not a crash.
+  await assert.rejects(() => runCloudAction('cloud-qr-poll', req({}), {}), /`sessionId` is required/)
+  await assert.rejects(() => runCloudAction('cloud-qr-start', req('not json'), {}), /not valid JSON/)
+})
+
+test('K-WRC15 the login exchange carries the device id the round was opened with', async () => {
+  // The endpoint answers -109 RC_PARAMS_INVALID when `Ual-Access-Guid` is missing (measured
+  // 2026-11-27), so the exchange has to quote a non-empty device id on every path.
+  const { exchangeCallback } = await import('../lib/cloud-accounts.js')
+  const seen = []
+  const fakeFetch = async (url, init) => {
+    seen.push({ url: String(url), headers: init.headers })
+    return new Response('{"code":-107,"msg":"RC_NO_AUTH_ERR"}', { status: 200 })
+  }
+  await assert.rejects(
+    () => exchangeCallback({ callback: 'https://x/y?code=c1', loginType: 'QC', fetchImpl: fakeFetch }),
+    /login rejected/,
+  )
+  const headers = seen[0].headers
+  const guid = headers['Ual-Access-Guid'] ?? headers['ual-access-guid']
+  assert.ok(typeof guid === 'string' && guid.length > 0, 'every exchange must quote a device id')
+
+  // An explicit device id wins, because a round must exchange under the id it authorised with.
+  seen.length = 0
+  await assert.rejects(
+    () => exchangeCallback({ callback: 'https://x/y?code=c2', loginType: 'QC', guid: 'round-device', fetchImpl: fakeFetch }),
+    /login rejected/,
+  )
+  const explicit = seen[0].headers
+  assert.equal(explicit['Ual-Access-Guid'] ?? explicit['ual-access-guid'], 'round-device')
+
+  // Credentials handed back in the body are accepted too: the endpoint is not guaranteed to
+  // answer with Set-Cookie on every deployment.
+  const bodyFetch = async () =>
+    new Response(JSON.stringify({ code: 0, user_info: { access_token: 'mv_body', openid: 'openid-body', expires_in: 3600 } }), { status: 200 })
+  const record = await exchangeCallback({ callback: 'https://x/y?code=c3', loginType: 'WX', guid: 'round-2', fetchImpl: bodyFetch })
+  assert.equal(record.accessToken, 'mv_body')
+  assert.equal(record.openid, 'openid-body')
+  assert.equal(record.guid, 'round-2')
+  assert.equal(record.loginType, 'WX')
+})

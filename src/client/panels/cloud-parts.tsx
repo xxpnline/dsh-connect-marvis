@@ -1,0 +1,204 @@
+/**
+ * Pure helpers for the cloud panel: the wire shapes it trusts, the lookups it makes, and the
+ * row renderer. Split out of `cloud.tsx` so both files stay inside the structure budget — the
+ * panel keeps the state machine, this file keeps the shapes.
+ */
+import * as React from 'react'
+
+export type Text = Record<string, string>
+
+export interface CloudAccount {
+  openid: string
+  label: string
+  tail: string
+  loginType: string
+  expiresAt: number
+  savedAt: number
+  expired: boolean
+  hasRefresh: boolean
+  active: boolean
+}
+
+export interface CloudState {
+  active: string | null
+  accounts: CloudAccount[]
+}
+
+/** Server-side aliveness of one login, as `/marvis/cloud-check` reported it. */
+export interface CloudHealth {
+  state: string
+  reason: string
+}
+
+/**
+ * One in-console sign-in round. `phase` is the server's word: `pending` while the code is on
+ * screen, `scanned` once the phone approved (the callback is then on the server, never here),
+ * and `failed` / `expired` with a `reason` the user can act on.
+ */
+export interface QrSession {
+  id: string
+  loginType: string
+  phase: string
+  qr: string
+  reason: string
+  remainingMs: number
+}
+
+export function readQrSession(payload: unknown): QrSession | null {
+  if (!isRecord(payload) || !isRecord(payload.session)) return null
+  const raw = payload.session
+  if (typeof raw.id !== 'string' || !raw.id) return null
+  return {
+    id: raw.id,
+    loginType: String(raw.loginType ?? 'QC'),
+    phase: String(raw.phase ?? 'pending'),
+    qr: String(raw.qr ?? ''),
+    reason: String(raw.reason ?? ''),
+    remainingMs: Number(raw.remainingMs ?? 0),
+  }
+}
+
+export function readHealth(payload: unknown): Record<string, CloudHealth> {
+  const seen: Record<string, CloudHealth> = {}
+  if (!isRecord(payload) || !Array.isArray(payload.checked)) return seen
+  for (const raw of payload.checked) {
+    if (!isRecord(raw) || typeof raw.openid !== 'string') continue
+    seen[raw.openid] = { state: String(raw.state ?? 'unknown'), reason: String(raw.reason ?? '') }
+  }
+  return seen
+}
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+export function readState(payload: unknown): CloudState | null {
+  if (!isRecord(payload) || !Array.isArray(payload.accounts)) return null
+  const accounts: CloudAccount[] = []
+  for (const raw of payload.accounts) {
+    if (!isRecord(raw)) continue
+    accounts.push({
+      openid: String(raw.openid ?? ''),
+      label: String(raw.label ?? ''),
+      tail: String(raw.tail ?? ''),
+      loginType: String(raw.loginType ?? 'QC'),
+      expiresAt: Number(raw.expiresAt ?? 0),
+      savedAt: Number(raw.savedAt ?? 0),
+      expired: raw.expired === true,
+      hasRefresh: raw.hasRefresh === true,
+      active: raw.active === true,
+    })
+  }
+  return { active: typeof payload.active === 'string' ? payload.active : null, accounts }
+}
+
+export function dateText(unixSeconds: number): string {
+  if (!unixSeconds) return '—'
+  const date = new Date(unixSeconds * 1000)
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+/** Copy lookups are index reads: the dictionary may not carry a key yet. */
+export function pick(text: Text, key: string): string {
+  return text[key] ?? key
+}
+
+export function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+/**
+ * One row of the vault: who it is, whether it still works, and what you can do to it.
+ *
+ * Written with `createElement` like the rest of this client, never JSX: the bundle is loaded by a
+ * host-side module loader that provides `react` and nothing else, and a JSX build would emit a
+ * jsx-runtime dependency this package must not require.
+ */
+export function accountLine(
+  account: CloudAccount,
+  text: Text,
+  busy: boolean,
+  health: CloudHealth | undefined,
+  actions: {
+    onSelect: (openid: string) => void
+    onRename: (account: CloudAccount) => void
+    onRemove: (account: CloudAccount) => void
+    onRelogin: (account: CloudAccount) => void
+  },
+): React.ReactElement {
+  const key = account.tail || account.openid || 'x'
+  const badge = account.active ? pick(text, 'cloudActive') : account.expired ? pick(text, 'cloudExpired') : ''
+  // `expired` above is arithmetic on the stored lease; the server's answer wins when we have it,
+  // because a record can be "not expired yet" and already dropped (measured 2026-11-27).
+  const dead = health ? health.state === 'expired' || health.state === 'unknown' : account.expired
+  const healthText = health
+    ? health.state === 'live' || health.state === 'renewed'
+      ? pick(text, 'cloudAlive')
+      : `${pick(text, 'cloudDead')}${health.reason ? ` (${health.reason})` : ''}`
+    : pick(text, 'dockUnchecked')
+  const kind = account.loginType === 'WX' ? pick(text, 'cloudKindWx') : pick(text, 'cloudKindQq')
+  return React.createElement(
+    'tr',
+    {
+      key: account.openid,
+      'data-dsh-ui': 'marvis-cloud-row-' + key,
+      className: account.active ? 'dcm-mail-row-on' : undefined,
+    },
+    React.createElement(
+      'th',
+      { scope: 'row', className: 'dcm-cloud-who' },
+      React.createElement(
+        'button',
+        {
+          type: 'button',
+          className: 'dcm-mail-switch',
+          'data-dsh-ui': 'marvis-cloud-pick-' + key,
+          disabled: busy || account.active,
+          onClick: () => actions.onSelect(account.openid),
+        },
+        account.label || key,
+      ),
+      React.createElement('span', { className: 'dcm-muted' }, ' · ' + key),
+      account.active
+        ? React.createElement('span', { className: 'dcm-mail-mark', 'data-dsh-ui': 'marvis-cloud-current-' + key }, pick(text, 'dockCurrent'))
+        : null,
+    ),
+    React.createElement(
+      'td',
+      { className: 'dcm-mail-state', 'data-dsh-ui': 'marvis-cloud-state-' + key },
+      kind,
+      ' · ',
+      healthText,
+      badge ? ' · ' + badge : '',
+    ),
+    React.createElement(
+      'td',
+      { className: 'dcm-mail-num', 'data-dsh-ui': 'marvis-cloud-expiry-' + key },
+      dateText(account.expiresAt),
+    ),
+    React.createElement(
+      'td',
+      { className: 'dcm-cloud-ops' },
+      dead
+        ? React.createElement(
+            'button',
+            { type: 'button', className: 'dcm-button dcm-small', 'data-dsh-ui': 'marvis-cloud-relogin-' + key, disabled: busy, onClick: () => actions.onRelogin(account) },
+            pick(text, 'cloudRelogin'),
+          )
+        : null,
+      ' ',
+      React.createElement(
+        'button',
+        { type: 'button', className: 'dcm-button dcm-small', 'data-dsh-ui': 'marvis-cloud-rename-' + key, disabled: busy, onClick: () => actions.onRename(account) },
+        pick(text, 'cloudRename'),
+      ),
+      ' ',
+      React.createElement(
+        'button',
+        { type: 'button', className: 'dcm-button dcm-small dcm-danger', 'data-dsh-ui': 'marvis-cloud-remove-' + key, disabled: busy, onClick: () => actions.onRemove(account) },
+        pick(text, 'cloudRemove'),
+      ),
+    ),
+  )
+}

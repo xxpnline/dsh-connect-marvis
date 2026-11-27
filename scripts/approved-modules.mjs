@@ -20,7 +20,7 @@
 
 /**
  * Runtime modules approved for v0.8.0 (v0.6.0's 30 node modules + the 7 cloud provider modules
- * from v0.7.0 + the 2 cloud-vault modules added in v0.8.0).
+ * from v0.7.0 + the 2 cloud-vault modules added in v0.8.0 + the QR sign-in module in v1.1.0).
  * Order is the v0.6.0 order followed by the cloud additions, matching `docs/MIGRATION-MAP.json`.
  * @type {readonly string[]}
  */
@@ -68,6 +68,8 @@ export const APPROVED_RUNTIME_MODULES = Object.freeze([
   // --- v0.8.0 cloud account vault (2) ---
   'cloud-accounts',
   'web-routes-cloud',
+  // --- v1.1.0 in-console sign-in (1) ---
+  'qr-login',
 ])
 
 /**
