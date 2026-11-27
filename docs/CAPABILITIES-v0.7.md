@@ -28,9 +28,9 @@
 
 | # | 能力 | 状态 | 证据 |
 |---|---|---|---|
-| C1 | **Marvis 客户端全关时对话** | ✅ 已验证 | `recon-cloud-plugin/P1D-P2-LIVE.md`：`tasklist` 两项均 "No tasks are running"、10123/9222 无监听，headless 输出 `云通` / `42`，exit 0 |
-| C2 | 凭据离线读取（不需 CDP / UAC） | ✅ 已验证 | `recon-cloud-plugin/P1D-P2-LIVE.md` §1；`node:sqlite` 只读打开 `electron_data/Network/Cookies`，12 行明文 |
-| C3 | uskey 票据现算 | ✅ 已验证 | `beacon_napi.node`（纯 N-API，41 个 `napi_*` 符号、0 个 `v8::`）；实测 524（DSH 运行时）/ 504（node）字节 |
+| C1 | **Marvis 客户端全关时对话** | ✅ 已验证（打包产物，本 head） | `v19-cloud/`：`PRECONDITION_OK marvis=0 host=0 listen10123=0`、隔离 profile 装 tarball、两轮输出 `云通` / `42`、exit 0、卸载后 desktop `package.json` 哈希不变。最早那条 recon spike 证据保留在 `recon-cloud-plugin/P1D-P2-LIVE.md`，但不再是这条主张的唯一依据 |
+| C2 | 凭据离线读取（不需 CDP / UAC） | ✅ 已验证（产品模块） | `v17-product-probe.txt`：直接调 `lib/cloud-credentials.js`，`CREDENTIALS_OK fields=10`（`accessToken,cookieDb,expiresAt,guid,loginType,nickname,openid,qimei36,refreshToken,source`），Marvis 零进程。**cookie 库 12 行明文 → 产品读取面 10 个字段**（其中 3 个是元数据），两个数字不是矛盾，是两个口径 |
+| C3 | uskey 票据现算 | ✅ 已验证（产品模块） | `v17-product-probe.txt`：`USKEY_LEN=504`、`USKEY_IN_BAND=yes`、`TICKET_IDS_OK=yes`、`ADDON_VERSION=1.60.3200.327`，由 `lib/cloud-beacon.js` 在 Marvis 零进程下算出；`beacon_napi.node` 是纯 N-API（41 个 `napi_*`、0 个 `v8::`）。DSH 运行时下同样实测 524 字节 |
 | C4 | 推理链与正文分离 | ✅ 已验证 | `delta.reasoning_content` → `reasoning-delta`、`delta.content` → `text-delta`；spike 实测 `reasoning_len=1405` |
 | C5 | tool_calls 标准形状 | ✅ 已验证 | `tools` + `tool_choice` 强制 → `finish_reason="tool_calls"`、标准 OpenAI `tool_calls[]`；`tests/cloud-adapter.test.mjs` C-ADP15/16 |
 | C6 | 视觉输入 | ✅ 已验证（上游）/ ⚠️ 未验证（插件端到端） | 上游：base64 PNG data URL → 200 正确描述颜色。插件端到端见 §4 |
@@ -51,12 +51,12 @@
 |---|---|---|---|
 | G1 | 本机 gateway 对话（`agent.run`） | ✅ 已验证 | `tests/adapter.test.mjs:96` U46 断言帧序与正文拼接；真机见 §6 |
 | G2 | 会话复用（同 conversation_id） | ✅ 已验证 | `tests/adapter.test.mjs` U50 |
-| G3 | 限流/冷却/预算门 | ✅ 已验证 | 预算门在 gateway 连接之前，`scripts/integration.mjs` I05 `socketsOpened=0` |
-| G4 | 多账号池与失败换号 | ✅ 已验证 | `tests/accounts.test.mjs` A01–A08；401/402/429 映射 |
+| G3 | 限流/冷却/预算门 | ✅ 已验证（单测 + 真机损坏态） | 预算门在连上游之前：`src/adapter.ts` 与 `src/cloud-adapter.ts` 都在每轮之前调 `checkBudgetFile`；形状规则由 B117/B117b/B117c/B117d/B118/B118b 钉住；真机见 `r12-corrupt-gate/`（根为 `[]`、`days` 为数组时 exit 1 且文件字节不变，修好后 exit 0）。限流与冷却只有注入测试。`scripts/integration.mjs` 的 I05（`socketsOpened=0`）是 v0.2 时点的产物，本 head 未重跑 |
+| G4 | 多账号池与失败换号 | ✅ 单测（**真机换号未验证**） | `tests/accounts.test.mjs` A01–A08 与 `tests/v2-core-accounts.test.mjs` 钉住池结构、401/402/429 映射与换号顺序；**没有一次真实换号**：本机只有一个账号，也没有能返回 401/429 的上游。按 B 类记，不当 A 类使用 |
 | G5 | 模型目录自动读取 + 即刻落盘 | ✅ 已验证 | `refreshModelCatalog()` 在 `src/models.ts:229`，产品入口是 `dsh-connect-marvis models refresh`（`src/bin.ts` 的 `models` 分支；发现即落盘，后续所有进程的 `listModels` 立刻生效）。七条测试钉住入口、失败面与成功路径：`tests/v2-core-bin.test.mjs` B232（无 accessKey → `no_access_key` 且 exit 1）、B233（后端不可达 → `unreachable` 且 exit 1）、B234（未知子命令 → exit 2）；`tests/v2-core-models.test.mjs` Y114（注入 `cookieReader`+`fetchImpl` 走真实 `refreshModelCatalog`，断言 `count`、签名头，并在同一进程内用 `listModels({}, 'en', {home})` 看到新模型）、Y115（作用域决定读哪个 state 目录）、Y116（失败刷新不破坏已有目录）。成功路径用的是**注入的 fetch**，不是真实网络；真实刷新仍需 `MARVIS_ACCESS_KEY` 与可用的 CDP/cookie |
 | G6 | 额度/用量/每日快照 | ✅ 已验证 | `stats`/`daily` 子命令；快照文案为「每日额度快照（非签到）」。端到端测试：`tests/v2-core-bin.test.mjs` B235（`stats --json` 走完整收集路径、`source` 合法、不可达网关进 `problems` 而不是崩）、B236（同日第二次 `daily` 返回 `created:false` 且路径不变、`checkin.supported=false`） |
 | G7 | Web 控制台 18 条 exact 路由 + `/marvis` prefix | ✅ 已验证 | `tests/v2-routes-*.test.mjs`（order/security/validation）与 `tests/web-routes.test.mjs` |
-| G8 | 客户端 UI：胶囊 + 五面板设置页 | ✅ 已验证 | `tests/client.test.mjs` 28 条；`settings.section` order=34、`conversation.input.model.label` priority=-1。**范围：仅 gateway provider**（见 N8） |
+| G8 | 客户端 UI：胶囊 + 五面板设置页 | ✅ 单测 + served-app 装载（**无渲染级断言**） | `tests/client.test.mjs` 28 条；`settings.section` order=34、`conversation.input.model.label` priority=-1。served app 里插件被装载、`client.js` 被引用、`/marvis/*` 路由可达，见 `v18b-web/`；**没有在浏览器里断言胶囊或设置页可见**。**范围：仅 gateway provider**（见 N8） |
 | G9 | CLI（doctor/wallet/models/accounts/stats/daily/…） | ✅ 已验证 | `tests/v2-core-bin.test.mjs` 与 `tests/bin.test.mjs`；退出码 0–6 |
 
 ---

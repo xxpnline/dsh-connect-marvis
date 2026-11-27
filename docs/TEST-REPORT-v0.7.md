@@ -20,7 +20,14 @@ netstat -ano | grep ':9222 .*LISTENING'          → 无输出
 
 证据：`v07-live/00-precondition.txt`。
 
-## 2. 单元测试（A 类·真机）
+> **本文件 §2–§6 的时点**：正文是从 v0.7.0 到 R12 的累积记录，每一段的数字都属于写下它的那一轮，
+> 不追溯改写（各段结尾都注明了当时的值）。`v07-live/` 是 v0.7.0 的工作目录，**不属于本仓库**；
+> 当前 head 的同类证据在 `../.plan-review/artifacts/v2/cloud-final-head-r17.txt`（同树构建、整套测试、九道闸、
+> 28 组攻击）、`v19-cloud/`（打包产物真机）、`v18b-multiturn/`（同一 session 两轮）、`v18b-web/`（served app）、
+> `r12-corrupt-gate/`（损坏态被拒）、`v17-product-probe.txt`（Marvis 零进程下产品模块读凭据并现算 uskey）。
+> 判"这一段是 A 类"时，请先看它自己写的时点，再看那份时点的文件是否还在。
+
+## 2. 单元测试（A 类·真机，时点见本节开头）
 
 命令：`node --test --test-reporter=tap tests/*.test.mjs`
 
@@ -140,7 +147,7 @@ match a fresh build of src/ (1 file(s)): wallet.js`；恢复并重建 → `FRESH
 
 `1 skip` 是 v0.1 起就存在的 T03（ground-truth 缺失），不是本轮新增跳过。
 
-## 3. 类型检查与构建（A 类·真机）
+## 3. 类型检查与构建（A 类·真机，时点见本节开头）
 
 | 命令 | 结果 | 证据 |
 | --- | --- | --- |
@@ -151,7 +158,7 @@ match a fresh build of src/ (1 file(s)): wallet.js`；恢复并重建 → `FRESH
 
 构建幂等：`pnpm build` 前后 `git status --porcelain lib` 均为空——提交进仓库的 `lib/` 与源码一致。
 
-## 4. 防假绿闸（A 类·真机）
+## 4. 防假绿闸（A 类·真机，时点见本节开头）
 
 > **本节是 v0.7.0 的时点快照：5 道闸、11 组攻击。** 此后闸门扩到 **9 道**（新增 `verify:tests`、`verify:env`、`verify:fresh`、`verify:struct`）、
 > 攻击矩阵扩到 **28 组 × 9 道闸**；本轮的矩阵终局见交付证据文件 `cloud-final-head-r15.txt` 的 `matrix_*` 段
@@ -185,7 +192,7 @@ K mark a module deferred                                  [1,1,1,0,0]
 **至少一道抓住、且预期抓它的那道在红名单里**；"全绿"才是失败。攻击 F 就是审核端第三轮
 提出的 ATTACK Y（删光云端能力 + 水位降到 31），现在五闸全红。
 
-## 5. 硬目标真机验证（A 类·真机）
+## 5. 硬目标真机验证（A 类·真机，时点见本节开头）
 
 ### 5.1 两轮对话（Marvis 全关）
 
@@ -230,7 +237,7 @@ FINISH {"kind":"tool-calls"}
 证据：`v07-live/15-tools-shape.txt`。`finish.reason` 是对象 `{kind:'tool-calls'}`（符合
 `src/stream-map.ts` 契约），tool-call 块有独立的 `block-start`/`block-end` 包裹。
 
-## 6. 泄漏扫描（A 类·真机）
+## 6. 泄漏扫描（A 类·真机，时点见本节开头）
 
 ```
 node audit/spikes/leak-scan.mjs "$S" lib docs locale cordis.patch.yml README.md package.json src
@@ -261,7 +268,7 @@ ratio                                                     → 1.1308
 
 注：62 个 `tests/*.mjs` 全部被套件执行（59 个 `.test.mjs` + 3 个 `tests/v0` 夹具），
 所以两个口径在这里给出同一个 15842（R12 为 15772，R11 为 15740）；上一版写"只数 59 个是 15235"是旧树的数字，已不适用。
-> 上面三个数是当前树（R11 提交时）实测所得；R9e 时点是 `15531 / 13857 / 1.1208`，两者都不是估算。
+> 上面三个数是当前树（R12 提交时）实测所得；R11 时点是 `15740 / 13979 / 1.1260`，R9e 时点是 `15531 / 13857 / 1.1208`，都不是估算。
 > 早前版本把 e62df95 一棵树的数字当成"当前值"写了三节，这类数字必须能被一条命令重新测出来，
 > 否则它迟早会变成谎言——本节因此只保留"命令 + 它现在的输出"。
 
@@ -343,11 +350,17 @@ ratio                                                     → 1.1308
 
 | 用例 | 结果 |
 |---|---|
-| `usage.json` 根为 `[]` | `exit=1 ms=2602`、`file_unchanged=yes`、stderr 指明该文件路径 |
-| `days` 为数组且有 400 token 真花费 | `exit=1 ms=2300`、`file_unchanged=yes`、stderr `[days is not an object]` |
-| 同文件修好后 | `exit=0`、stdout `你好`、账本被写入 |
+| `usage.json` 根为 `[]` | `exit=1 ms=2337`、`file_unchanged=yes`、stderr 指明该文件路径 |
+| `days` 为数组且有 400 token 真花费 | `exit=1 ms=2298`、`file_unchanged=yes`、stderr `[days is not an object]` |
+| 同文件修好后 | `exit=0 ms=4362`、stdout `你好`、账本被写入 |
 
-当前基线 **1484 tests / 1483 pass / 0 fail / 1 skipped**；两份下限 **1483**（`scripts/verify-tests.mjs`、`scripts/approved-tests.mjs`）；
+**这组数字的第一版是错的，已重采。** 第一版在 `DIRTY=9` 的树上跑，而且"当日已花 400"用的日期来自
+本地 `date +%F`（`2026-11-27`），产品自己的 `todayKey` 是 UTC 口径（`2026-11-26`）——于是那 400 token
+被当成了"新的一天"，闸门是在错误的前提下放行的。重采时那条命令改成从 `lib/budget.js` 取 `todayKey(Date.now())`，
+并且最终账本能自证：`budget.usedTokens = 6767 = 400（夹具）+ 6367（本轮真实花费）`。
+一个证据如果只能靠"它通过了"来说明自己是对的，那它就还没有被检验。
+
+当前基线 **1486 tests / 1485 pass / 0 fail / 1 skipped**；两份下限 **1485**（`scripts/verify-tests.mjs`、`scripts/approved-tests.mjs`）；
 九闸逐个 exit 0；`RELEASE_OK 9`。
 
 ### 第三个规则：截止期不能量在一个会跳的时钟上（R12b）
@@ -376,6 +389,24 @@ D115/D117/D123/D124/D128/D129 这些原本靠"推进注入的 `now`"来触发截
 
 > 到目前为止共有**九个**把 fail-open 写成"已验证"的旧测试被改对：B116、A151、U135（R10）、U111、U126、G116（R11）、D105，
 > 以及 R11 的 B118。它们的标题都写着 handles / ignores / repairs / accepts，断言的都是"损坏的字段安静地变成空"。
+## 7e. 浏览器内的两轮真实对话（R12 补测）
+
+此前所有真机证据都是"一次性 CLI 进程"，没有一条能说明 GUI 里能对话。R12 补上了这一条：
+打包产物装进一次性 web profile，`dsh web` 起服务，headless Chrome 驱动同一个页面，
+依次问「7 乘以 6 等于多少」和「刚才那个乘积再加上 1 等于多少」，页面里得到 **42** 与 **43**，
+两轮都显示"已完成"（26 秒 / 1 秒），输入框下方胶囊渲染出 `2 轮 2 步·106 tok/s` 与
+`20.9K tok·缓存命中 85%`。第二轮的问题离开第一轮的回答无法作答，因此这一条同时证明了
+"同一个会话带着上文继续说话"。卸载后 desktop profile 的 `package.json` 哈希不变。
+
+过程中值得记一笔：前两次尝试都失败在"文字写不进输入框"，第三次探测才读出原因——首屏有一个
+「预览版说明」模态框带焦点陷阱，`document.activeElement` 一直被它扣住，`contenteditable`
+拿不到焦点。点掉它之后 `Input.insertText` 立即生效。这不是产品缺陷，是脚本漏了真人一定会做的动作；
+而失败的形状是"焦点落在 h2 上"，不是超时——这正是"失败要给出形状"的价值。
+
+证据：`$A/v19-web-chat/`（`run.log`、`chat/ui-chat4.log`、`chat/body1.txt`、`chat/body2.txt`、
+`chat/conversation.png`、`chat/second-turn.png`）、汇总文本 `$A/v19-web-conversation.txt`、
+`$A/GATE0-CLOUD.md` §21。
+
 ## 8. 已知限制与未验证（D 类）
 
 | # | 项 | 状态 |
@@ -387,6 +418,54 @@ D115/D117/D123/D124/D128/D129 这些原本靠"推进注入的 `now`"来触发截
 | D5 | `hy3` 等非默认槽位完整链路 | 仅验证 `content` 返回 200，未验证流式 chunk 序列与 usage |
 
 这五项**不是"能"**，不计入通过项。
+
+本节由 R12 收尾时补写。每一条都是**已知、已定位、未修**，写出来是为了让"没做"和"做不到"分开。
+
+### D-R12-1 答后记账的错误仍被吞掉
+
+`src/adapter.ts:375-386` 的 `finish` 路径里，`recordTurnUsage` 失败只进 `catch`，不影响已经产出
+的正文。后果：一次成功的对话如果写账本失败，用量不会前进，而用户看到的是正常回答。
+
+为什么不改成"写失败就报错"：这一刻模型已经答完、chunk 已经发给用户，把 turn 判成失败会让
+用户丢掉已经拿到的回答；而且账本写失败最常见的原因是磁盘/权限，重试也未必成功。当前选择是
+"回答优先，账本尽力"，与 `docs/CAPABILITIES-v0.7.md` 里"预算门在连上游之前"的说明配套——门是
+前置的、硬拦的；记账是后置的、尽力的。**这是一个有意的取舍，不是遗漏**，但它意味着"日上限"
+在极端磁盘故障下的确可能不执行。
+
+### D-R12-2 `days` 只校验容器，不校验每个日条目
+
+`src/usage.ts` 的 `daysShapeError` 判定"`days` 必须是普通对象（不是数组、不是 null）"，但不逐个
+检查条目。因此 `{"days":{"2026-11-26":null}}` 能通过写入前的校验，而 `summarizeUsage` 遍历到
+该条目读取字段时抛未包装的 `TypeError`，使 `/marvis/usage-days` 返回 500（`handleUsageDays` 的
+`try/catch` 只包住 `readUsage`，不包 `summarizeUsage`）。
+
+影响面：只影响读取该路由的面板；预算门只读 `budget` 字段，因此对话不受影响。修复方向是
+在 `daysShapeError` 里逐条校验，或让 `handleUsageDays` 连同 `summarizeUsage` 一起进 `try`。
+**未修**，因为它需要重跑整套闸门与矩阵，而当前缺陷不阻断任何维度门槛。
+
+### D-R12-3 `{"budget":[]}` 在写入路径上仍会被静默重置
+
+读路径已 fail-closed：`checkBudgetFile` 经 `budgetShapeError` 拒绝数组（B117e / 真机
+`r12-corrupt-gate/` 的 root-array 用例）。写入路径 `recordTurnUsage` → `ensureUsageState` 只对
+`days` 抛错，对形状错误的 `budget` 会回落到 base 并写回一份新 budget，于是原文件里的 `[]` 被
+"修好"而没有任何提示。
+
+目前不可达：预算门在连上游之前就会拒绝这种文件，turn 到不了写入路径。但**如果将来有任何入口
+绕过预算门**（例如某个内部函数直接调 `recordTurnUsage`），它就会变成"静默重置用量"。
+
+### D-R12-4 仍未验证的四项（与 R11 相同，未变）
+
+1. **gateway 正向路径**：本机 `Marvis.exe` 无法启动（`timeout 15 ./Marvis.exe` → `EXIT=126`，
+   permission denied），所以"Marvis 在跑时走 gateway provider"这条端到端仍未测。
+2. **真机换号**：本机只有一个账号，`rotateAccount` 的 429/401 触发与换号只有注入测试。
+3. **图像输入**：客户端没有传图路径，`marvis-cloud` 的视觉能力本轮未验证，README 已按此措辞。
+4. **限流与冷却**：只有注入测试（`limiter` 的时钟被注入），没有在真实时间尺度上观测过。
+
+### D-R12-5 矩阵工具的自身缺陷（测试基础设施，非产品）
+
+矩阵在单闸超时（kill 直接子进程）后，若测试 worker 仍持有 stdout 管道，`close` 永不触发，整轮
+**静默停住**而不是失败。r12 那轮从 10:37 停到 10:55 才被发现。修复方向：超时时杀整棵进程树
+（`taskkill /T` 或 `process.kill(-pid)`），并把"矩阵放弃"计时打点写进日志。
 
 ## 9. 与 v0.6.0 的回归关系
 

@@ -5,7 +5,7 @@
 | provider | 前置条件 | 链路 | 能力 |
 |---|---|---|---|
 | `marvis` | 本地 Marvis 客户端**必须运行** | 本机 gateway `ws://127.0.0.1:10123` → `conversations.create` / `agent.run`，流式回传 ag_ui 事件 | 完整 Agent（工具、MCP、知识库、四个管家） |
-| `marvis-cloud` | 客户端**可以完全不运行**，但本机必须**曾登录过** | `node:sqlite` 读 Cookies → `beacon_napi.node` 出票 → HTTPS 直连云端 | 纯推理（文本、推理链、视觉、`tool_calls`） |
+| `marvis-cloud` | 客户端**可以完全不运行**，但本机必须**曾登录过** | `node:sqlite` 读 Cookies → `beacon_napi.node` 出票 → HTTPS 直连云端 | 纯推理：文本、推理链、`tool_calls`（**图像输入本轮未验证**，客户端里也没有传图路径） |
 
 两者 namespace 独立、**互不 fallback**（能力集不同，静默切换会让人以为有工具能力却实际没有）。
 云端 provider 可用 `MARVIS_CLOUD_ENABLED=0` 或 config `cloudEnabled: false` 关闭。
@@ -14,7 +14,13 @@
   `@deepseek-ai/*` 裸 import，因此不受 profile 里 peer 版本漂移影响。
 - 适配器实现运行中 DSH（0.2.2-rc.5）实际调用的 `prepareCall()` / `stream()` 契约，
   `model.context = { contextWindow }`。
-- 真实运行证据：`../.dsh-tmp/marvis-plan/artifacts/`、`../.plan-review/artifacts/v2/`。
+- 真实运行证据（全部在仓库外，路径相对本仓库）：`../.plan-review/artifacts/v2/cloud-final-head-r17.txt`
+  （构建、整套测试、九道闸的同一棵树；攻击矩阵在同一棵树上重跑 12 组全绿 0 红，其余组未在本树重跑，
+  因为九道闸脚本与 `f99ff30` 那轮 28/28 全绿的矩阵逐字节相同，差的只是锚点数据与通过数下限）、
+  `v19-cloud/`（打包产物装进隔离 profile 的两轮对话）、
+  `v18b-multiturn/`（同一 session 的两轮）、`v18b-web/`（served app 里插件被装载并能应答）、
+  `r12-corrupt-gate/`（损坏状态被拒绝且不覆盖文件）、`v17-cloud-ttft.txt`（20 轮真实上游时延）。
+  这里原先写的 `../.dsh-tmp/marvis-plan/artifacts/` 在本机不存在，已删除——指向空路径的证据引用比没有更糟。
 
 ## 「Marvis 不开也能用」
 
