@@ -19,6 +19,7 @@ import { AccountsTab } from './panels/accounts.js'
 import { ModelsTab } from './panels/models.js'
 import { CapabilitiesTab } from './panels/capabilities.js'
 import { DiagnosticsTab } from './panels/diagnostics.js'
+import { CloudPanel } from './panels/cloud.js'
 
 type Text = Record<string, string>
 
@@ -56,6 +57,7 @@ export const TABS = [
   { id: 'accounts', key: 'tabAccounts' },
   { id: 'models', key: 'tabModels' },
   { id: 'capabilities', key: 'tabCapabilities' },
+  { id: 'cloud', key: 'tabCloud' },
   { id: 'diagnostics', key: 'tabDiagnostics' },
 ]
 
@@ -149,6 +151,7 @@ export function SettingsPage(_props: SettingsPageProps): React.ReactElement {
     body = React.createElement(AccountsTab, { text: text, data: data, busy: busy, result: result, onAction: runAction })
   else if (tab === 'models') body = React.createElement(ModelsTab, { text: text, data: data })
   else if (tab === 'capabilities') body = React.createElement(CapabilitiesTab, { text: text, data: data })
+  else if (tab === 'cloud') body = React.createElement(CloudPanel, { text: text })
   else body = React.createElement(DiagnosticsTab, { text: text, data: data })
 
   return React.createElement(

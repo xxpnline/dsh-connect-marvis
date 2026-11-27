@@ -33,7 +33,7 @@ import {
   sendJson,
   warning,
 } from '../.v2-test/targets/web-routes-util.js'
-import { createWebRoutes, resetSummaryInflight } from '../.v2-test/targets/web-routes.js'
+import { ROUTE_PATHS, createWebRoutes, resetSummaryInflight } from '../.v2-test/targets/web-routes.js'
 
 const NOW = Date.parse('2026-11-24T00:00:00.000Z')
 
@@ -299,7 +299,7 @@ test('S21 every error route emits the same {ok:false,error:{code,message}} envel
   assert.deepEqual(Object.keys(wrongMethod.json.error), ['code', 'message'])
   assert.equal(wrongMethod.json.error.code, TRANSPORT_CODES.METHOD_NOT_ALLOWED)
   // 404 from the prefix catch-all.
-  const notFound = await dispatch(routes, 18, { url: '/marvis/does-not-exist' })
+  const notFound = await dispatch(routes, ROUTE_PATHS.length, { url: '/marvis/does-not-exist' })
   assert.equal(notFound.status, 404)
   assert.deepEqual(Object.keys(notFound.json.error), ['code', 'message'])
   assert.equal(notFound.json.error.code, TRANSPORT_CODES.NOT_FOUND)
@@ -313,7 +313,7 @@ test('S22 loopback guard runs before the method check and sets Allow on 403', as
   assert.equal(result.json.error.code, TRANSPORT_CODES.FORBIDDEN)
   assert.equal(result.headers.Allow, 'GET', 'Allow is present even on the 403 path')
   // And the prefix 404 path deliberately has NO Allow header, unlike the guard.
-  const prefixForbidden = await dispatch(routes, 18, { remote: '203.0.113.9', method: 'DELETE' })
+  const prefixForbidden = await dispatch(routes, ROUTE_PATHS.length, { remote: '203.0.113.9', method: 'DELETE' })
   assert.equal(prefixForbidden.status, 403)
   assert.equal(prefixForbidden.headers.Allow, undefined)
 })

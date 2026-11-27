@@ -23,6 +23,8 @@ import { resolveLocale } from './i18n.js'
 import { maskToken } from './tokens.js'
 import { registerWebRoutes } from './web-routes.js'
 import { CloudAdapter, CLOUD_PROVIDER_ID } from './cloud-adapter.js'
+import { activeAccount, credentialsFromAccount } from './cloud-accounts.js'
+import { readCredentials } from './cloud-credentials.js'
 import { cloudEnabled, CLOUD_SETTINGS_NAMESPACE } from './cloud-config.js'
 
 export const name = 'dsh-connect-marvis'
@@ -120,7 +122,18 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
       // Pass the NORMALISED config (it carries the frozen budget defaults — the raw input may
       // not) plus home, so the cloud path honours the same daily budget gate and writes to the
       // same usage ledger as the gateway path. v0.7.1: it used to bypass both.
-      const cloudAdapter = new CloudAdapter({ locale, config: config as unknown as Record<string, unknown>, home })
+      const cloudAdapter = new CloudAdapter({
+        locale,
+        config: config as unknown as Record<string, unknown>,
+        home,
+        // v0.8: the vault is the source of truth once the user has logged in through the
+        // console, so a signed-out client no longer blanks the provider. With an empty
+        // vault this is byte-for-byte the old behaviour (read the live cookie jar).
+        credentials: () => {
+          const account = activeAccount({ home })
+          return account ? credentialsFromAccount(account) : readCredentials()
+        },
+      })
       try {
         track(ctx.llm.registerAdapter([CLOUD_PROVIDER_ID], cloudAdapter))
         track(

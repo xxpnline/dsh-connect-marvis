@@ -1,0 +1,266 @@
+import * as React from 'react'
+import { Row, Section } from '../ui.js'
+import { fetchJson, postJson } from '../data.js'
+
+type Text = Record<string, string>
+
+interface CloudAccount {
+  openid: string
+  label: string
+  tail: string
+  loginType: string
+  expiresAt: number
+  savedAt: number
+  expired: boolean
+  hasRefresh: boolean
+  active: boolean
+}
+
+interface CloudState {
+  active: string | null
+  accounts: CloudAccount[]
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function readState(payload: unknown): CloudState | null {
+  if (!isRecord(payload) || !Array.isArray(payload.accounts)) return null
+  const accounts: CloudAccount[] = []
+  for (const raw of payload.accounts) {
+    if (!isRecord(raw)) continue
+    accounts.push({
+      openid: String(raw.openid ?? ''),
+      label: String(raw.label ?? ''),
+      tail: String(raw.tail ?? ''),
+      loginType: String(raw.loginType ?? 'QC'),
+      expiresAt: Number(raw.expiresAt ?? 0),
+      savedAt: Number(raw.savedAt ?? 0),
+      expired: raw.expired === true,
+      hasRefresh: raw.hasRefresh === true,
+      active: raw.active === true,
+    })
+  }
+  return { active: typeof payload.active === 'string' ? payload.active : null, accounts }
+}
+
+function dateText(unixSeconds: number): string {
+  if (!unixSeconds) return '—'
+  const date = new Date(unixSeconds * 1000)
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+/** Copy lookups are index reads: the dictionary may not carry a key yet. */
+function pick(text: Text, key: string): string {
+  return text[key] ?? key
+}
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+/**
+ * One row of the vault: who it is, whether it still works, and what you can do to it.
+ *
+ * Written with `createElement` like the rest of this client, never JSX: the bundle is loaded by a
+ * host-side module loader that provides `react` and nothing else, and a JSX build would emit a
+ * jsx-runtime dependency this package must not require.
+ */
+function accountLine(
+  account: CloudAccount,
+  text: Text,
+  busy: boolean,
+  actions: {
+    onSelect: (openid: string) => void
+    onRename: (account: CloudAccount) => void
+    onRemove: (account: CloudAccount) => void
+  },
+): React.ReactElement {
+  const badge = account.active ? pick(text, 'cloudActive') : account.expired ? pick(text, 'cloudExpired') : ''
+  const kind = account.loginType === 'WX' ? pick(text, 'cloudKindWx') : pick(text, 'cloudKindQq')
+  const value = React.createElement(
+    'span',
+    null,
+    kind,
+    ' · ',
+    dateText(account.expiresAt),
+    badge ? ` · ${badge}` : '',
+    ' ',
+    React.createElement(
+      'button',
+      { type: 'button', disabled: busy || account.active, onClick: () => actions.onSelect(account.openid) },
+      pick(text, 'cloudSetActive'),
+    ),
+    ' ',
+    React.createElement('button', { type: 'button', disabled: busy, onClick: () => actions.onRename(account) }, pick(text, 'cloudRename')),
+    ' ',
+    React.createElement('button', { type: 'button', disabled: busy, onClick: () => actions.onRemove(account) }, pick(text, 'cloudRemove')),
+  )
+  return React.createElement(Row, {
+    key: account.openid,
+    label: `${account.label} · ${account.tail}`,
+    value,
+  })
+}
+
+/**
+ * The cloud account vault panel (v0.8).
+ *
+ * Three ways in, deliberately in this order: import what the desktop client is signed in as
+ * (works today, needs the client closed), scan a QQ/WeChat code, or paste the callback URL
+ * when the browser cannot come back to us. Nothing here holds a token in React state — the
+ * routes only ever return the masked projection.
+ */
+export function CloudPanel(props: { text: Text }): React.ReactElement {
+  const text = props.text
+  const statePair = React.useState<CloudState | null>(null)
+  const state = statePair[0]
+  const setState = statePair[1]
+  const busyPair = React.useState(false)
+  const busy = busyPair[0]
+  const setBusy = busyPair[1]
+  const messagePair = React.useState('')
+  const message = messagePair[0]
+  const setMessage = messagePair[1]
+  const pendingPair = React.useState<{ state: string; type: string } | null>(null)
+  const pending = pendingPair[0]
+  const setPending = pendingPair[1]
+  const callbackPair = React.useState('')
+  const callback = callbackPair[0]
+  const setCallback = callbackPair[1]
+
+  const refresh = React.useCallback(function (): void {
+    fetchJson('/marvis/cloud-accounts')
+      .then((payload) => {
+        const next = readState(payload)
+        if (next) setState(next)
+      })
+      .catch(() => {
+        /* keep the last good view rather than blanking the panel */
+      })
+  }, [])
+
+  React.useEffect(() => {
+    refresh()
+  }, [refresh])
+
+  const run = function (label: string, task: () => Promise<unknown>): void {
+    setBusy(true)
+    setMessage('')
+    task()
+      .then((payload) => {
+        const next = readState(payload)
+        if (next) setState(next)
+        setMessage(`${label} · ${text.actionOk}`)
+      })
+      .catch((err: unknown) => {
+        setMessage(`${label} · ${text.actionFailed}: ${errorText(err)}`)
+      })
+      .finally(() => {
+        setBusy(false)
+      })
+  }
+
+  const startLogin = function (type: string): void {
+    setBusy(true)
+    setMessage('')
+    fetchJson(`/marvis/cloud-authorize?type=${type}`)
+      .then((payload) => {
+        if (!isRecord(payload) || typeof payload.url !== 'string') throw new Error('no authorize url')
+        setPending({ state: String(payload.state ?? ''), type })
+        window.open(payload.url, '_blank', 'noopener,noreferrer')
+        setMessage(pick(text, 'cloudLoginOpened'))
+      })
+      .catch((err: unknown) => {
+        setMessage(`${text.actionFailed}: ${errorText(err)}`)
+      })
+      .finally(() => {
+        setBusy(false)
+      })
+  }
+
+  const submitLogin = function (): void {
+    const value = callback.trim()
+    if (!value) return
+    run(pick(text, 'cloudLoginSubmit'), () =>
+      postJson('/marvis/cloud-login', {
+        callback: value,
+        loginType: pending ? pending.type : 'QC',
+        state: pending ? pending.state : '',
+      }),
+    )
+    setCallback('')
+  }
+
+  const accounts = state ? state.accounts : []
+
+  const list =
+    accounts.length === 0
+      ? [React.createElement('p', { key: 'empty', className: 'dcm-muted' }, pick(text, 'cloudEmpty'))]
+      : accounts.map((account) =>
+          accountLine(account, text, busy, {
+            onSelect: (openid) => run(pick(text, 'cloudSetActive'), () => postJson('/marvis/cloud-select', { openid })),
+            onRename: (item) => {
+              const next = window.prompt(pick(text, 'cloudRenamePrompt'), item.label)
+              if (next && next.trim()) {
+                run(pick(text, 'cloudRename'), () => postJson('/marvis/cloud-rename', { openid: item.openid, label: next.trim() }))
+              }
+            },
+            onRemove: (item) => {
+              if (window.confirm(`${pick(text, 'cloudRemoveConfirm')} ${item.label} · ${item.tail}?`)) {
+                run(pick(text, 'cloudRemove'), () => postJson('/marvis/cloud-remove', { openid: item.openid }))
+              }
+            },
+          }),
+        )
+
+  return React.createElement(
+    'div',
+    { className: 'dcm-tab-body', 'data-tab': 'cloud' },
+    React.createElement(
+      Section,
+      { title: pick(text, 'cloudTitle'), ui: 'cloud-accounts' },
+      React.createElement('p', { key: 'hint', className: 'dcm-muted' }, pick(text, 'cloudHint')),
+      list,
+    ),
+    React.createElement(
+      Section,
+      { title: pick(text, 'cloudAddTitle'), ui: 'cloud-add' },
+      React.createElement('p', { key: 'hint', className: 'dcm-muted' }, pick(text, 'cloudImportHint')),
+      React.createElement(
+        'button',
+        { key: 'import', type: 'button', disabled: busy, onClick: () => run(pick(text, 'cloudImport'), () => postJson('/marvis/cloud-import', {})) },
+        pick(text, 'cloudImport'),
+      ),
+      ' ',
+      React.createElement('button', { key: 'qq', type: 'button', disabled: busy, onClick: () => startLogin('QC') }, pick(text, 'cloudLoginQq')),
+      ' ',
+      React.createElement('button', { key: 'wx', type: 'button', disabled: busy, onClick: () => startLogin('WX') }, pick(text, 'cloudLoginWx')),
+    ),
+    React.createElement(
+      Section,
+      { title: pick(text, 'cloudLoginTitle'), ui: 'cloud-login' },
+      React.createElement('p', { key: 'hint', className: 'dcm-muted' }, pick(text, 'cloudLoginHint')),
+      React.createElement('textarea', {
+        key: 'paste',
+        value: callback,
+        onChange: (event: { target: { value: string } }) => setCallback(event.target.value),
+        placeholder: pick(text, 'cloudLoginPaste'),
+        rows: 3,
+        style: { width: '100%' },
+      }),
+      React.createElement(
+        'div',
+        { key: 'submit' },
+        React.createElement(
+          'button',
+          { type: 'button', disabled: busy || !callback.trim(), onClick: submitLogin },
+          pick(text, 'cloudLoginSubmit'),
+        ),
+      ),
+    ),
+    message ? React.createElement('p', { key: 'msg', className: 'dcm-muted' }, message) : null,
+  )
+}

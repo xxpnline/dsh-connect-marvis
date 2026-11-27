@@ -41,7 +41,7 @@ export function digestOf(file) {
   return createHash('sha256').update(readFileSync(file)).digest('hex')
 }
 
-/** The 59 test files currently on disk, sorted, so the comparison is order-independent. */
+/** The 61 test files currently on disk, sorted, so the comparison is order-independent. */
 export function testFilesOnDisk() {
   return readdirSync(TESTS_DIR)
     .filter((name) => name.endsWith('.test.mjs'))
@@ -59,7 +59,8 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'adapter.test.mjs', sha256: '1f1b926136e18d8294f290dd1ed6b63d925afb535d02266eaeb020f66631d3bf' },
   { name: 'bin.test.mjs', sha256: '8c31fdb8814a9e88bc2a94fc97e7333175ee15b4310255fd9784ae53409a434f' },
   { name: 'capabilities.test.mjs', sha256: '3c9c98a5d1f15d9935d88a416b12b6d14035f437e4f75e1948fa5b8df5391549' },
-  { name: 'client.test.mjs', sha256: '18cd8d97665a258090dee078b5965f1f4babc423187b54690ec1d72682b4e2ef' },
+  { name: 'client.test.mjs', sha256: '603675e4993e533b643490d9baa140e56368d3bee5bb9c20e8323a2794a213d4' },
+  { name: 'cloud-accounts.test.mjs', sha256: '5ae9ec1d571bfb443b5244f4bcbb157bf2d6210220a48406c258d381eb622109' },
   { name: 'cloud-adapter.test.mjs', sha256: '00ef1e0a161f441324cb00aa579641d60ea8071fbf14bf46f0d310fb20c74757' },
   { name: 'cloud-beacon.test.mjs', sha256: '96054d89cd696ef7daf8a2903fd92acdf4c546a9e0ecc0f8e74c329d193ab58b' },
   { name: 'cloud-client.test.mjs', sha256: 'f845903f71569c63458983aa4501bc4b9d8c22fd420b6f37882485df527cfa59' },
@@ -108,11 +109,12 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'v2-core-tokens.test.mjs', sha256: '070106c1580cb9cf2f2450cec895e43d088c170ef63cc98f233aa46f7f8603fb' },
   { name: 'v2-core-usage.test.mjs', sha256: '096e9a4dc30885f1c6802e980f5a1a683f15c2eeb09e50eeccd01d67521a020e' },
   { name: 'v2-core-wallet.test.mjs', sha256: '3315c88c1c31fbcbf5c59bc1ea67a66b2dbec006a25499caf0955750b8ebb97a' },
-  { name: 'v2-routes-order.test.mjs', sha256: '461b4418304f4345ea11fea79dbde253c7b387f21a71c1634f4f00ea5752bb81' },
-  { name: 'v2-routes-security.test.mjs', sha256: '985f8f863faf4681f1ef94f96e4ba80516be3ea2aeb012ba9c67ddf95c829eb1' },
+  { name: 'v2-routes-order.test.mjs', sha256: 'bc450ef414478cc6a7522128ec4dbf3573e15ab33fa29f1d3bfedc8cf17a18dd' },
+  { name: 'v2-routes-security.test.mjs', sha256: '8e5067bcfc0c9bca00e41db2d803f268704871a8bc12965676cadc8cb1a4bbde' },
   { name: 'v2-routes-validation.test.mjs', sha256: '4a0b1477244b309925221e25d62516d3ab95e319b09a465f0475d59f97a666a0' },
   { name: 'wallet.test.mjs', sha256: '6e8778e8768a1d511c57224a1bc16564876c0cd137a247d26294f59bce7dc8d0' },
-  { name: 'web-routes.test.mjs', sha256: 'ac985a0b4c724c399c7d7f828b774d3bafbc1a73e559de9b95f3ae82bb8fd1be' },
+  { name: 'web-routes-cloud.test.mjs', sha256: 'dbb7c6301d218eacaf8b02c3ef13f965fcb8b332653bbbd2ac3a9f3e4eaa62ec' },
+  { name: 'web-routes.test.mjs', sha256: 'fae6c5e70d341e2d3a69f895a6de76c561eb586c92b0d889d45012f8204a98a9' },
 ])
 // --- END GENERATED ROWS -----------------------------------------------------
 
@@ -124,10 +126,10 @@ export const APPROVED_TEST_FILES = Object.freeze([
  * and a one-sided edit is red. Neither copy is privileged — the PAIR is the anchor, which is why
  * the failure message says "the two copies disagree" rather than "you edited the wrong file".
  */
-export const ANCHOR_MIN_PASS = 1485
+export const ANCHOR_MIN_PASS = 1503
 
 /** Second anchor for the minimum test-file count. See `ANCHOR_MIN_PASS`. */
-export const ANCHOR_MIN_TEST_FILES = 59
+export const ANCHOR_MIN_TEST_FILES = 61
 
 const BEGIN = '// --- BEGIN GENERATED ROWS'
 const END = '// --- END GENERATED ROWS'

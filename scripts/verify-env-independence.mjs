@@ -269,25 +269,41 @@ mkdirSync(probeCwd, { recursive: true })
  * `pool.writePolicy: plain "throw EPERM" vs under-test "resolved"` difference, which the gate
  * would have reported as a product bug. Isolation has to happen before the first call.
  */
-function isolatedEnv(base) {
+function isolatedEnv(base, sweep) {
+  // One state root per sweep, not one shared by all three. A shared root made the sweeps
+  // observers of each other: the probe calls every export with no arguments, and
+  // `cloud-accounts.importLiveAccount()` reads the desktop client's cookie jar and then
+  // `upsertAccount()`s the result. The plain sweep writes `cloud-accounts.json`, the later
+  // sweeps read it back, and `activeAccount()` answers `null` in one run and an account in the
+  // next — which the gate reported as "behaviour depends on whether a test runner is present"
+  // when the only thing that varied was which sweep ran first. Isolation must be per sweep.
   return {
     ...base,
-    MARVIS_STATE_DIR: join(work, 'state'),
-    DSH_HOME: join(work, 'home'),
+    MARVIS_STATE_DIR: join(work, sweep, 'state'),
+    DSH_HOME: join(work, sweep, 'home'),
+    // `defaultCookieDb()` falls back to `%APPDATA%\\Tencent\\Marvis\\...\\Cookies` when APPDATA is
+    // unset, so a sweep that does not redirect it reads whatever the machine is signed in to: the
+    // answer then depends on the developer's desktop client, and reading the live SQLite jar races
+    // the client's own lock. Pointing APPDATA at the scratch directory makes the lookup fail the
+    // same way in all three sweeps — the "no cookie db" branch is the one being recorded.
+    APPDATA: join(work, sweep, 'appdata'),
     // Nothing here should open a socket; if an export does, fail fast instead of reaching out.
     MARVIS_GATEWAY_HOST: '127.0.0.1',
     MARVIS_GATEWAY_PORT: '9',
   }
 }
 
-const testLike = isolatedEnv({
-  ...process.env,
-  NODE_TEST_CONTEXT: 'child-v8',
-  NODE_V8_COVERAGE: join(work, 'coverage'),
-  VITEST: 'true',
-  JEST_WORKER_ID: '1',
-  MOCHA: 'true',
-})
+const testLike = isolatedEnv(
+  {
+    ...process.env,
+    NODE_TEST_CONTEXT: 'child-v8',
+    NODE_V8_COVERAGE: join(work, 'coverage'),
+    VITEST: 'true',
+    JEST_WORKER_ID: '1',
+    MOCHA: 'true',
+  },
+  'sweep2',
+)
 
 function record(moduleNames, outDir, env, extraArgv = []) {
   mkdirSync(outDir, { recursive: true })
@@ -319,12 +335,12 @@ const modules = readdirSync(join(ROOT, 'lib'))
   .map((name) => name.slice(0, -'.js'.length))
   .sort()
 
-const plain = record(modules, join(work, 'plain'), isolatedEnv(process.env))
-const underTest = record(modules, join(work, 'test'), testLike)
+const plain = record(modules, join(work, 'sweep1'), isolatedEnv(process.env, 'sweep1'))
+const underTest = record(modules, join(work, 'sweep2'), testLike)
 // A third sweep, because `node --test` leaves fingerprints beyond the environment: its child
 // processes carry `--test-*` flags in `process.execArgv`. A guard keyed on that would agree with the
 // plain run whenever the environment matched, so the environment sweep alone would miss it.
-const argvLike = record(modules, join(work, 'argv'), isolatedEnv(process.env), ['--test-concurrency=0', '--test-isolation=process'])
+const argvLike = record(modules, join(work, 'sweep3'), isolatedEnv(process.env, 'sweep3'), ['--test-concurrency=0', '--test-isolation=process'])
 
 function diffAgainst(plainRecords, variantRecords, variantName) {
   const found = []

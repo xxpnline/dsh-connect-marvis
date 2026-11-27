@@ -1,7 +1,7 @@
 # 安装与升级（v0.7）
 
 本插件是 DSH bundle：一个 `package.json` + `cordis.patch.yml` + `lib/`，没有运行时依赖。
-v0.7 的客户端是五个 tab（总览 / 账号池 / 模型 / 能力 / 诊断），host 侧注册**两个** provider：
+v0.8 的客户端是六个 tab（总览 / 账号池 / 模型 / 能力 / 云端账号 / 诊断），host 侧注册**两个** provider：
 `marvis`（走本机 gateway，客户端必须运行）与 `marvis-cloud`（走云端，客户端可以全关）。
 
 `plugin add` 的正确参数顺序是 `dsh plugin --profile <name> add <dir|tarball>`——`plugin` 必须在
@@ -13,7 +13,7 @@ v0.7 的客户端是五个 tab（总览 / 账号池 / 模型 / 能力 / 诊断�
 | 目标 | 安装方式 | 关键点 |
 | --- | --- | --- |
 | 自建 CLI profile（headless / 测试 profile） | `dsh plugin --profile <name> add <dir>` | 需要 PATH 上有 `pnpm`；profile 要有 `@deepseek-ai/dsh-headless` |
-| Web 控制台 profile（`dsh web`） | 同上 | profile 要有 `@deepseek-ai/dsh-web-app`，五个 tab 才会加载 |
+| Web 控制台 profile（`dsh web`） | 同上 | profile 要有 `@deepseek-ai/dsh-web-app`，六个 tab 才会加载 |
 | DSH Desktop（GUI 10024） | `plugin_manager install_bundle` | `desktop` profile 由 Electron 独占，CLI 改不了 |
 
 `desktop` 不是普通 profile。CLI 读写它会直接失败（下面是 `--dump-config` 的报错）：
@@ -83,7 +83,7 @@ Usage: dsh plugin [options] [args...]
 | Web 控制台 | `@deepseek-ai/dsh-base`、`@deepseek-ai/dsh-web-app`、`dsh-connect-marvis` |
 
 缺 `@deepseek-ai/dsh-headless` 时 CLI 起来后没有会话调度，表现为一直等不到回答（超时）；
-Web 控制台 profile 则要用 `@deepseek-ai/dsh-web-app`，否则没有承载五个 tab 的页面。
+Web 控制台 profile 则要用 `@deepseek-ai/dsh-web-app`，否则没有承载六个 tab 的页面。
 
 ```json
 // <profile>/package.json
@@ -204,7 +204,7 @@ window.__DSH_BOOT__.entries.find(e => e.id === "dsh-connect-marvis")
 
 | 检查点 | 期望 |
 | --- | --- |
-| 设置 → 插件 → Marvis | 五个 tab：总览 / 账号池 / 模型 / 能力 / 诊断 |
+| 设置 → 插件 → Marvis | 六个 tab：总览 / 账号池 / 模型 / 能力 / 云端账号 / 诊断 |
 | 输入框的模型选到 Marvis | 出现 `MB · <千分位>` 胶囊，例如 `MB · 9,012,291` |
 | 同一位置选其他 provider | 胶囊不出现（只有选中 `marvis` 才显示） |
 | `GET /marvis/models` | 200，`marvis` 下 1 个模型 `default` |
@@ -306,7 +306,7 @@ curl -sS -o /dev/null -w 'HTTP %{http_code}\n' http://127.0.0.1:10024/marvis/sum
 
 浏览器侧：
 
-1. 设置 → 插件 → Marvis：五个 tab 都在。
+1. 设置 → 插件 → Marvis：六个 tab 都在。
 2. 输入框模型选 Marvis：出现 `MB · 9,012,291` 这类胶囊。
 3. 控制台 `window.__DSH_BOOT__.entries.find(e => e.id === "dsh-connect-marvis")`：`url` 带
    `plugins/??dsh-connect-marvis/client.js&rev=<rev>`。
