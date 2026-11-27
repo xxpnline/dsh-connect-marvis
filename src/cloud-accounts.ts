@@ -227,6 +227,39 @@ export function renameAccount(openid: string, label: string, options: CloudAccou
   return state
 }
 
+/**
+ * Write a renewed token back to ONE account (v0.9).
+ *
+ * Renewal used to update an in-memory copy only, so the vault kept the expiry it was imported
+ * with: the console showed an account as expired seconds after it had been renewed, and every
+ * restart started over from the stale value. Only the fields the endpoint actually returned are
+ * replaced — the openid is the key and is never rewritten.
+ *
+ * Returns the state as written, so a caller can answer with the fresh projection in one shot.
+ */
+export function updateAccountTokens(
+  openid: string,
+  patch: { accessToken?: string; refreshToken?: string; expiresAt?: number; savedAt?: number },
+  options: CloudAccountsOptions = {},
+): CloudAccountState {
+  const state = readCloudAccounts(options)
+  const record = state.accounts.find((item) => item.openid === openid)
+  if (!record) throw new MarvisError(CODES.CONFIG, { detail: `no such account: ${tailOf(openid)}` })
+  if (typeof patch.accessToken === 'string' && patch.accessToken) record.accessToken = patch.accessToken
+  if (typeof patch.refreshToken === 'string' && patch.refreshToken) record.refreshToken = patch.refreshToken
+  // `savedAt` is the issue time the renewal window is derived from, so a freshly granted lease
+  // must move it too — otherwise the next start would measure the new expiry against the old
+  // capture and conclude the lease is months long.
+  if (typeof patch.savedAt === 'number' && Number.isFinite(patch.savedAt) && patch.savedAt > 0) {
+    record.savedAt = Math.floor(patch.savedAt)
+  }
+  if (typeof patch.expiresAt === 'number' && Number.isFinite(patch.expiresAt) && patch.expiresAt > 0) {
+    record.expiresAt = Math.floor(patch.expiresAt)
+  }
+  writeCloudAccounts(state, options)
+  return state
+}
+
 /** The account the plugin should talk as, or null when the vault is empty. */
 export function activeAccount(options: CloudAccountsOptions = {}): CloudAccountRecord | null {
   const state = readCloudAccounts(options)
@@ -243,6 +276,7 @@ export function credentialsFromAccount(record: CloudAccountRecord, cookieDb = ''
     loginType: record.loginType,
     refreshToken: record.refreshToken,
     expiresAt: record.expiresAt,
+    savedAt: record.savedAt,
     nickname: record.label,
     source: 'direct',
     cookieDb,

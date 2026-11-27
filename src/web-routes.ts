@@ -84,6 +84,9 @@ export const ROUTE_PATHS = Object.freeze([
   Object.freeze({ id: 'cloud-remove', path: `${WEB_ROUTE_PREFIX}/cloud-remove`, kind: 'exact', methods: Object.freeze(['POST']) }),
   Object.freeze({ id: 'cloud-rename', path: `${WEB_ROUTE_PREFIX}/cloud-rename`, kind: 'exact', methods: Object.freeze(['POST']) }),
   Object.freeze({ id: 'cloud-login', path: `${WEB_ROUTE_PREFIX}/cloud-login`, kind: 'exact', methods: Object.freeze(['POST']) }),
+  // v0.9: probe (and top up) the lease of every vaulted login. POST so it can carry a single
+  // `openid`; without a body it walks the whole vault.
+  Object.freeze({ id: 'cloud-check', path: `${WEB_ROUTE_PREFIX}/cloud-check`, kind: 'exact', methods: Object.freeze(['POST']) }),
 ])
 
 const ACTION_IDS = new Set([
@@ -101,6 +104,7 @@ const ACTION_IDS = new Set([
   'cloud-remove',
   'cloud-rename',
   'cloud-login',
+  'cloud-check',
 ])
 
 export interface RouteDeps {

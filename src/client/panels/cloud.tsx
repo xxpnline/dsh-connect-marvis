@@ -21,6 +21,22 @@ interface CloudState {
   accounts: CloudAccount[]
 }
 
+/** Server-side aliveness of one login, as `/marvis/cloud-check` reported it. */
+interface CloudHealth {
+  state: string
+  reason: string
+}
+
+function readHealth(payload: unknown): Record<string, CloudHealth> {
+  const seen: Record<string, CloudHealth> = {}
+  if (!isRecord(payload) || !Array.isArray(payload.checked)) return seen
+  for (const raw of payload.checked) {
+    if (!isRecord(raw) || typeof raw.openid !== 'string') continue
+    seen[raw.openid] = { state: String(raw.state ?? 'unknown'), reason: String(raw.reason ?? '') }
+  }
+  return seen
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
@@ -72,13 +88,23 @@ function accountLine(
   account: CloudAccount,
   text: Text,
   busy: boolean,
+  health: CloudHealth | undefined,
   actions: {
     onSelect: (openid: string) => void
     onRename: (account: CloudAccount) => void
     onRemove: (account: CloudAccount) => void
+    onRelogin: (account: CloudAccount) => void
   },
 ): React.ReactElement {
   const badge = account.active ? pick(text, 'cloudActive') : account.expired ? pick(text, 'cloudExpired') : ''
+  // `expired` above is arithmetic on the stored lease; the server's answer wins when we have it,
+  // because a record can be "not expired yet" and already dropped (measured 2026-11-27).
+  const dead = health ? health.state === 'expired' || health.state === 'unknown' : account.expired
+  const healthText = health
+    ? health.state === 'live' || health.state === 'renewed'
+      ? pick(text, 'cloudAlive')
+      : `${pick(text, 'cloudDead')}${health.reason ? ` (${health.reason})` : ''}`
+    : ''
   const kind = account.loginType === 'WX' ? pick(text, 'cloudKindWx') : pick(text, 'cloudKindQq')
   const value = React.createElement(
     'span',
@@ -87,12 +113,21 @@ function accountLine(
     ' · ',
     dateText(account.expiresAt),
     badge ? ` · ${badge}` : '',
+    healthText ? ` · ${healthText}` : '',
     ' ',
     React.createElement(
       'button',
       { type: 'button', disabled: busy || account.active, onClick: () => actions.onSelect(account.openid) },
       pick(text, 'cloudSetActive'),
     ),
+    ' ',
+    dead
+      ? React.createElement(
+          'button',
+          { type: 'button', disabled: busy, onClick: () => actions.onRelogin(account) },
+          pick(text, 'cloudRelogin'),
+        )
+      : null,
     ' ',
     React.createElement('button', { type: 'button', disabled: busy, onClick: () => actions.onRename(account) }, pick(text, 'cloudRename')),
     ' ',
@@ -130,6 +165,9 @@ export function CloudPanel(props: { text: Text }): React.ReactElement {
   const callbackPair = React.useState('')
   const callback = callbackPair[0]
   const setCallback = callbackPair[1]
+  const healthPair = React.useState<Record<string, CloudHealth>>({})
+  const health = healthPair[0]
+  const setHealth = healthPair[1]
 
   const refresh = React.useCallback(function (): void {
     fetchJson('/marvis/cloud-accounts')
@@ -153,6 +191,8 @@ export function CloudPanel(props: { text: Text }): React.ReactElement {
       .then((payload) => {
         const next = readState(payload)
         if (next) setState(next)
+        const probed = readHealth(payload)
+        if (Object.keys(probed).length > 0) setHealth(probed)
         setMessage(`${label} · ${text.actionOk}`)
       })
       .catch((err: unknown) => {
@@ -161,6 +201,14 @@ export function CloudPanel(props: { text: Text }): React.ReactElement {
       .finally(() => {
         setBusy(false)
       })
+  }
+
+  /**
+   * Ask the server which logins are still alive, and let it renew the ones near the end of
+   * their lease. Deliberately not on every render: it is one network call per account.
+   */
+  const checkAll = function (): void {
+    run(pick(text, 'cloudCheck'), () => postJson('/marvis/cloud-check', {}))
   }
 
   const startLogin = function (type: string): void {
@@ -195,13 +243,15 @@ export function CloudPanel(props: { text: Text }): React.ReactElement {
   }
 
   const accounts = state ? state.accounts : []
+  const healthNote = Object.keys(health).length > 0 ? pick(text, 'cloudCheckHint') : ''
 
   const list =
     accounts.length === 0
       ? [React.createElement('p', { key: 'empty', className: 'dcm-muted' }, pick(text, 'cloudEmpty'))]
       : accounts.map((account) =>
-          accountLine(account, text, busy, {
+          accountLine(account, text, busy, health[account.openid], {
             onSelect: (openid) => run(pick(text, 'cloudSetActive'), () => postJson('/marvis/cloud-select', { openid })),
+            onRelogin: (item) => startLogin(item.loginType === 'WX' ? 'WX' : 'QC'),
             onRename: (item) => {
               const next = window.prompt(pick(text, 'cloudRenamePrompt'), item.label)
               if (next && next.trim()) {
@@ -223,6 +273,13 @@ export function CloudPanel(props: { text: Text }): React.ReactElement {
       Section,
       { title: pick(text, 'cloudTitle'), ui: 'cloud-accounts' },
       React.createElement('p', { key: 'hint', className: 'dcm-muted' }, pick(text, 'cloudHint')),
+      React.createElement(
+        'p',
+        { key: 'check' },
+        React.createElement('button', { type: 'button', disabled: busy, onClick: checkAll }, pick(text, 'cloudCheck')),
+        ' ',
+        healthNote ? React.createElement('span', { key: 'note', className: 'dcm-muted' }, healthNote) : null,
+      ),
       list,
     ),
     React.createElement(

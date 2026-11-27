@@ -47,6 +47,12 @@ export interface CloudCredentials {
   refreshToken: string
   /** Unix seconds from the cookie; advisory only, never a hard gate (CLOUD-FACTS §17). */
   expiresAt: number
+  /**
+   * Unix MILLIseconds when this credential was captured, when the source knows it (the vault
+   * does; a live cookie read does not). Used only to estimate the lease length for renewal
+   * scheduling — never as an auth input.
+   */
+  savedAt?: number
   nickname: string
   /** Where the values came from, for diagnostics: `direct` or `copy`. */
   source: 'direct' | 'copy'

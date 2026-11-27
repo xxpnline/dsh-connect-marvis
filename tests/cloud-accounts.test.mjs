@@ -23,6 +23,7 @@ import {
   removeAccount,
   renameAccount,
   selectAccount,
+  updateAccountTokens,
   upsertAccount,
   writeCloudAccounts,
 } from '../lib/cloud-accounts.js'
@@ -212,4 +213,72 @@ test('K-ACC12 a spent code is reported as a rejected login, and a codeless callb
   assert.equal(calls, 1)
   await assert.rejects(() => exchangeCallback({ callback: 'https://x/y?state=only', fetchImpl: spent }), /no code/)
   assert.equal(calls, 1, 'a callback without a code must not reach the network')
+})
+
+// --- v0.9: renewal writes back to the vault ------------------------------------------------
+
+test('K-ACC13 updateAccountTokens rewrites only the fields it was given', () => {
+  const box = sandbox()
+  try {
+    upsertAccount(record('openid-aaaa'), box)
+    upsertAccount(record('openid-bbbb'), box)
+    const before = readCloudAccounts(box).accounts[0]
+    const state = updateAccountTokens('openid-aaaa', { accessToken: 'mv_renewed', expiresAt: 1_900_000_000 }, box)
+    const after = state.accounts.find((a) => a.openid === 'openid-aaaa')
+    assert.equal(after.accessToken, 'mv_renewed', 'the renewed token lands on disk, not only in memory')
+    assert.equal(after.expiresAt, 1_900_000_000)
+    assert.equal(after.label, before.label, 'renewal is not a rename')
+    assert.equal(after.refreshToken, before.refreshToken, 'an empty refreshToken in the response must not erase the stored one')
+    assert.equal(after.guid, before.guid)
+    assert.equal(after.savedAt, before.savedAt, 'the capture timestamp is the caller\'s business')
+    const other = readCloudAccounts(box).accounts.find((a) => a.openid === 'openid-bbbb')
+    assert.equal(other.accessToken, 'mv_token_openid-bbbb', 'other accounts are untouched')
+    assert.equal(readCloudAccounts(box).active, 'openid-aaaa', 'renewal never moves the active pointer')
+  } finally {
+    box.dispose()
+  }
+})
+
+test('K-ACC14 updateAccountTokens refuses an unknown account and leaves the file alone', () => {
+  const box = sandbox()
+  try {
+    upsertAccount(record('openid-aaaa'), box)
+    const file = cloudAccountsPath(box)
+    const before = readFileSync(file, 'utf8')
+    assert.throws(() => updateAccountTokens('openid-zzzz', { accessToken: 'mv_x' }, box), /no such account/)
+    assert.equal(readFileSync(file, 'utf8'), before, 'a refused write must not rewrite the vault')
+  } finally {
+    box.dispose()
+  }
+})
+
+test('K-ACC15 updateAccountTokens ignores unusable values instead of corrupting the record', () => {
+  const box = sandbox()
+  try {
+    upsertAccount(record('openid-aaaa'), box)
+    const state = updateAccountTokens('openid-aaaa', { accessToken: '', refreshToken: '', expiresAt: Number.NaN }, box)
+    const after = state.accounts[0]
+    assert.equal(after.accessToken, 'mv_token_openid-aaaa', 'an empty token is not a token')
+    assert.equal(after.refreshToken, 'rt_openid-aaaa')
+    assert.equal(after.expiresAt, 2_000_000_000)
+    // A fractional expiry is floored, because the protocol keeps seconds.
+    assert.equal(updateAccountTokens('openid-aaaa', { expiresAt: 1_900_000_000.7 }, box).accounts[0].expiresAt, 1_900_000_000)
+  } finally {
+    box.dispose()
+  }
+})
+
+test('K-ACC16 a renewed vault still projects no token material', () => {
+  const box = sandbox()
+  try {
+    upsertAccount(record('openid-aaaa'), box)
+    updateAccountTokens('openid-aaaa', { accessToken: 'mv_renewed_secret', expiresAt: 1_900_000_000 }, box)
+    const view = listAccounts(box).accounts[0]
+    const json = JSON.stringify(view)
+    assert.ok(!json.includes('mv_renewed_secret'), 'the HTTP projection must stay token-free after a renewal')
+    assert.equal(view.expiresAt, 1_900_000_000)
+    assert.equal(view.expired, false)
+  } finally {
+    box.dispose()
+  }
 })

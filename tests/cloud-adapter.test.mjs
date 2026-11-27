@@ -14,6 +14,7 @@ import { join } from 'node:path'
 
 import { CLOUD_PROVIDER_ID, CloudAdapter, cloudModelIds } from '../.v2-test/targets/cloud-adapter.js'
 import { CODES } from '../.v2-test/targets/errors.js'
+import { activeAccount, cloudAccountsPath, upsertAccount } from '../.v2-test/targets/cloud-accounts.js'
 
 const credentials = {
   accessToken: 'mv_test_token_0000000000000001',
@@ -617,4 +618,125 @@ test('C-ADP46 without an injected config the gate and ledger are skipped (unit-t
   const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
   assert.equal(chunks.at(-1).reason.kind, 'stop')
   assert.equal(calls.length, 1)
+})
+
+// --- v0.9: a successful renewal lands in the vault, not only in memory ---------------------
+
+/**
+ * A vault fixture plus the credentials the adapter will read from it. The adapter resolves the
+ * state directory through `home` + `MARVIS_STATE_DIR`, exactly like production.
+ */
+/**
+ * A vault fixture plus the credentials the adapter will read from it.
+ *
+ * The adapter resolves the state directory from `process.env` on the write-back path, exactly as
+ * it does in production, so the fixture points `MARVIS_STATE_DIR` at a temp directory for the
+ * duration of the test and restores whatever was there before.
+ */
+function vaultFixture({ expiresAt, savedAt }) {
+  const home = mkdtempSync(join(tmpdir(), 'marvis-adp-vault-'))
+  const stateDir = join(home, 'state')
+  const previous = process.env.MARVIS_STATE_DIR
+  process.env.MARVIS_STATE_DIR = stateDir
+  const env = { MARVIS_STATE_DIR: stateDir }
+  const leased = { ...credentials, expiresAt, savedAt }
+  upsertAccount(
+    {
+      openid: leased.openid,
+      label: 'tester',
+      loginType: 'WX',
+      accessToken: leased.accessToken,
+      refreshToken: '',
+      guid: leased.guid,
+      expiresAt: leased.expiresAt,
+      savedAt: leased.savedAt,
+    },
+    { home, env },
+  )
+  return {
+    home,
+    env,
+    leased,
+    dispose: () => {
+      if (previous === undefined) delete process.env.MARVIS_STATE_DIR
+      else process.env.MARVIS_STATE_DIR = previous
+      rmSync(home, { recursive: true, force: true })
+    },
+  }
+}
+
+test('C-ADP47 a renewed token is written back to cloud-accounts.json', async () => {
+  const nowSeconds = Math.floor(Date.now() / 1000)
+  const box = vaultFixture({ expiresAt: nowSeconds + 600, savedAt: (nowSeconds - 2_592_000 + 600) * 1000 })
+  try {
+    const renewed = 'mv_renewed_by_refresh_0000000002'
+    const { adapter } = adapterWith(
+      [chatResponse({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 3, completion_tokens: 1 } })],
+      {
+        credentials: () => box.leased,
+        home: box.home,
+        env: box.env,
+        refresh: async () => ({ ok: true, expiresInSeconds: 2_592_000, accessToken: renewed, tokenChanged: true }),
+      },
+    )
+    const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
+    assert.equal(chunks.at(-1).reason.kind, 'stop')
+    const account = activeAccount({ home: box.home, env: box.env })
+    assert.equal(account.accessToken, renewed, 'the vault must hold the token that was actually used')
+    assert.ok(account.expiresAt > nowSeconds + 2_500_000, `expiry should have moved a full lease forward, got ${account.expiresAt}`)
+    assert.ok(account.savedAt >= Date.now() - 60_000, 'the capture timestamp moves with the renewal')
+    // The file on disk, not just the read-through cache.
+    const onDisk = JSON.parse(readFileSync(cloudAccountsPath({ home: box.home, env: box.env }), 'utf8'))
+    assert.equal(onDisk.accounts[0].accessToken, renewed)
+  } finally {
+    box.dispose()
+  }
+})
+
+test('C-ADP48 a renewal for an account that is not in the vault reports, and does not throw', async () => {
+  const nowSeconds = Math.floor(Date.now() / 1000)
+  const box = vaultFixture({ expiresAt: nowSeconds + 600, savedAt: (nowSeconds - 2_592_000 + 600) * 1000 })
+  try {
+    const seen = []
+    const { adapter } = adapterWith(
+      [chatResponse({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 3, completion_tokens: 1 } })],
+      {
+        // A live cookie-jar read: same session, but no vault row behind it.
+        credentials: () => ({ ...box.leased, openid: 'openid-from-the-cookie-jar' }),
+        home: box.home,
+        env: box.env,
+        onRenewalPersistError: (err) => seen.push(err),
+        refresh: async () => ({ ok: true, expiresInSeconds: 2_592_000, accessToken: 'mv_live', tokenChanged: true }),
+      },
+    )
+    const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
+    assert.equal(chunks.at(-1).reason.kind, 'stop', 'an account with no vault row must still answer')
+    assert.equal(seen.length, 1, 'the failed write-back is observable')
+    assert.match(String(seen[0]?.message ?? seen[0]), /no such account/)
+  } finally {
+    box.dispose()
+  }
+})
+
+test('C-ADP49 a failed renewal leaves the vault exactly as it was', async () => {
+  const nowSeconds = Math.floor(Date.now() / 1000)
+  const box = vaultFixture({ expiresAt: nowSeconds + 600, savedAt: (nowSeconds - 2_592_000 + 600) * 1000 })
+  try {
+    const file = cloudAccountsPath({ home: box.home, env: box.env })
+    const before = readFileSync(file, 'utf8')
+    const { adapter } = adapterWith(
+      [chatResponse({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 3, completion_tokens: 1 } })],
+      {
+        credentials: () => box.leased,
+        home: box.home,
+        env: box.env,
+        refresh: async () => { throw new Error('RC_NO_AUTH_ERR') },
+      },
+    )
+    const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
+    assert.equal(chunks.at(-1).reason.kind, 'stop', 'renewal stays advisory even when it fails')
+    assert.equal(readFileSync(file, 'utf8'), before, 'a rejected renewal must not touch a working vault')
+  } finally {
+    box.dispose()
+  }
 })
