@@ -13,6 +13,7 @@ import { CODES, MarvisError, toFailure } from './errors.js'
 import { CloudClient, CLOUD_MAX_OUTPUT_TOKENS, readSse, toCloudUsage } from './cloud-client.js'
 import type { CloudMessage, CloudTool, CloudToolCall, RawUsage, Ticket } from './cloud-client.js'
 import { readCredentials } from './cloud-credentials.js'
+import { updateAccountTokens } from './cloud-accounts.js'
 import type { CloudCredentials } from './cloud-credentials.js'
 import { CLOUD_MODELS, CLOUD_DEFAULT_MODEL_ID, resolveCloudModel } from './cloud-models.js'
 import type { CloudModel } from './cloud-models.js'
@@ -135,6 +136,8 @@ export interface CloudAdapterOptions {
    */
   config?: Record<string, unknown>
   home?: string
+  /** Observes a failed write-back of a renewed token; tests inject it, production logs nothing. */
+  onRenewalPersistError?: (err: unknown) => void
 }
 
 const LOCALE_NAME = { 'zh-CN': 'Marvis 云端（免客户端）', en: 'Marvis Cloud (client-free)' }
@@ -151,6 +154,7 @@ export class CloudAdapter {
   /** Local daily budget gate + usage ledger; absent when no config was injected (unit tests). */
   readonly #config: Record<string, unknown> | undefined
   readonly #home: string | undefined
+  readonly #onRenewalPersistError: ((err: unknown) => void) | undefined
   /** Last credential snapshot (diagnostics only). */
   #lastCredentials: CloudCredentials | null = null
 
@@ -165,6 +169,7 @@ export class CloudAdapter {
     this.#locale = options.locale ?? 'en'
     this.#config = options.config
     this.#home = options.home
+    this.#onRenewalPersistError = options.onRenewalPersistError
   }
 
   providerInfo(provider: string) {
@@ -384,16 +389,32 @@ export class CloudAdapter {
     }
   }
 
-  /** Renew when the advisory expiry says we are inside the refresh window. */
+  /**
+   * Renew when the advisory expiry says we are inside the refresh window.
+   *
+   * v0.9: a successful renewal is written back to the vault. Before this, only the in-memory
+   * copy was updated, so the file kept the expiry it was imported with, the console kept saying
+   * "expired" for an account that had just been renewed, and every restart began again from the
+   * stale value — which is how an account that was merely unused died for good. Failure to
+   * persist is logged and swallowed: renewal is still advisory, and a read-only state directory
+   * must not turn a working turn into an error.
+   */
   async ensureFreshCredentials(): Promise<CloudCredentials> {
     const credentials = this.#credentials()
     this.#lastCredentials = credentials
     if (!shouldRefresh(credentials)) return credentials
     try {
       const result = await this.#refresh(credentials)
-      if (result.ok && result.accessToken && result.accessToken !== credentials.accessToken) {
-        const updated = { ...credentials, accessToken: result.accessToken }
+      if (result.ok) {
+        const renewedExpiry = result.expiresInSeconds > 0 ? Math.floor(Date.now() / 1000) + result.expiresInSeconds : credentials.expiresAt
+        const updated: CloudCredentials = {
+          ...credentials,
+          accessToken: result.accessToken || credentials.accessToken,
+          expiresAt: renewedExpiry,
+          savedAt: Date.now(),
+        }
         this.#lastCredentials = updated
+        this.#persistRenewal(updated)
         return updated
       }
     } catch {
@@ -401,6 +422,23 @@ export class CloudAdapter {
       // (CLOUD-FACTS §17), so fall through and let the request decide.
     }
     return credentials
+  }
+
+  /**
+   * Write a renewal back to the vault, but only when the credential actually came from it.
+   * A live cookie-jar read has no vault row, and `updateAccountTokens` refuses unknown openids;
+   * that refusal is the normal case, not an error worth surfacing.
+   */
+  #persistRenewal(credentials: CloudCredentials): void {
+    try {
+      updateAccountTokens(
+        credentials.openid,
+        { accessToken: credentials.accessToken, expiresAt: credentials.expiresAt, savedAt: credentials.savedAt },
+        { home: this.#home, env: process.env },
+      )
+    } catch (err) {
+      this.#onRenewalPersistError?.(err)
+    }
   }
 
   async *stream(options: GenerateOptionsLike): AsyncGenerator<CloudStreamChunk> {

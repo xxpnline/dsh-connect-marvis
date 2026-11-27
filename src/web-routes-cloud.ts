@@ -13,15 +13,20 @@
 import { CODES, MarvisError } from './errors.js'
 import {
   authorizeUrl,
+  credentialsFromAccount,
   exchangeCallback,
   importLiveAccount,
   listAccounts,
+  readCloudAccounts,
   removeAccount,
   renameAccount,
   selectAccount,
+  tailOf,
+  updateAccountTokens,
   upsertAccount,
   type CloudAccountsOptions,
 } from './cloud-accounts.js'
+import { checkLogin, refreshToken, shouldRefresh } from './cloud-refresh.js'
 import { safeMessage } from './web-routes-util.js'
 
 const MAX_BODY = 16 * 1024
@@ -110,6 +115,97 @@ export interface CloudActionResult {
 }
 
 /**
+ * How one vault entry looks to the SERVER, not to the clock.
+ *
+ * `expired` in the list projection is arithmetic on `expiresAt`, and that is not the same
+ * question: on 2026-11-27 this machine held a record whose `expiresAt` was three days in the
+ * future and whose session the server had already dropped (`-101 redis: nil`). Only the
+ * server can answer "is this login alive", so the console asks it explicitly.
+ */
+export interface CloudHealthReport {
+  openid: string
+  tail: string
+  state: 'live' | 'renewed' | 'expired' | 'unknown'
+  /** Seconds the session has left, as the server reported them (0 when it did not say). */
+  expiresInSeconds: number
+  /** The server's own reason when `state` is `expired`/`unknown`. */
+  reason: string
+}
+
+/**
+ * Probe every account (or just one) and renew the ones whose lease is running out.
+ *
+ * Why renew here rather than on every chat call: renewal is per account, so an account the
+ * user has not talked to for a month is exactly the one that dies, and it dies silently while
+ * the vault still shows a future `expiresAt`. Probing from the console is a cheap, explicit
+ * "keep these logins alive" step that never touches the account currently being used.
+ */
+export async function cloudCheckPayload(
+  context: CloudRouteContext = {},
+  openid?: string,
+): Promise<{ ok: true; checked: CloudHealthReport[] }> {
+  const state = readCloudAccounts(context)
+  const targets = openid ? state.accounts.filter((item) => item.openid === openid) : state.accounts
+  if (openid && targets.length === 0) {
+    throw new MarvisError(CODES.CONFIG, { detail: `no such account: ${tailOf(openid)}` })
+  }
+  const nowMs = (context.now ?? Date.now)()
+  const nowSeconds = Math.floor(nowMs / 1000)
+  const checked: CloudHealthReport[] = []
+  for (const record of targets) {
+    const base = { openid: record.openid, tail: tailOf(record.openid) }
+    const credentials = credentialsFromAccount(record)
+    let probe
+    try {
+      probe = await checkLogin(credentials, { fetchImpl: context.fetchImpl })
+    } catch (err) {
+      checked.push({ ...base, state: 'unknown', expiresInSeconds: 0, reason: safeMessage(err) })
+      continue
+    }
+    if (!probe.ok) {
+      checked.push({ ...base, state: 'expired', expiresInSeconds: 0, reason: probe.reason })
+      continue
+    }
+    // The probe itself does not extend the lease; only a refresh does. Trust the server's clock
+    // for the expiry, but keep the record's own `savedAt`: that field is the START of the lease,
+    // and `shouldRefresh` derives the lease length from `expiresAt - savedAt`. Overwriting it
+    // with "now" collapses the lease to whatever is left and the threshold can never fire again
+    // (measured: a 30-day lease with one day left read as a one-day lease, so no renewal).
+    const observed = probe.expiresInSeconds > 0
+      ? { ...credentials, expiresAt: nowSeconds + probe.expiresInSeconds }
+      : credentials
+    if (!shouldRefresh(observed, nowSeconds)) {
+      checked.push({ ...base, state: 'live', expiresInSeconds: probe.expiresInSeconds, reason: '' })
+      continue
+    }
+    try {
+      const renewed = await refreshToken(observed, { fetchImpl: context.fetchImpl })
+      const renewedExpiry = renewed.expiresInSeconds > 0 ? nowSeconds + renewed.expiresInSeconds : observed.expiresAt
+      updateAccountTokens(
+        record.openid,
+        { accessToken: renewed.accessToken || observed.accessToken, expiresAt: renewedExpiry, savedAt: nowMs },
+        context,
+      )
+      checked.push({
+        ...base,
+        state: 'renewed',
+        expiresInSeconds: renewed.expiresInSeconds > 0 ? renewed.expiresInSeconds : probe.expiresInSeconds,
+        reason: '',
+      })
+    } catch (err) {
+      // The session is alive; only the renewal failed. Say so rather than calling it dead.
+      checked.push({
+        ...base,
+        state: 'live',
+        expiresInSeconds: probe.expiresInSeconds,
+        reason: `renewal failed: ${safeMessage(err)}`,
+      })
+    }
+  }
+  return { ok: true, checked }
+}
+
+/**
  * One POST action. Returns the payload the route envelope will send; throws `MarvisError`
  * for anything the user can fix (unknown account, spent code, empty name).
  */
@@ -122,6 +218,10 @@ export async function runCloudAction(
   if (id === 'cloud-import') {
     const imported = importLiveAccount(context)
     return { imported, ...cloudAccountsPayload(context) }
+  }
+  if (id === 'cloud-check') {
+    const openid = typeof body.openid === 'string' && body.openid.trim() ? body.openid.trim() : undefined
+    return { ...(await cloudCheckPayload(context, openid)), ...cloudAccountsPayload(context) }
   }
   if (id === 'cloud-select') {
     const openid = requireString(body, 'openid')
