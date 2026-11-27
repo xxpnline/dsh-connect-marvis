@@ -552,11 +552,18 @@ test('C18 TabBar keyboard: ArrowRight/Left/Home/End move the selection', () => {
   assert.equal(selected.at(-1), 'capabilities')
 })
 
-test('C19 the empty accounts state shows the CLI text and has no fake button', () => {
+test('C19 the empty accounts state offers the CLI text and exactly two real affordances', () => {
   const { module } = loadBundle()
   const t = module.__test
   const text = textOfFor(t)
-  const tree = render(t.AccountsTab, { text, data: { summary: { accounts: [] } }, busy: false, result: null, onAction: () => {} })
+  const calls = []
+  const tree = render(t.AccountsTab, {
+    text,
+    data: { summary: { accounts: [] } },
+    busy: false,
+    result: null,
+    onAction: (kind, ref, payload) => calls.push({ kind, ref, payload }),
+  })
   const help = findByMarker(tree, 'marvis-accounts-empty-help')
   assert.ok(help, 'the explanation block renders')
   const cmd = findByMarker(tree, 'marvis-cli-command')
@@ -566,14 +573,24 @@ test('C19 the empty accounts state shows the CLI text and has no fake button', (
   const joined = JSON.stringify(tree)
   assert.ok(joined.includes(text.notConfigured), 'notConfigured is still shown')
   assert.ok(joined.includes(text.addViaCliHint), 'the copy-to-terminal hint is shown')
-  // v0.5: the empty pool may offer exactly one real affordance (redetect).
-  // Anything else clickable here would be a fake button.
+  // v1.2: the empty pool may offer exactly two real affordances — the inline add form
+  // (it posts a one-row import) and redetect. Anything else clickable would be fake.
   const buttons = collect(tree, (node) => node.type === 'button')
-  assert.equal(buttons.length, 1)
-  assert.equal(buttons[0].props['data-dsh-ui'], 'marvis-redetect')
-  assert.equal(typeof buttons[0].props.onClick, 'function')
+  assert.equal(buttons.length, 2)
+  assert.deepEqual(
+    Array.from(buttons, (b) => b.props['data-dsh-ui']),
+    ['marvis-add-submit', 'marvis-redetect'],
+  )
+  for (const button of buttons) assert.equal(typeof button.props.onClick, 'function')
   assert.doesNotMatch(joined, /onClick/)
   assert.doesNotMatch(joined, /onSubmit/)
+
+  // The form is disabled until it names the account and carries a token.
+  const submit = findByMarker(tree, 'marvis-add-submit')
+  assert.equal(submit.props.disabled, true, 'an empty draft cannot be submitted')
+  const inputs = collect(tree, (node) => node.type === 'input')
+  assert.equal(inputs.length, 4, 'label / host / port / token')
+  for (const input of inputs) assert.equal(typeof input.props.onChange, 'function')
 })
 
 test('C20 every rendered data-dsh-ui marker is non-empty and unique per screen', () => {
@@ -929,6 +946,185 @@ test('C37 the composer dock is invisible while the selection is not a Marvis pro
   assert.equal(shouldShow(module), true, 'the cloud provider drives the same pill and dock')
   assert.equal(t.labelText({ provider: { id: 'marvis-cloud' }, model: { name: '省心组合' } }), 'Marvis · 省心组合')
   t.resetSelection()
+})
+
+test('C38 the diagnostics tab renders the server\'s health checks with a per-level badge', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  const text = textOfFor(t)
+  const data = {
+    summary: { connection: { state: 'ready' } },
+    diagnostics: {
+      generatedAt: '2026-11-28T00:00:00.000Z',
+      report: {
+        gateway: { host: '127.0.0.1', port: 10123, reachable: false, agentReady: false, authSource: 'file', maskedToken: 'abcd****(8)' },
+        version: '1.2.0',
+        stateDir: 'C:/state',
+        models: [],
+        limiter: { enabled: true, minIntervalMs: 100, maxConcurrent: 1 },
+        budget: { enabled: true, dailyTokens: 1000, usedTokens: 10 },
+        errors: [],
+      },
+      summary: { ok: 7, warn: 2, fail: 1 },
+      checks: [
+        { id: 'gateway.reachable', label: '网关可达', labelEn: 'gateway reachable', level: 'fail', detail: 'connect ECONNREFUSED' },
+        { id: 'wallet.fresh', label: '钱包新鲜', labelEn: 'wallet fresh', level: 'ok', detail: '2 min ago' },
+        { id: 'state.dir', label: '状态目录', labelEn: 'state dir', level: 'warn', detail: 'missing' },
+      ],
+    },
+  }
+  const tree = render(t.DiagnosticsTab, { text, data })
+  const checks = findByMarker(tree, 'marvis-checks')
+  assert.ok(checks, 'the checks block renders')
+  const summary = findByMarker(tree, 'marvis-checks-summary')
+  const summaryText = JSON.stringify(summary)
+  assert.match(summaryText, /7/, 'ok count comes from the server summary')
+  assert.match(summaryText, /2/)
+  assert.match(summaryText, /1/)
+
+  const fail = findByMarker(tree, 'marvis-check-gateway.reachable')
+  assert.ok(fail, 'a check marker is derived from its id')
+  assert.equal(fail.props['data-level'], 'fail')
+  assert.match(fail.props.className, /dcm-check-fail/)
+  assert.match(JSON.stringify(fail), /connect ECONNREFUSED/, 'the detail survives to the screen')
+  assert.match(JSON.stringify(fail), /网关可达/, 'zh label wins in zh')
+
+  const warn = findByMarker(tree, 'marvis-check-state.dir')
+  assert.equal(warn.props['data-level'], 'warn')
+  const ok = findByMarker(tree, 'marvis-check-wallet.fresh')
+  assert.equal(ok.props['data-level'], 'ok')
+  assert.match(JSON.stringify(ok), /wallet fresh|钱包新鲜/)
+
+  // Markers stay legal: no whitespace, no undefined.
+  for (const ui of markers(tree, 'marvis-check-')) assert.doesNotMatch(ui, /\s|undefined/)
+
+  // A payload without checks (older gateway) degrades to the plain report.
+  const bare = render(t.DiagnosticsTab, { text, data: { ...data, diagnostics: { report: data.diagnostics.report } } })
+  assert.equal(findByMarker(bare, 'marvis-checks'), null, 'no invented checks')
+  assert.ok(findByMarker(bare, 'marvis-diag-connection'), 'the report still renders')
+})
+
+test('C39 the capabilities tab lists every action with its tier, risk and sentence', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  const text = textOfFor(t)
+  const data = {
+    capabilities: {
+      gateway: {
+        actions: 2,
+        lanes: [
+          {
+            lane: 'chat',
+            tier: 'verified',
+            actions: ['agent.run', 'agent.cancel'],
+            rows: [
+              { action: 'agent.run', lane: 'chat', tier: 'verified', risk: 'write', summary: '发起一次对话', summaryEn: 'Run one turn' },
+              { action: 'agent.cancel', lane: 'chat', tier: 'observed', risk: 'control', summary: '中断当前对话', summaryEn: 'Cancel the turn' },
+            ],
+            note: 'chat lane',
+            count: 2,
+            tiers: { verified: 1, observed: 1 },
+            byRisk: { read: 0, write: 1, control: 1 },
+          },
+        ],
+      },
+      absent: [{ id: 'checkin', note: 'not supported' }],
+    },
+  }
+  const tree = render(t.CapabilitiesTab, { text, data })
+  const table = findByMarker(tree, 'marvis-actions-chat')
+  assert.ok(table, 'the per-lane action table renders')
+  const run = findByMarker(tree, 'marvis-action-agent.run')
+  assert.ok(run, 'one row per action')
+  const runText = JSON.stringify(run)
+  assert.match(runText, /发起一次对话/, 'the zh sentence is used in zh')
+  assert.match(runText, /dcm-risk-write/, 'risk gets its own class')
+  assert.match(runText, new RegExp(text.coverageVerified), 'tier is spelled out')
+  const cancel = findByMarker(tree, 'marvis-action-agent.cancel')
+  assert.match(JSON.stringify(cancel), /dcm-risk-control/)
+
+  // No rows -> no table, but the chip strip still renders (older payload shape).
+  const bare = render(t.CapabilitiesTab, {
+    text,
+    data: { capabilities: { gateway: { actions: 1, lanes: [{ lane: 'chat', actions: ['agent.run'], note: 'n' }] }, absent: [] } },
+  })
+  assert.equal(findByMarker(bare, 'marvis-actions-chat'), null)
+  assert.ok(findByMarker(bare, 'marvis-lane-chat'), 'the lane section is still there')
+  assert.match(JSON.stringify(bare), /agent\.run/, 'the chip still names the action')
+})
+
+test('C40 the pool renders as a table and the add form posts a one-row import', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  const text = textOfFor(t)
+  const calls = []
+  const accounts = [
+    { id: 'a1', label: 'Main', active: true, host: '127.0.0.1', port: 10123, lastOkAt: '2026-11-23T10:00:00.000Z', tokenMasked: 'abcd****(8)', wallet: { avail: 500, total: 1000 } },
+    { id: 'a2', label: 'Alt', active: false, benched: true, lastError: { code: 'MARVIS_AUTH', message: 'token rejected' } },
+  ]
+  const tree = render(t.AccountsTab, {
+    text,
+    busy: false,
+    result: null,
+    onAction: (kind, ref, payload) => calls.push({ kind, ref, payload }),
+    data: { summary: { accounts }, activity: { items: [] } },
+  })
+  const table = findByMarker(tree, 'marvis-account-table')
+  assert.ok(table, 'the pool is a real table now')
+  assert.ok(findByMarker(tree, 'marvis-account-a1'), 'one row per account')
+  assert.ok(findByMarker(tree, 'marvis-pick-a2'), 'the pick checkbox stays addressable')
+  assert.ok(findByMarker(tree, 'marvis-account-error-a2'), 'a failing account shows its reason on its own row')
+  assert.ok(findByMarker(tree, 'marvis-bar-wallet-a1'), 'the wallet bar is still rendered')
+  assert.ok(findByMarker(tree, 'marvis-add-form'), 'the inline add form is available with a live pool')
+
+  // Every clickable element still carries a marker (the acceptance script depends on it).
+  for (const node of collect(tree, (n) => n.type === 'button' || (n.props && typeof n.props.onClick === 'function'))) {
+    assert.equal(typeof node.props['data-dsh-ui'], 'string')
+  }
+
+  // Helpers: the draft becomes exactly the one-row import document.
+  // Cross-realm objects: compare through JSON, the vm context gives them another prototype.
+  const same = (actual, expected) => assert.equal(JSON.stringify(actual), JSON.stringify(expected))
+  same(t.addAccountPayload({ label: ' New ', token: ' tk ', port: '10124' }), {
+    accounts: [{ label: 'New', host: '127.0.0.1', port: 10124, token: 'tk' }],
+  })
+  assert.equal(t.addAccountPayload({ label: 'x', token: 'y', port: 'nope' }).accounts[0].port, t.DEFAULT_GATEWAY_PORT)
+  assert.equal(t.draftReady({ label: 'x' }), false, 'a label without a token is not submittable')
+  assert.equal(t.draftReady({ token: 'y' }), false, 'a token without a label is not submittable')
+  assert.equal(t.draftReady({ label: 'x', token: 'y' }), true)
+
+  // Submitting calls the existing import action — no nineteenth route.
+  const form = t.AddAccountForm({ text, form: { label: 'Third', port: '10125', token: 'zzz' }, setField: () => {}, busy: false, act: (kind, ref, payload) => calls.push({ kind, ref, payload }) })
+  const submit = findByMarker(expand(form), 'marvis-add-submit')
+  assert.equal(submit.props.disabled, false)
+  submit.props.onClick()
+  assert.equal(calls.at(-1).kind, 'import')
+  assert.equal(calls.at(-1).payload.mode, 'merge')
+  same(calls.at(-1).payload.payload.accounts, [{ label: 'Third', host: '127.0.0.1', port: 10125, token: 'zzz' }])
+})
+
+test('C41 copy covers what the pool renders and the trend reads oldest-first', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  const text = textOfFor(t)
+
+  // The active badge once rendered an empty pill because `active` was never in the copy table.
+  assert.equal(typeof text.active, 'string', 'the active state has a word')
+  assert.ok(text.active.trim().length > 0, 'and the word is not blank')
+  const tree = render(t.AccountsTab, {
+    text,
+    busy: false,
+    result: null,
+    onAction: () => {},
+    data: { summary: { accounts: [{ id: 'a1', label: 'Main', active: true }] }, activity: { items: [] } },
+  })
+  assert.ok(JSON.stringify(tree).includes(text.active), 'the row says it instead of painting a bare dot')
+
+  // /usage-days arrives newest-first; the chart has to read it oldest-first.
+  const days = t.usageDays({ items: [{ date: '2026-11-27', total: 3 }, { date: '2026-11-25', total: 1 }, { date: '2026-11-26', total: 2 }] })
+  // Cross realm again: the helper builds its rows inside the vm context.
+  assert.equal(JSON.stringify(days.map((row) => row.date)), JSON.stringify(['2026-11-25', '2026-11-26', '2026-11-27']))
+  assert.equal(JSON.stringify(days.map((row) => row.total)), JSON.stringify([1, 2, 3]))
 })
 
 function shouldShow(module) {

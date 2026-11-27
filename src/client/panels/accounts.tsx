@@ -1,13 +1,10 @@
 import * as React from 'react'
 import { ActionResult } from '../ui.js'
-import { ProgressBar } from '../charts.js'
-import { relativeTime } from '../format.js'
-import { ActivityRows, renderAccountsBody } from './accounts-parts.js'
+import { ActivityRows, AccountTable, AddAccountForm, renderAccountsBody, type AccountDraft } from './accounts-parts.js'
 
 type Text = Record<string, string>
 type ActionFn = (kind: string, ref: string | null, payload?: Record<string, unknown>) => void
 
-interface WalletLike { avail?: unknown; total?: unknown }
 interface Account {
   id: string
   label?: string
@@ -18,7 +15,7 @@ interface Account {
   lastOkAt?: unknown
   tokenMasked?: string
   lastError?: { code?: string; message?: string }
-  wallet?: WalletLike
+  wallet?: { avail?: unknown; total?: unknown }
 }
 interface ActivityItem {
   at?: unknown
@@ -75,6 +72,9 @@ export function AccountsTab(props: AccountsTabProps): React.ReactElement {
   var modePair = React.useState('merge')
   var importMode = modePair[0] || 'merge'
   var setImportMode = modePair[1]
+  var draftPair = React.useState<AccountDraft>({})
+  var draft = draftPair[0] || {}
+  var setDraft = draftPair[1]
   var fileRef = React.useRef<HTMLInputElement | null>(null)
 
   var ids = accounts.map(function (account) { return account.id })
@@ -91,6 +91,12 @@ export function AccountsTab(props: AccountsTabProps): React.ReactElement {
     setSelected(next)
   }
   var selectNone = function () { setSelected({}) }
+  var setField = function (field: string, value: string) {
+    var next = Object.assign({}, draft)
+    next[field] = value
+    setDraft(next)
+  }
+  var addForm = AddAccountForm({ text: text, form: draft, setField: setField, busy: busy, act: act, compact: accounts.length > 0 })
 
   if (!accounts.length) {
     return React.createElement(
@@ -101,6 +107,7 @@ export function AccountsTab(props: AccountsTabProps): React.ReactElement {
       React.createElement(
         'div',
         { className: 'dcm-item', 'data-dsh-ui': 'marvis-accounts-empty-help' },
+        addForm,
         React.createElement('p', { className: 'dcm-muted' }, text.addViaCliHint),
         React.createElement('pre', { className: 'dcm-cmd', 'data-dsh-ui': 'marvis-cli-command' }, text.addViaCli),
       ),
@@ -122,85 +129,7 @@ export function AccountsTab(props: AccountsTabProps): React.ReactElement {
     )
   }
 
-  var rows = accounts.map(function (account) {
-    var lastOk = relativeTime(account.lastOkAt, text, now)
-    var walletBar = account.wallet && Number(account.wallet.total) > 0
-      ? React.createElement(ProgressBar, {
-          ui: 'marvis-bar-wallet-' + account.id,
-          label: text.walletBar,
-          value: (Number(account.wallet.avail) / Number(account.wallet.total)) * 100,
-          forceError: false,
-        })
-      : null
-    var buttons: React.ReactElement[] = []
-    if (!account.active) {
-      buttons.push(React.createElement('button', {
-        key: 'use',
-        type: 'button',
-        className: 'dcm-button',
-        disabled: busy,
-        onClick: function () { act('use', account.id) },
-        'data-dsh-ui': 'marvis-use-' + account.id,
-      }, text.use))
-    }
-    buttons.push(React.createElement('button', {
-      key: 'test',
-      type: 'button',
-      className: 'dcm-button',
-      disabled: busy,
-      onClick: function () { act('test', account.id) },
-      'data-dsh-ui': 'marvis-test-' + account.id,
-    }, text.test))
-    buttons.push(React.createElement('button', {
-      key: 'refresh',
-      type: 'button',
-      className: 'dcm-button',
-      disabled: busy,
-      onClick: function () { act('refresh', account.id) },
-      'data-dsh-ui': 'marvis-refresh-account-' + account.id,
-    }, text.refreshOne))
-    buttons.push(React.createElement('button', {
-      key: 'remove',
-      type: 'button',
-      className: 'dcm-button dcm-danger',
-      disabled: busy,
-      onClick: function () { act('remove', account.id) },
-      'data-dsh-ui': 'marvis-remove-' + account.id,
-    }, text.remove))
-    return React.createElement(
-      'li',
-      {
-        key: account.id,
-        className: 'dcm-item',
-        'data-dsh-ui': 'marvis-account-' + account.id,
-        'data-active': account.active ? '1' : '0',
-        'data-selected': selected[account.id] === true ? '1' : '0',
-      },
-      React.createElement(
-        'div',
-        { className: 'dcm-row' },
-        React.createElement('input', {
-          type: 'checkbox',
-          checked: selected[account.id] === true,
-          disabled: busy,
-          onChange: function (event: React.ChangeEvent<HTMLInputElement>) { toggle(account.id, event.target.checked) },
-          'aria-label': account.label,
-          'data-dsh-ui': 'marvis-pick-' + account.id,
-        }),
-        React.createElement('strong', null, account.label),
-        account.active ? React.createElement('span', { className: 'dcm-badge' }, text.active) : null,
-        account.benched ? React.createElement('span', { className: 'dcm-badge dcm-danger' }, text.benched) : null,
-        React.createElement('span', { className: 'dcm-muted' }, (account.host || '127.0.0.1') + (account.port ? ':' + account.port : '') + ' · ' + text.lastOkAt + ': ' + lastOk),
-        React.createElement('span', { className: 'dcm-badge' }, account.tokenMasked || ''),
-      ),
-      account.lastError
-        ? React.createElement('p', { className: 'dcm-muted dcm-danger' }, text.lastError + ': ' + (account.lastError.code || '') + (account.lastError.message ? ' · ' + account.lastError.message : ''))
-        : null,
-      walletBar,
-      React.createElement('div', { className: 'dcm-actions' }, buttons),
-    )
-  })
-
+  var table = AccountTable({ text: text, accounts: accounts, selected: selected, busy: busy, act: act, toggle: toggle, now: now })
   var activityRows = ActivityRows({ activity: activity })
   return renderAccountsBody({
     text: text,
@@ -211,12 +140,13 @@ export function AccountsTab(props: AccountsTabProps): React.ReactElement {
     total: accounts.length,
     selectAll: selectAll,
     selectNone: selectNone,
-    rows: rows,
+    table: table,
     policy: policy,
     pool: pool,
     importMode: importMode,
     setImportMode: setImportMode,
     fileRef: fileRef,
     activityRows: activityRows,
+    addForm: addForm,
   })
 }

@@ -268,3 +268,48 @@ UI_BROWSER_PASS 7/7
 端到端验证（隔离状态目录）：池里放一个坏 token 账号并设为活动 → 真跑 headless → 健康检查 401 →
 自动切到好账号 → 正常回答，坏账号 `benchedUntil = now + 30 分钟`、`lastError.code = MARVIS_AUTH`，
 活动记录出现上面那行 `switch`。
+
+## 12. v1.2 面板升级：把服务端已经算好的东西显示出来
+
+v1.1 之前有三块数据服务端一直在算、客户端一直没渲染。v1.2 把它们接上，并且**没有新增任何路由**
+（仍然 29 条、18 个写动作）——「手动加账号」走的也是现成的 `POST /marvis/accounts-import`，
+一行 `accounts` 数组就是一条新账号。
+
+| 面板 | 之前 | 现在 | UI 标记 |
+| --- | --- | --- | --- |
+| 诊断 | 只显示 `report` 的五个分节，`checks`/`summary` 整块丢弃 | 顶部「体检结果」：`N 正常 · N 提醒 · N 异常` 徽标 + 每项一行（圆点按 level 着色、右侧 detail） | `marvis-diag-checks` / `marvis-checks` / `marvis-checks-summary` / `marvis-check-<id>`（`data-level=ok\|warn\|fail`） |
+| 能力 | 只有每组一串 action chip，`rows[].summary`/`risk` 未用 | 每组一张 action 表（等级 / 风险 / 一句话用途）；组里没有 `rows` 时退回 chip 串，不重复两遍 | `marvis-actions-<lane>` / `marvis-action-<action>` |
+| 账号池 | `ul` 列表，字段按行堆叠 | 五列表格（选择 / 账号 / 状态 / 接入点（含钱包条）/ 操作），失败账号单独一行红字 | `marvis-account-table` / `marvis-account-error-<id>` |
+| 加账号 | 只能复制 CLI 命令自己去终端跑 | 池内联表单（名称 / 主机 / 端口 / token），提交即 merge 导入一行 | `marvis-add-form` / `marvis-add-label\|host\|port\|token` / `marvis-add-submit` |
+
+四条实现约束，都是踩过的坑：
+
+1. **`checks` 必须能在缺失时降级**。旧 gateway 的 payload 只有 `report`，`checks` 不在就整块不渲染，
+   `marvis-diag-connection` 等五个老分节一个字都不许少（C20 的 rich fixture 就是这种老形状）。
+2. **marker 由 `id` 派生，必须过清洗**。`checkMarker()` 把 `[^A-Za-z0-9._:-]` 换成 `-`，
+   否则 `gw:reachable` 这类 id 会带出空白，违反「每屏 `data-dsh-ui` 无空白」的断言。
+3. **表单不能让空态变成"只有假按钮"**。C19 原本断言空池屏只有一个按钮；现在空态有
+   `marvis-add-submit`（空草稿时 `disabled`）与 `marvis-redetect` 两个，断言改成「恰好两个、顺序固定、
+   都有 `onClick` 函数、渲染树里不出现 `onClick`/`onSubmit` 字面」。
+4. **vm 里跨 realm**。`tests/client.test.mjs` 在 `node:vm` 沙箱里跑客户端 bundle，沙箱创建的对象
+   原型不同，`assert.deepEqual` 会报「结构相同但不是同一引用」——比较对象一律走
+   `JSON.stringify`。
+
+表格样式是新增的通用类（`.dcm-table` / `.dcm-td-*` / `.dcm-caption` / `.dcm-sr` / `.dcm-badge-on`），
+风险色是 `.dcm-risk-read|write|control`，体检圆点是 `.dcm-check-ok|warn|fail`，表单是
+`.dcm-add` / `.dcm-add-grid` / `.dcm-field`。全部走 `--dsw-alias-*` 主题变量，暗色/白底都不用另写一套。
+
+## 13. v1.2 真机复核后的四处修补
+
+v1.2 装到桌面后逐屏截图复核，又抓出四个「测试没覆盖到、但用户一眼能看到」的问题，都在这一版修掉：
+
+| 现象 | 根因 | 修法 |
+| --- | --- | --- |
+| 账号表「状态」列是个**空的绿方块** | 面板读 `text.active`，但 `active` 这个键从 v1.1 起就没进过文案表（`copy-zh/en.ts` 与 `locale/*.json` 都没有），于是 `.dcm-badge-on` 有底色没字 | 补 `active: "使用中" / "in use"`；`copyKeys()` 与 locale 的逐键比对本来就能抓，只是当时没人渲染到这一格 |
+| 概览「用量趋势」x 轴**从新到旧** | `/marvis/usage-days` 返回的是 newest-first（服务端 `src/usage.ts` 明确倒序），`usageDays()` 原样透传 | `format.ts` 的 `usageDays()` 出口按日期升序排一次，图表、测试、以后别的面板都一致；不动服务端排序 |
+| 能力表「等级」徽标在窄列里折成「仅观\n测」 | `.dcm-badge` 没有 `white-space` | 给 `.dcm-badge` 加 `white-space:nowrap` |
+| 账号表「操作」四个按钮挤成两行、「最近成功: null」 | `.dcm-td-ops .dcm-actions` 会换行；`relativeTime()` 无有效时间戳时返回 `null`，被字符串拼进文案 | 操作列 `flex-wrap:nowrap` + 账号列 `min-width`，`relativeTime(...) || '—'` |
+
+回归测试是 **C41**：断言 `text.active` 是非空字符串且真的出现在账号行里、`usageDays()` 对倒序输入返回升序。
+教训写在这里——**「服务端算了但没人渲染」和「渲染了但键不存在」是同一类缺口**：前者靠对照 payload 键名
+发现，后者靠逐屏截图发现，两者都要有。
