@@ -282,3 +282,22 @@ test('K-ACC16 a renewed vault still projects no token material', () => {
     box.dispose()
   }
 })
+
+test('K-ACC17 a URI-encoded nickname reads back as a name, not as percent escapes', () => {
+  const box = sandbox()
+  try {
+    // The Marvis cookie jar stores `nickname` URI-encoded, and the first capture script copied
+    // that string into the vault verbatim. Rendering it raw is what put "%E5%BE%BD…" in the
+    // console, so reading the vault decodes once and leaves an already-plain label alone.
+    upsertAccount(record('openid-eeee', { label: '%E5%BE%BD%E6%98%8C%E4%BC%9A%20%E5%B0%8F%E4%B8%87' }), box)
+    upsertAccount(record('openid-ffff', { label: 'NORMAN（尾号 6874）…olkMt8' }), box)
+    const listed = listAccounts(box).accounts
+    assert.equal(listed.find((a) => a.openid === 'openid-eeee').label, '示例 用户')
+    assert.equal(listed.find((a) => a.openid === 'openid-ffff').label, 'NORMAN（尾号 6874）…olkMt8')
+    // A broken escape is kept verbatim rather than throwing or emptying the name.
+    upsertAccount(record('openid-gggg', { label: '%' }), box)
+    assert.equal(listAccounts(box).accounts.find((a) => a.openid === 'openid-gggg').label, '%')
+  } finally {
+    box.dispose()
+  }
+})
