@@ -31,7 +31,7 @@
 | C1 | **Marvis 客户端全关时对话** | ✅ 已验证（打包产物；headless 在 `8b91c82`，served app 在 `42bdfd7`） | `cloud-final-v17-live.txt`：`PRECONDITION_OK marvis=0 host=0 listen10123=0`、隔离 profile 装 tarball、两轮输出 `云通` / `42`、exit 0、卸载后 desktop `package.json` 哈希不变；served app 的两轮真对话在 `v19-web-chat/`。最早那条 recon spike 证据保留在 `recon-cloud-plugin/P1D-P2-LIVE.md`，但不再是这条主张的唯一依据 |
 | C2 | 凭据离线读取（不需 CDP / UAC） | ✅ 已验证（产品模块） | `v17-product-probe.txt`：直接调 `lib/cloud-credentials.js`，`CREDENTIALS_OK fields=10`（`accessToken,cookieDb,expiresAt,guid,loginType,nickname,openid,qimei36,refreshToken,source`），Marvis 零进程。**cookie 库 12 行明文 → 产品读取面 10 个字段**（其中 3 个是元数据），两个数字不是矛盾，是两个口径 |
 | C3 | uskey 票据现算 | ✅ 已验证（产品模块） | `v17-product-probe.txt`：`USKEY_LEN=504`、`USKEY_IN_BAND=yes`、`TICKET_IDS_OK=yes`、`ADDON_VERSION=1.60.3200.327`，由 `lib/cloud-beacon.js` 在 Marvis 零进程下算出；`beacon_napi.node` 是纯 N-API（41 个 `napi_*`、0 个 `v8::`）。DSH 运行时下同样实测 524 字节 |
-| C4 | 推理链与正文分离 | ✅ 已验证 | `delta.reasoning_content` → `reasoning-delta`、`delta.content` → `text-delta`；spike 实测 `reasoning_len=1405` |
+| C4 | 推理链与正文分离 | ✅ 已验证 | `delta.reasoning_content` → `reasoning-delta`、`delta.content` → `text-delta`；recon spike 时实测 `reasoning_len=1405`（该 spike 的原始输出未留存，无法重测；本轮真机证据只证明正文与推理链被分成两类增量，见 `v19-web-chat/`） |
 | C5 | tool_calls 标准形状 | ✅ 已验证 | `tools` + `tool_choice` 强制 → `finish_reason="tool_calls"`、标准 OpenAI `tool_calls[]`；`tests/cloud-adapter.test.mjs` C-ADP15/16 |
 | C6 | 视觉输入 | ✅ 已验证（上游）/ ⚠️ 未验证（插件端到端） | 上游：base64 PNG data URL → 200 正确描述颜色。插件端到端见 §4 |
 | C7 | token 用量归一 | ✅ 已验证 | `prompt_tokens - cached_tokens = inputTokens`；`tests/cloud-client.test.mjs` C-CLI 组（274−256=18） |
