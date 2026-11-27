@@ -98,13 +98,13 @@ test('C01 bundle id is the package name; inject=[slots]; apply exported', () => 
   assert.equal(typeof module.apply, 'function')
 })
 
-test('C02 apply registers settings slots plus the U3 composer slots', () => {
+test('C02 apply registers settings slots plus the composer slots', () => {
   const { module } = loadBundle()
   const { ctx, specs } = fakeCtx()
   module.apply(ctx)
   assert.deepEqual(
     specs.map((spec) => spec.name).sort(),
-    ['conversation.input.model.label', 'conversation.input.right', 'settings.section', 'settings.section.icon'],
+    ['conversation.composer.dock', 'conversation.input.model.label', 'conversation.input.model.options', 'conversation.input.right', 'settings.section', 'settings.section.icon'],
   )
 })
 
@@ -151,9 +151,9 @@ test('C06 dispose removes style node and calls every slot disposer', () => {
   assert.equal(styleNodes.length, 1)
   assert.equal(typeof ctx.__cleanup, 'function')
   ctx.__cleanup()
-  assert.equal(disposeCalls.length, 4)
+  assert.equal(disposeCalls.length, 6)
   ctx.__cleanup() // idempotent
-  assert.equal(disposeCalls.length, 4)
+  assert.equal(disposeCalls.length, 6)
 })
 
 test('C07 labelText: marvis brand+model name, other providers keep host model name (never null)', () => {
@@ -846,3 +846,91 @@ test('C32 without a pool payload the section still renders defaults, not undefin
   const label = [].concat(master.children).join('')
   assert.doesNotMatch(label, /undefined/)
 })
+
+test('C33 readAccounts trusts only the masked vault projection and drops junk rows', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  const rows = t.readAccounts({
+    accounts: [
+      { openid: 'o-1', label: 'One', tail: 'o-1', loginType: 'WX', expiresAt: 1800000000, savedAt: 1795000000000, expired: false, hasRefresh: true, active: true, accessToken: 'leak' },
+      { openid: 42, label: null },
+      null,
+      'nope',
+    ],
+  })
+  assert.equal(rows.length, 2)
+  assert.equal(rows[0].openid, 'o-1')
+  assert.equal(rows[0].active, true)
+  assert.equal(rows[0].hasRefresh, true)
+  assert.equal(rows[0].expiresAt, 1800000000)
+  // a token field in the payload must never survive into the view model
+  assert.equal(Object.keys(rows[0]).includes('accessToken'), false)
+  assert.equal(rows[1].openid, '42')
+  assert.equal(rows[1].label, '')
+  assert.equal(rows[1].active, false)
+  assert.deepEqual(Array.from(t.readAccounts({ accounts: 'x' })), [])
+  assert.deepEqual(Array.from(t.readAccounts(null)), [])
+})
+
+test('C34 readHealth keys verdicts by openid and keeps the reason verbatim', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  const health = t.readHealth({ checked: [{ openid: 'a', state: 'expired', reason: 'redis: nil' }, { openid: 'b', state: 'live' }, { state: 'live' }] })
+  assert.deepEqual(Object.keys(health).sort(), ['a', 'b'])
+  assert.equal(health.a.state, 'expired')
+  assert.equal(health.a.reason, 'redis: nil')
+  assert.equal(health.b.reason, '')
+  assert.deepEqual(Object.keys(t.readHealth({})), [])
+})
+
+test('C35 healthLine counts verdicts and never invents a number before a check', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  const text = textOfFor(t)
+  const accounts = [
+    { openid: 'a', label: 'A', tail: 'a', loginType: 'QC', expiresAt: 0, savedAt: 0, expired: false, hasRefresh: false, active: true },
+    { openid: 'b', label: 'B', tail: 'b', loginType: 'QC', expiresAt: 0, savedAt: 0, expired: false, hasRefresh: false, active: false },
+  ]
+  assert.equal(t.healthLine([], {}, text), text.dockEmpty)
+  assert.equal(t.healthLine(accounts, {}, text), '2 ' + text.dockAccounts)
+  const checked = { a: { state: 'renewed', reason: '' }, b: { state: 'expired', reason: 'redis: nil' } }
+  const line = t.healthLine(accounts, checked, text)
+  assert.ok(line.includes('1 ' + text.dockAlive), 'one live account is counted')
+  assert.ok(line.includes('1 ' + text.dockDead), 'one dead account is counted')
+  assert.equal(t.badgeText(accounts[0], checked.a, text), text.dockAlive)
+  assert.ok(t.badgeText(accounts[1], checked.b, text).includes('redis: nil'))
+  assert.equal(t.badgeText(accounts[0], undefined, text), text.cloudActive)
+  assert.equal(t.badgeText(accounts[1], undefined, text), text.dockUnchecked)
+})
+
+test('C36 the composer dock table renders the empty state and its own check button', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  const text = textOfFor(t)
+  const tree = render(t.MailboxBody, { text })
+  assert.ok(findByMarker(tree, 'marvis-mail'), 'the body wrapper is present')
+  const empty = findByMarker(tree, 'marvis-mail-empty')
+  assert.ok(empty, 'an empty vault says so instead of rendering a header-only table')
+  assert.equal([].concat(empty.children).join(''), text.dockEmpty)
+  const check = findByMarker(tree, 'marvis-mail-check')
+  assert.ok(check, 'the check button exists')
+  assert.equal(typeof check.props.onClick, 'function')
+  assert.ok(findByMarker(tree, 'marvis-mail-foot'), 'the last-checked footer is present')
+})
+
+test('C37 the composer dock is invisible while the selection is not a Marvis provider', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  t.resetSelection()
+  assert.equal(shouldShow(module), false)
+  t.recordModelSelection({ provider: { id: 'deepseek' }, model: { name: 'DeepSeek' }, selected: true })
+  assert.equal(shouldShow(module), false)
+  t.recordModelSelection({ provider: { id: 'marvis-cloud' }, model: { name: '省心组合' }, selected: true })
+  assert.equal(shouldShow(module), true, 'the cloud provider drives the same pill and dock')
+  assert.equal(t.labelText({ provider: { id: 'marvis-cloud' }, model: { name: '省心组合' } }), 'Marvis · 省心组合')
+  t.resetSelection()
+})
+
+function shouldShow(module) {
+  return module.__test.shouldShowPill()
+}

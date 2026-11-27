@@ -96,9 +96,16 @@ export function activeSelection(): string | null {
   return activeProviderId
 }
 
+/** Both cloud and local providers are ours: the capsule and the dock belong to either. */
+export const MARVIS_PROVIDERS = ['marvis', 'marvis-cloud']
+
+export function isMarvisProvider(id: string | null | undefined): boolean {
+  return typeof id === 'string' && MARVIS_PROVIDERS.indexOf(id) >= 0
+}
+
 /** Capsule visibility: only when the conversation's selected provider is marvis. */
 export function shouldShowPill(): boolean {
-  return activeProviderId === 'marvis'
+  return isMarvisProvider(activeProviderId)
 }
 
 export function providerIdOf(props?: ModelLabelProps | null): string | null {
@@ -116,19 +123,19 @@ export function providerIdOf(props?: ModelLabelProps | null): string | null {
  */
 export function labelText(props?: ModelLabelProps | null): string {
   const model = props && props.model && isRecord(props.model) ? props.model : null
-  if (providerIdOf(props) !== 'marvis') return model && model.name ? String(model.name) : ''
+  if (!isMarvisProvider(providerIdOf(props))) return model && model.name ? String(model.name) : ''
   // Marvis has no reasoning-effort setting, so the replacement cell shows brand + real name.
   return model && model.name ? 'Marvis · ' + String(model.name) : 'Marvis'
 }
 
 export function modelCardHint(selection: unknown, text: TextLike): string {
   if (!selection || !isRecord(selection) || !selection.provider) return '—'
-  if (selection.provider === 'marvis' && !selection.reasoningEffort) return text.effortMissing
+  if (isMarvisProvider(String(selection.provider)) && !selection.reasoningEffort) return text.effortMissing
   return selection.reasoningEffort ? String(selection.reasoningEffort) : String(selection.provider)
 }
 
 export function modelLabelTitle(props?: ModelLabelProps | null): string | null {
-  return providerIdOf(props) === 'marvis' ? copy().effortUnavailable : null
+  return isMarvisProvider(providerIdOf(props)) ? copy().effortUnavailable : null
 }
 
 /** __test reset (lib/client.js:1963-1968). */

@@ -22,6 +22,10 @@
 import { accessSync, constants as fsConstants, existsSync, statSync } from 'node:fs'
 
 import { DEFAULT_MAX_TOKENS, CONTEXT_WINDOW, DEFAULT_MODEL_ID, listModels } from './models.js'
+import { CLOUD_MODELS, CLOUD_DEFAULT_MODEL_ID } from './cloud-models.js'
+// Same value as `CLOUD_PROVIDER_ID` in cloud-adapter.js, spelled here so this read-only
+// console module does not pull the adapter (and its beacon addon loader) into the boot path.
+const CLOUD_PROVIDER = 'marvis-cloud'
 import { doctorReport } from './bin.js'
 import { readBudget } from './budget.js'
 import { AccountStore } from './accounts.js'
@@ -99,6 +103,23 @@ export function modelsPayload(o: ConsoleContext) {
     // so nobody reads a round number as a vendor-declared limit.
     contextNote: 'guard value, not a measured window',
     models,
+    // The cloud path is a second catalogue, not a view of the first: its ids are the
+    // endpoint's client slots and its windows come from the measurement table. The console
+    // shows it beside the local model so a user can see what `marvis-cloud` will accept.
+    cloud: {
+      provider: CLOUD_PROVIDER,
+      defaultModel: CLOUD_DEFAULT_MODEL_ID,
+      models: CLOUD_MODELS.map((model) => ({
+        id: model.id,
+        name: model.name,
+        description: model.description,
+        default: model.id === CLOUD_DEFAULT_MODEL_ID,
+        contextWindow: model.contextWindow,
+        maxTokens: model.maxTokens,
+        vision: model.vision,
+        routedTo: model.routedTo,
+      })),
+    },
   }
 }
 
