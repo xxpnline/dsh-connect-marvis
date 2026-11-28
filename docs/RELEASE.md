@@ -41,7 +41,7 @@ RELEASE_OK 8
 | 1 | `manifest-version` | `package.json.version` === `node lib/bin.js version` 输出里的版本 | 有人只改了一处版本号；`bin.js` 用 `createRequire` 读 manifest，正常不会漂移，此项防的是打包/替换后的错位 |
 | 2 | `manifest-files` | `files` 恰为 `["lib","locale","cordis.patch.yml","docs","README.md"]`（顺序也比） | 白名单被误改，或该进包的文件被漏掉 |
 | 3 | `client-wiring` | `exports["./client"] === "./lib/client.js"`、`dsh.client.platform === "web"`、`inject` 同时含两个宿主 UI 插件 | web profile 加载不到客户端或设置页不出现 |
-| 4 | `locale-parity` | `locale/zh.json` 与 `locale/en.json` 键集合逐键一致（当前 258 键） | 加文案只加了一边；`client.js` 内联字典由 C05 与这两个文件比对 |
+| 4 | `locale-parity` | `locale/zh.json` 与 `locale/en.json` 键集合逐键一致（当前 254 键） | 加文案只加了一边；`client.js` 内联字典由 C05 与这两个文件比对 |
 | 5 | `tree-hygiene` | 插件树内没有 `artifacts/`、`node_modules/`、`*.bak`、`*.orig`、`*.tmp`、`*.log` | 调试产物/备份会混进 `npm pack` |
 | 6 | `docs-reference-coverage` | `docs/*.md` 每个文件都被 `README.md` 或其它 docs 引用 | 只 `WARN` 并列出文件名，不当失败；README 的文档索引由文档任务维护 |
 | 7 | `test-file-count` | `lib/*.test.mjs` 数量 ≥ 18，并打印实际值（写本文时 22） | 测试面在重构中被静默删掉 |

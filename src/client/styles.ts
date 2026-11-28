@@ -51,6 +51,8 @@ export const CSS = [
   '.dcm-section+.dcm-section{margin-top:22px}',
   '.dcm-empty+.dcm-section{margin-top:22px}',
   '.dcm-section-title{margin:0 0 8px;font-size:11px;line-height:14px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--dsw-alias-label-tertiary)}',
+  '.dcm-section-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 8px}',
+  '.dcm-section-head>.dcm-section-title{margin:0}',
   '.dcm-row{display:flex;justify-content:space-between;align-items:baseline;gap:16px;font-size:12px;line-height:20px;padding:6px 0}',
   '.dcm-row-k{flex:0 0 auto;color:var(--dsw-alias-label-secondary)}',
   '.dcm-row-v{min-width:0;text-align:right;color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}',

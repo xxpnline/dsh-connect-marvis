@@ -43,33 +43,3 @@ export function toggleDraftField<T extends Record<string, unknown>>(
   else next[field] = value
   return next as Partial<T>
 }
-
-/** Lane ids, de-duplicated, order of first appearance. The server canonicalises the order. */
-export function laneList(list: unknown): string[] {
-  if (!Array.isArray(list)) return []
-  const seen: string[] = []
-  for (const item of list) {
-    const lane = String(item ?? '').trim()
-    if (lane && seen.indexOf(lane) === -1) seen.push(lane)
-  }
-  return seen
-}
-
-/** Add or remove one lane in the draft; the draft is null until the first click. */
-export function toggleLaneDraft(saved: string[], draft: string[] | null | undefined, lane: string): string[] {
-  const base = laneList(draft === null || draft === undefined ? saved : draft)
-  const index = base.indexOf(lane)
-  if (index === -1) base.push(lane)
-  else base.splice(index, 1)
-  return base
-}
-
-/** Set equality: the same lanes folded, whatever order the two sides are in. */
-export function lanesDirty(saved: string[], draft: string[] | null | undefined): boolean {
-  if (draft === null || draft === undefined) return false
-  const left = laneList(saved).slice().sort()
-  const right = laneList(draft).slice().sort()
-  if (left.length !== right.length) return true
-  for (let index = 0; index < left.length; index += 1) if (left[index] !== right[index]) return true
-  return false
-}

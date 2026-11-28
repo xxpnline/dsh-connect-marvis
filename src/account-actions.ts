@@ -22,7 +22,6 @@
 import { appendActivity } from './activity.js'
 import type { AccountStore } from './accounts.js'
 import { detectMachineAccount } from './account-detect.js'
-import { updateLaneVisibility, writeLanePolicy } from './capability-policy.js'
 import { CODES, MarvisError, messageFor, type Locale } from './errors.js'
 import { checkHealth } from './gateway.js'
 import { normalizePolicy, writePolicy } from './pool.js'
@@ -143,23 +142,6 @@ export async function poolPolicyAction(env: ActionEnv): Promise<ActionPayload> {
   appendActivity(o.home, 'pool-policy', { ...patch }, { env: o.env })
   const { file, ...values } = policy
   return { ok: true, action, policy: values, file: typeof file === 'string' ? file.split(/[\\/]/).pop() : null }
-}
-
-/**
- * Folding a lane only changes what the console draws; the gateway surface is fixed.
- * Two shapes: `{lanes: [...]}` saves a whole view at once (what the console does), while
- * `{lane, hidden}` flips one (kept for the CLI and for existing callers).
- */
-export async function capabilityLaneAction(env: ActionEnv): Promise<ActionPayload> {
-  const { o, body, action } = env
-  if (Array.isArray(body.lanes)) {
-    const saved = await writeLanePolicy({ home: o.home, env: o.env }, body.lanes)
-    appendActivity(o.home, 'capability-lane', { lanes: saved.hiddenLanes.length }, { env: o.env })
-    return { ok: true, action, lane: '*', hidden: saved.hiddenLanes.length > 0, ...saved }
-  }
-  const result = await updateLaneVisibility({ home: o.home, env: o.env }, body)
-  appendActivity(o.home, 'capability-lane', { lane: result.lane, hidden: result.hidden }, { env: o.env })
-  return { ok: true, action, ...result }
 }
 
 export async function accountUseAction(env: ActionEnv): Promise<ActionPayload> {
@@ -330,7 +312,6 @@ export async function accountRefreshAction(env: ActionEnv): Promise<ActionPayloa
 /** One table for dispatch, so adding an action is one row plus the path entry. */
 export const ACTION_HANDLERS = Object.freeze({
   'pool-policy': poolPolicyAction,
-  'capability-lane': capabilityLaneAction,
   'account-use': accountUseAction,
   'account-remove': accountRemoveAction,
   'account-test': accountTestAction,

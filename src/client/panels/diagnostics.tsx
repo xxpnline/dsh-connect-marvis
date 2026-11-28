@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { EmptyState, Row, Section } from '../ui.js'
-import { connectionText, formatBalance, formatText } from '../format.js'
+import { connectionText, diagnosticsText, formatBalance, formatText } from '../format.js'
 import { localeId } from '../locale.js'
 
 type Text = Record<string, string>
@@ -138,15 +138,57 @@ export function DiagnosticsTab(props: DiagnosticsTabProps): React.ReactElement {
   var text = props.text as Text
   var data = props.data as DiagnosticsData
   var payload = data.diagnostics
+  // Declared before the empty-state return: a hook after an early return runs on some renders
+  // and not others, which is the one rule the React hook checker will not forgive.
+  var copyPair = React.useState(false)
   if (!payload || !payload.report) {
     return React.createElement(EmptyState, { ui: 'marvis-diagnostics-empty', title: text.noData, hint: text.diagnosticsEmptyHint })
   }
   var report = payload.report
   var gateway = report.gateway || {}
   var checks = checksSection(payload, text)
+  var copied = copyPair[0]
+  var setCopied = copyPair[1]
+  // Reuses the shell's result-line idiom: one word of feedback, replaced on every press.
+  var copyLabel = copied ? (text.copied || text.copyDiagnostics) : text.copyDiagnostics
+  var onCopy = function (): void {
+    var body = diagnosticsText(payload, report.version)
+    var nav = typeof navigator === 'undefined' ? null : navigator
+    if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
+      nav.clipboard.writeText(body).then(function () { setCopied(true) }, function () { setCopied(false) })
+      return
+    }
+    // Older/embedded webviews have no async clipboard; the console is local, so a textarea
+    // and execCommand still works there and is better than a button that does nothing.
+    try {
+      var box = document.createElement('textarea')
+      box.value = body
+      document.body.appendChild(box)
+      box.select()
+      document.execCommand('copy')
+      document.body.removeChild(box)
+      setCopied(true)
+    } catch (_error) {
+      setCopied(false)
+    }
+  }
   return React.createElement(
     'div',
     null,
+    React.createElement(
+      'div',
+      { className: 'dcm-actions' },
+      React.createElement(
+        'button',
+        {
+          type: 'button',
+          className: 'dcm-button dcm-small' + (copied ? ' dcm-button-on' : ''),
+          onClick: onCopy,
+          'data-dsh-ui': 'marvis-diag-copy',
+        },
+        copyLabel,
+      ),
+    ),
     checks,
     React.createElement(
       Section,

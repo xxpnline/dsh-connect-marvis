@@ -152,6 +152,32 @@ export function ActivityRows(p: ActivityRowsParams): React.ReactElement[] {
   })
 }
 
+/**
+ * Hand the current rows to the browser as a JSON file.
+ *
+ * Exported and kept free of React so the test can call it with a stub instead of a browser.
+ * Failures are swallowed on purpose: a download that the browser refuses is not a reason to
+ * break the panel, and the button is a convenience, not a write path.
+ */
+export function downloadActivity(rows: readonly ActivityItem[], now?: Date): string {
+  const stamp = (now instanceof Date ? now : new Date()).toISOString().slice(0, 10)
+  const name = 'marvis-activity-' + stamp + '.json'
+  try {
+    const blob = new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = name
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    setTimeout(function () { URL.revokeObjectURL(url) }, 1000)
+  } catch (_error) {
+    /* the panel stays usable even when the browser blocks the download */
+  }
+  return name
+}
+
 interface ActivitySectionParams {
   text: Record<string, string>
   /** The polled payload, untouched. */
@@ -217,7 +243,23 @@ export function ActivitySection(p: ActivitySectionParams): React.ReactElement {
   return React.createElement(
     'section',
     { className: 'dcm-section' },
-    React.createElement('h3', { className: 'dcm-section-title' }, p.text.activityTitle),
+    React.createElement(
+      'div',
+      { className: 'dcm-section-head' },
+      React.createElement('h3', { className: 'dcm-section-title' }, p.text.activityTitle),
+      rows.length
+        ? React.createElement(
+          'button',
+          {
+            type: 'button',
+            className: 'dcm-button dcm-small',
+            onClick: function () { downloadActivity(rows) },
+            'data-dsh-ui': 'marvis-actexport',
+          },
+          p.text.activityExport || 'Export',
+        )
+        : null,
+    ),
     chips,
     p.page && p.page.error
       ? React.createElement('p', { className: 'dcm-muted dcm-need-space', 'data-dsh-ui': 'marvis-acterror' }, p.page.error)

@@ -22,7 +22,7 @@
  * @type {Readonly<Record<string, readonly string[]>>}
  */
 export const APPROVED_EXPORT_SURFACE = Object.freeze({
-  "account-actions": Object.freeze(["ACTION_HANDLERS", "accountRefreshAction", "accountRemoveAction", "accountTestAction", "accountUseAction", "accountsExportAction", "accountsImportAction", "accountsRedetectAction", "accountsTestBatchAction", "capabilityLaneAction", "failure", "maskAccount", "poolPolicyAction"]),
+  "account-actions": Object.freeze(["ACTION_HANDLERS", "accountRefreshAction", "accountRemoveAction", "accountTestAction", "accountUseAction", "accountsExportAction", "accountsImportAction", "accountsRedetectAction", "accountsTestBatchAction", "failure", "maskAccount", "poolPolicyAction"]),
   "account-detect": Object.freeze(["detectMachineAccount"]),
   "accounts": Object.freeze(["ACCOUNTS_FILE", "AUTH_BENCH_MS", "AccountStore", "default"]),
   "activity": Object.freeze(["ACTIVITY_FILE", "ACTIVITY_KINDS", "DENIED_KEYS", "MAX_BYTES", "activityPath", "appendActivity", "readActivity", "scrubText"]),
@@ -30,7 +30,6 @@ export const APPROVED_EXPORT_SURFACE = Object.freeze({
   "bin": Object.freeze(["VERSION", "doctorReport", "exitCodeFor", "loadConfig", "main", "parseArgs", "runAccounts"]),
   "budget": Object.freeze(["checkBudget", "readBudget", "todayKey", "usagePath"]),
   "capabilities": Object.freeze(["ACTION_COUNT", "ACTION_META", "LANE_ACTIONS", "OBSERVED_ACTIONS", "RISK_LEVELS", "VERIFIED_ACTIONS", "assertCoverage", "lanes", "riskBreakdown"]),
-  "capability-policy": Object.freeze(["LANE_IDS", "LANE_POLICY_FILE", "lanePolicyPath", "normalizeLanePolicy", "readLanePolicy", "updateLaneVisibility", "writeLanePolicy"]),
   "cdp": Object.freeze(["discoverServicePorts", "evaluate", "listTargets", "pickPageTarget"]),
   "check-hints": Object.freeze(["CHECK_HINTS", "checkHintFor"]),
   "cloud-accounts": Object.freeze(["CLOUD_ACCOUNTS_FILE", "CLOUD_LOGIN_AUTHORIZE_QQ", "CLOUD_LOGIN_AUTHORIZE_WX", "CLOUD_LOGIN_CALLBACK", "activeAccount", "authorizeUrl", "cloudAccountsPath", "credentialsFromAccount", "discardStaging", "exchangeCallback", "importLiveAccount", "listAccounts", "loginTypeId", "maskAccount", "parseCallback", "readCloudAccounts", "removeAccount", "renameAccount", "selectAccount", "tailOf", "updateAccountTokens", "upsertAccount", "writeCloudAccounts"]),
@@ -44,8 +43,8 @@ export const APPROVED_EXPORT_SURFACE = Object.freeze({
   "config": Object.freeze(["Config", "DEFAULTS", "envDefaults", "normalizeConfig"]),
   "daily": Object.freeze(["CHECKIN_EVIDENCE", "CHECKIN_REASON", "buildDailySnapshot", "dailyDir", "writeDailySnapshot"]),
   "errors": Object.freeze(["CODES", "DSH_CODES", "MarvisError", "RETRYABLE_CODES", "codeForStatus", "dshCodeFor", "fromGatewayError", "messageFor", "toFailure"]),
-  "fs-probe": Object.freeze(["canWrite", "newestSnapshotAt"]),
   "flatten": Object.freeze(["blocksToText", "flatten", "truncate"]),
+  "fs-probe": Object.freeze(["canWrite", "newestSnapshotAt"]),
   "gateway": Object.freeze(["Gateway", "checkHealth"]),
   "i18n": Object.freeze(["LOCALES", "localeFromIntl", "localeFromSettings", "resolveLocale", "t"]),
   "identity": Object.freeze(["decodeNickname", "loginTypeName", "maskValue", "parseCookie", "readIdentity", "requireIdentity", "summarizeIdentity", "tokenTtlSec"]),

@@ -92,9 +92,6 @@ export const ROUTE_PATHS = Object.freeze([
   Object.freeze({ id: 'cloud-qr-start', path: `${WEB_ROUTE_PREFIX}/cloud-qr-start`, kind: 'exact', methods: Object.freeze(['POST']) }),
   Object.freeze({ id: 'cloud-qr-poll', path: `${WEB_ROUTE_PREFIX}/cloud-qr-poll`, kind: 'exact', methods: Object.freeze(['POST']) }),
   Object.freeze({ id: 'cloud-qr-cancel', path: `${WEB_ROUTE_PREFIX}/cloud-qr-cancel`, kind: 'exact', methods: Object.freeze(['POST']) }),
-  // v1.3: folding a lane in the capabilities tab. Append-only like everything above; this one
-  // writes `capability-policy.json`, which the console reads back on the next `/capabilities`.
-  Object.freeze({ id: 'capability-lane', path: ACTION_PATHS.capabilityLane, kind: 'exact', methods: Object.freeze(['POST']) }),
 ])
 
 const ACTION_IDS = new Set([
@@ -116,8 +113,6 @@ const ACTION_IDS = new Set([
   'cloud-qr-start',
   'cloud-qr-poll',
   'cloud-qr-cancel',
-  // v1.3
-  'capability-lane',
 ])
 
 export interface RouteDeps {

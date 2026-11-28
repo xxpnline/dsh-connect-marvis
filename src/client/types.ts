@@ -20,7 +20,6 @@ export const ACTION_REDETECT = '/marvis/accounts-redetect'
 export const ACTIVITY_PATH = '/marvis/activity'
 export const POOL_PATH = '/marvis/pool'
 export const ACTION_POOL = '/marvis/pool-policy'
-export const ACTION_LANE = '/marvis/capability-lane'
 export const REFRESH_MS = 5 * 60 * 1000
 export const PILL_SLOT = 'conversation.input.right'
 export const LABEL_SLOT = 'conversation.input.model.label'

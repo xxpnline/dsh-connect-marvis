@@ -88,6 +88,26 @@ export function formatFull(value: unknown, locale?: unknown): string {
   }
 }
 
+/**
+ * The text "copy diagnostics" puts on the clipboard.
+ *
+ * Pretty-printed JSON rather than a prose summary: the person reading it is usually the one
+ * who wrote the plugin, and a stable machine shape survives being pasted into a bug report.
+ * The `text` line says which build produced it, because a report without a version is the
+ * first thing anyone has to ask about.
+ */
+export function diagnosticsText(payload: unknown, version?: unknown): string {
+  const stamp = typeof version === 'string' && version ? version : 'unknown'
+  let body: string
+  try {
+    body = JSON.stringify(payload, null, 2) || '{}'
+  } catch (_error) {
+    // A payload with a cycle or a BigInt cannot be serialised; a marker beats throwing here.
+    body = '{unserialisable}'
+  }
+  return 'marvis diagnostics · v' + stamp + '\n' + body
+}
+
 export function connectionText(summary: unknown, text: TextLike): string | undefined {
   const state = isRecord(summary) && isRecord(summary.connection) ? summary.connection.state : 'unknown'
   if (state === 'ready') return text.ready
