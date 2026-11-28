@@ -97,7 +97,7 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'v2-core-budget.test.mjs', sha256: 'c37c930fec45ea8a0d89502bcef9ff6c99e516a207be1d0d4582ac5a11400cc6' },
   { name: 'v2-core-capabilities.test.mjs', sha256: 'e0c7fbdabd2fed0c42a226eeaaf67cbc06958f47a0929749106f422dc488985c' },
   { name: 'v2-core-cdp.test.mjs', sha256: '61da622c7a40aa25e7c480de949d2b5cc2901ae1d40c52f73b7e19ab9afa21d8' },
-  { name: 'v2-core-config-errors.test.mjs', sha256: 'e8c875171e3d2964a84919e82848755549aa420f37a79ae41209bb77807bd0c8' },
+  { name: 'v2-core-config-errors.test.mjs', sha256: 'd2dcb8657b9bc6d2950b52b7de579903dcf95c9b021d721a3ade450b386ce2e9' },
   { name: 'v2-core-daily-snapshots.test.mjs', sha256: 'c8b1c6109090b1f529a02da216be454b7086c6c13d8f859aec8c53768afb6733' },
   { name: 'v2-core-flatten.test.mjs', sha256: 'a3009f21198e4d5fcb6263b667c73eece3ca384851ed5f7ba5ea3dab47099613' },
   { name: 'v2-core-gateway.test.mjs', sha256: 'c7ff4bcd79ed220d4b9b1e691b4aca1e95a525792131838ea53f9bfd83ccfa52' },
@@ -107,9 +107,9 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'v2-core-limiter.test.mjs', sha256: '7f03228753515ef05d9f7a0b298fa520a4c57742aec4f0d5f4f831f05e84c3a3' },
   { name: 'v2-core-models.test.mjs', sha256: 'd69e24f77e0b167e21cfcb89baa343606032d67ec56c7cf90c88dd511c7d4daa' },
   { name: 'v2-core-pool.test.mjs', sha256: '38bdf4c47bda81c6dee2dcad1de0a15b78554dbf3e69643472b97a703ec285a4' },
-  { name: 'v2-core-portable-deep.test.mjs', sha256: 'c099329825ef7a0d9630e61634bd9867e5af9fdcb0a6b61c748c7674e371c19a' },
-  { name: 'v2-core-protocol-errors-wallet.test.mjs', sha256: '167b39ac89b569eff68f28776c5e4cbf8ca867447546ed2017d1d8ee22df4c91' },
-  { name: 'v2-core-pure-helpers.test.mjs', sha256: '43501950afee37c744b23c7d4de85c242fabc4111495499fd3c9fbbc04f5a54e' },
+  { name: 'v2-core-portable-deep.test.mjs', sha256: 'bcaf4a8ae1633564e8e45767e4209f716d64d1d4351d2f6de100b6ce58d60f8e' },
+  { name: 'v2-core-protocol-errors-wallet.test.mjs', sha256: '5554b81f66c1a227e89f5f5e997a356eae262e76dc0854bdd0783ebe8cba6ea0' },
+  { name: 'v2-core-pure-helpers.test.mjs', sha256: '822d4b6df282a5a280a991a6f5f25b6079f2e4799eabba1f1f42e5db219a7b20' },
   { name: 'v2-core-state-store.test.mjs', sha256: '51d8ae438b1ba5ec2f60c563f9bd16c02f6cabf67dd3d89ed56e845a572b6c4a' },
   { name: 'v2-core-stream.test.mjs', sha256: 'b28a8ff826f968c61f23a4d0c27a6be29d44c297866e94ce56112f7a0a8e45a6' },
   { name: 'v2-core-tokens.test.mjs', sha256: '070106c1580cb9cf2f2450cec895e43d088c170ef63cc98f233aa46f7f8603fb' },
@@ -132,7 +132,7 @@ export const APPROVED_TEST_FILES = Object.freeze([
  * and a one-sided edit is red. Neither copy is privileged — the PAIR is the anchor, which is why
  * the failure message says "the two copies disagree" rather than "you edited the wrong file".
  */
-export const ANCHOR_MIN_PASS = 1588
+export const ANCHOR_MIN_PASS = 1589
 
 /** Second anchor for the minimum test-file count. See `ANCHOR_MIN_PASS`. */
 export const ANCHOR_MIN_TEST_FILES = 67

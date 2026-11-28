@@ -108,7 +108,18 @@ test('ER432 codeForStatus edge', async () => {
 assert.equal(codeForStatus(200), CODES.GATEWAY_ERROR); assert.equal(codeForStatus(0), CODES.GATEWAY_ERROR);
 });
 test('ER433 dshCodeFor maps', async () => {
-assert.equal(dshCodeFor(CODES.RATE_LIMITED), 'RATE_LIMIT'); assert.equal(dshCodeFor(CODES.BUDGET_EXCEEDED), 'QUOTA');
+assert.equal(dshCodeFor(CODES.RATE_LIMITED), 'RATE_LIMIT'); assert.equal(dshCodeFor(CODES.BUDGET_EXCEEDED), 'INVALID_CONFIG');
+});
+test('ER433b a local budget stop is not reported as a Marvis quota', async () => {
+  // DSH replaces the message of QUOTA and ACCOUNT_QUOTA with its own "quota exhausted"
+  // copy and fires a frame-wide toast, so a local cap had to stop borrowing that code.
+  // A real 402 from the gateway must keep saying QUOTA.
+  assert.equal(dshCodeFor(CODES.QUOTA), 'QUOTA');
+  assert.equal(dshCodeFor(CODES.BUDGET_EXCEEDED), 'INVALID_CONFIG');
+  const failure = toFailure(new MarvisError(CODES.BUDGET_EXCEEDED));
+  assert.equal(failure.code, 'INVALID_CONFIG');
+  assert.match(failure.message, /not a Marvis quota/i);
+  assert.match(failure.message, /budgetDailyTokens/);
 });
 test('ER434 dshCodeFor passthrough', async () => {
 assert.equal(dshCodeFor('MARVIS_CUSTOM'), 'MARVIS_CUSTOM');

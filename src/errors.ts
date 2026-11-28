@@ -46,7 +46,13 @@ export const CODES = Object.freeze({
 export const DSH_CODES: Readonly<Record<string, string>> = Object.freeze({
   MARVIS_RATE_LIMITED: 'RATE_LIMIT',
   MARVIS_COOLDOWN: 'RATE_LIMIT',
-  MARVIS_BUDGET_EXCEEDED: 'QUOTA',
+  // v1.11: was 'QUOTA'. DSH renders `message.failure.quota` ("the request's quota is
+  // exhausted") for QUOTA *and* ACCOUNT_QUOTA and throws the provider message away, so a
+  // local cap breach looked like an empty Marvis wallet — the one thing it is not. It also
+  // fires the frame-wide quota toast, which outlives the chat pane. INVALID_CONFIG keeps
+  // our own sentence, which names the setting to change. A real 402 from the gateway still
+  // travels as CODES.QUOTA and keeps the DSH quota copy.
+  MARVIS_BUDGET_EXCEEDED: 'INVALID_CONFIG',
   MARVIS_NO_ACCOUNT: 'INVALID_CREDENTIAL',
   MARVIS_STATE_LOCK_TIMEOUT: 'INTERNAL',
   MARVIS_STATE_CORRUPT: 'INTERNAL',
@@ -127,8 +133,8 @@ const TEXT: Record<string, { en: string; zh: string }> = {
     zh: 'Marvis 在连续 429 后进入熔断冷却期；本次未发送请求，请等冷却结束。',
   },
   MARVIS_BUDGET_EXCEEDED: {
-    en: 'The local daily token budget is exhausted; the call was refused before contacting Marvis. Raise budgetDailyTokens or disable budgetEnabled.',
-    zh: '本地每日 token 预算已用完，调用在触达 Marvis 前被拒绝。可调大 budgetDailyTokens 或关闭 budgetEnabled。',
+    en: 'The plugin\'s own daily token budget is spent, so the call was refused before it reached Marvis — this is not a Marvis quota. Cached prompt tokens count toward it as well, which fills it fast in a long conversation. Raise budgetDailyTokens (or set budgetEnabled: false) in the plugin config.',
+    zh: '这是插件自己的每日 token 预算用完了，请求在触达 Marvis 之前就被拒绝 —— 不是 Marvis 的额度用尽。本地预算把“缓存读取”的 token 也按原价计入，长对话里涨得很快。可在插件配置里调大 budgetDailyTokens（或设 budgetEnabled: false）。',
   },
   MARVIS_NO_ACCOUNT: {
     en: 'No enabled Marvis account is available. Add one with `dsh-connect-marvis accounts add` (or `login`).',

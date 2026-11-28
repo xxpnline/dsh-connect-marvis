@@ -301,8 +301,8 @@ test('XE907 toFailure converts rate limit to RATE_LIMIT dsh code', () => {
   assert.equal(toFailure(new MarvisError(CODES.RATE_LIMITED)).code, 'RATE_LIMIT');
 });
 
-test('XE908 toFailure converts budget to QUOTA dsh code', () => {
-  assert.equal(toFailure(new MarvisError(CODES.BUDGET_EXCEEDED)).code, 'QUOTA');
+test('XE908 toFailure sends budget as INVALID_CONFIG, not QUOTA', () => {
+  assert.equal(toFailure(new MarvisError(CODES.BUDGET_EXCEEDED)).code, 'INVALID_CONFIG');
 });
 
 test('XE909 dshCodeFor unknown code returns itself', () => {

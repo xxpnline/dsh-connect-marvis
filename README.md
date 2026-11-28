@@ -193,7 +193,7 @@ node lib/bin.js version
 
 ## 状态
 
-当前版本 **`1.10.0`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1609 tests / 1608 pass / 0 fail / 1 skip**
+当前版本 **`1.11.0`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1610 tests / 1609 pass / 0 fail / 1 skip**
 （v0.7.1 首次落盘时为 1440/1439；随后修四个 Windows 文件锁缺陷与两处并发自伤新增 D122–D132 十一条、收紧 D130 与一批
 计时断言，两份通过数下限 1439→1441→1443→1447→1450→1452→1456→1461→1466→1467→1476→1481→1485（1456 是 R9 新增 B-CA09/B-CA10、T47 改写、密钥规则自测与两处临时文件权限测试后的值；1461 是 G5/G6 获得产品入口后的值；1466 是 R9e 补上 G5 成功路径与目录作用域三条测试后的值；1467 是 S25 把两个 HTTP 读取点钉到同一个 scope 后的值；1476 是修"字段存在但形状错误"五个测试并把三个把错误行为写成断言的旧测试改对之后的当前值；1481 是数组不算对象、快照日表损坏即拒绝之后的值；1485 是把锁的截止期从不跳变的单调时钟上量、并给"墙钟往前跳"和"墙钟冻结"各加一条测试之后的当前值。**注意：1444/1445/1448 只在早期草稿注释里出现过，1463 只是"新增了 R9-N2/R9-N3"的那个测试数，1470、1472、1483 是注释或工作区里写过而没有任何提交携带过的值，这些都从未作为常量提交**（`git log -S` 可查），历史数不追溯改写）；
 两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`SCANNED_NODE_FILES 46`）；
@@ -383,6 +383,32 @@ kind 列必须是定宽且无背景；外加一条通用规则：**任何设置�
 是一行无用的重复声明（它永远和 `.dcm-actions` 一起用，后者已经声明了 flex），顺手删掉。
 
 存储格式、写动作（18 个）、其余路由都没变。
+**v1.11.0 修的是一个会让人误判的谎**：控制台把「插件自己的日预算用完了」报成了 DSH 的 `QUOTA`，
+DSH 又把 `QUOTA` 的文案整句换成「当前请求的额度已用尽」——于是真正的 Marvis 钱包还剩 99.27% 时，
+面板上写着额度用尽。
+
+- **根因有两层**。第一层是我们自己的：`recordTurnUsage` 记的是 `input + cached + output`，缓存读取按
+  原价计入（这是对的，缓存省的是钱不是上下文），而一次长对话每轮 `cached` 常占九成以上——截图上那天
+  `input 118,700 / cached 1,901,824 / output 9,257`，2,000,000 的默认上限四轮就满。第二层在 DSH：
+  asar 里的 `failureMessage()` 对 `QUOTA` 和 `ACCOUNT_QUOTA` 直接 `return t('message.failure.quota')`，
+  **插件 `localized()` 出来的解释被整句丢掉**，同时还会弹一个 frame 级的 quota toast。所以我们写多少
+  解释都没用，只要码是 `QUOTA`，用户看到的永远是那句话。
+- **两处改动**。`DEFAULTS.budgetDailyTokens` 2,000,000 → **20,000,000**（仍保留失控循环的刹车：一个
+  打转的适配器照样会停），`DSH_CODES.MARVIS_BUDGET_EXCEEDED` `'QUOTA'` → **`'INVALID_CONFIG'`**。
+  `INVALID_CONFIG` 不在 `failureMessage()` 的任何特判分支里，所以面板上能读到我们自己那句「这是插件
+  自己的每日预算……不是 Marvis 的额度」。**真实 402 仍走 `CODES.QUOTA`**（`assertQuota()` 不经过
+  `DSH_CODES`），所以钱包真的空了的时候，DSH 的原话还是对的。
+- **文案跟着改了三处**：`TEXT.MARVIS_BUDGET_EXCEEDED`（en/zh 都点明「缓存读取也按原价计入」）、
+  `check-hints.ts` 的 `budget.over` 建议、`web-routes-console.ts` 体检项 detail 末尾加「（本地日闸，
+  非 Marvis 额度）」。总览「今日已用」卡片的 `budget`/`budgetOver` 也从「预算余量 / 预算已用完」
+  改成「本地预算余量 / 本地预算已用完（非 Marvis 额度）」。
+- **测了一条新的**：`ER433b a local budget stop is not reported as a Marvis quota` 同时钉住
+  `dshCodeFor(CODES.QUOTA) === 'QUOTA'` 和 `dshCodeFor(CODES.BUDGET_EXCEEDED) === 'INVALID_CONFIG'`，
+  外加 `toFailure()` 的消息里必须出现 "not a Marvis quota" 和 `budgetDailyTokens`——这条测试的作用是
+  防止下一个人「顺手」把两个码合并回去。
+- 数值：测试 **1610 tests / 1609 pass / 0 fail / 1 skip**，通过数下限 **1589**；路由 29、写动作 18、
+  运行时模块 47、导出面 46 × 326、文案 254 键都没变。
+
 **v1.10.0 是这个仓库第一次做减法**：删掉的都是「点得动但不改变任何东西」或「两个按钮做同一件事」的东西。
 
 - **删掉能力页的分组折叠**（`POST /marvis/capability-lane`，v1.3 加的）。它写 `<stateDir>/capability-policy.json`，
@@ -408,7 +434,7 @@ kind 列必须是定宽且无背景；外加一条通用规则：**任何设置�
 
 防假绿闸（v0.7.1 起，v0.8.0/v0.9.x/v1.0/v1.1/v1.2/v1.3/v1.5/v1.6/v1.7/v1.8/v1.9/v1.10 抬下限）：`verify:map`（批准集合锚定在 `scripts/approved-modules.mjs` 代码里）、
 `verify:coverage`（每个批准模块必须有直测或声明的可达间接测试）、`verify:surface`
-（46 模块 × 326 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1588、
+（46 模块 × 326 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1589、
 测试文件数 ≥67——删测试只会让套件变小而不会变红，下限才是让它变红的东西；测试文件另有一份
 逐字节摘要锚在 `scripts/approved-tests.mjs`）、**`verify:env`**（三层：环境名白名单 + `process` 成员白名单 + 11 种禁用标识符；
 `src/*.ts` 的 AST 形状检查——环境名必须在读取点写字面量，禁计算键/枚举/运行时拼装；

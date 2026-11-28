@@ -262,8 +262,14 @@ timeout 120 "$DSH" "$BIN" plugin --profile <profile> remove dsh-connect-marvis
 
 ### QUOTA 的预算与状态目录
 
-默认预算是每天 `2,000,000` token（`lib/config.js:46`；一个 Marvis turn 约 25k）。触顶后请求在本地
+默认预算是每天 `20,000,000` token（`lib/config.js:46`；v1.11 从 2,000,000 上调）。触顶后请求在本地
 就被拒绝，不会打到 Marvis。
+
+> **缓存读取也计入预算。** 长对话每一轮都要重发整个上下文，其中绝大部分命中缓存（`cached`），
+> 而 `recordTurnUsage` 按 `input + cached + output` 记账 —— 所以 2M 大约只够四个大 context 的 turn。
+> 这也是旧默认值会让人以为"Marvis 额度用尽"的原因：真实钱包往往还剩九成以上。
+> v1.11 起这类拒绝的 DSH 码不再是 `QUOTA`（DSH 会把该码的文案覆盖成"当前请求的额度已用尽"），
+> 而是 `INVALID_CONFIG`，于是面板上能看到下面这句真正的解释。
 
 - 调大 `budgetDailyTokens`：在加载本插件的 profile 配置里改这个字段。自建 profile 的写法：
 
@@ -271,7 +277,7 @@ timeout 120 "$DSH" "$BIN" plugin --profile <profile> remove dsh-connect-marvis
   # <profile>/cordis.patch.yml
   - id: dsh-connect-marvis
     config:
-      budgetDailyTokens: 5000000
+      budgetDailyTokens: 50000000
   ```
 
   改完重开对应的 `dsh` 进程。这个字段只影响本地闸门，不改 Marvis 侧的真实额度。
