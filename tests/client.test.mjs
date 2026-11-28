@@ -1656,6 +1656,94 @@ test('C51 every copy key the panels read exists in both languages', () => {
   assert.equal(JSON.stringify(missing), '[]', 'every referenced key is defined')
 })
 
+// ------------------------------------------------------------------ partial reads (v1.6)
+
+test('C52 readAll names the reads that failed instead of blanking them silently', async () => {
+  const { module, sandbox } = loadBundle()
+  const t = module.__test
+  const requested = []
+  const healthy = { ok: true }
+  sandbox.fetch = (path) => {
+    requested.push(String(path))
+    if (String(path).startsWith('/marvis/models')) {
+      return Promise.resolve({ ok: false, status: 500, statusText: 'Internal Server Error', text: async () => '{"ok":false,"error":"MARVIS_INTERNAL","message":"models exploded"}' })
+    }
+    return Promise.resolve({ ok: true, status: 200, json: async () => healthy })
+  }
+
+  const data = await t.readAll()
+  assert.equal(requested.length, 8, 'every dashboard read is attempted, in parallel')
+  for (const key of ['summary', 'snapshots', 'usage', 'models', 'capabilities', 'diagnostics', 'activity', 'pool']) {
+    assert.ok(Object.prototype.hasOwnProperty.call(data, key), 'the payload keeps its ' + key + ' key')
+  }
+  assert.equal(data.models, null, 'a failed read is null, not a fabricated object')
+  assert.equal(data.summary && data.summary.ok, true)
+  assert.equal(data.failed.length, 1)
+  assert.equal(data.failed[0].key, 'models')
+  assert.match(data.failed[0].message, /MARVIS_INTERNAL: models exploded/, 'the server sentence travels with the key')
+
+  const listed = t.readFailures(data)
+  assert.equal(listed.length, 1)
+  assert.equal(t.readFailures({}).length, 0, 'a payload from an older server has no failures')
+  assert.equal(t.readFailures(null).length, 0)
+  assert.equal(t.readFailures({ failed: [null, { key: 7 }, { key: 'pool', message: 'x' }] }).length, 1, 'malformed rows are dropped')
+})
+
+test('C53 the partial banner and the check advice both render, and degrade when unsupported', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  const text = textOfFor(t)
+
+  const banner = t.PartialLoad({
+    message: formatOf(text.partialLoad, { count: 2, total: 8 }),
+    rows: [{ key: 'models', message: 'MARVIS_INTERNAL: models exploded' }, { key: 'pool', message: 'HTTP 502' }],
+    detailLabel: text.partialLoadDetail,
+    retryLabel: text.retry,
+    onRetry: () => { calls.push('retry') },
+  })
+  const rendered = expand(banner)
+  assert.equal(rendered.props['data-dsh-ui'], 'marvis-partial-load')
+  assert.equal(rendered.props.role, 'status')
+  const joined = JSON.stringify(rendered)
+  assert.match(joined, /2 of 8|8 项数据里有 2 项没取到/, 'the sentence carries both counts')
+  assert.match(joined, /marvis-partial-load-models/)
+  assert.match(joined, /marvis-partial-load-pool/)
+  assert.match(joined, /models exploded/, 'the per-route sentence is reachable')
+  const retry = findByMarker(rendered, 'marvis-partial-retry')
+  assert.equal(typeof retry.props.onClick, 'function')
+
+  // Diagnostics: a check that carries advice draws it; one that does not renders exactly as before.
+  const base = {
+    summary: {},
+    diagnostics: {
+      report: {
+        gateway: { host: '127.0.0.1', port: 10123, reachable: false, agentReady: false, authSource: 'file', maskedToken: 'abcd****(8)' },
+        version: '1.6.0',
+        stateDir: 'C:/state',
+        models: [],
+        limiter: { enabled: true, minIntervalMs: 100, maxConcurrent: 1 },
+        budget: { enabled: true, dailyTokens: 1000, usedTokens: 10 },
+        errors: [],
+      },
+      checks: [
+        { id: 'gateway.reachable', label: '网关可达', labelEn: 'reachable', level: 'fail', detail: 'connect ECONNREFUSED', hint: '启动 Marvis 客户端后点刷新', hintEn: 'Start the client, then refresh' },
+        { id: 'legacy.check', label: '旧检查', labelEn: 'legacy', level: 'ok', detail: 'fine' },
+        { id: 'healthy.check', label: '正常项', labelEn: 'healthy', level: 'ok', detail: 'all good', hint: '这一条不需要动作', hintEn: 'nothing to do' },
+      ],
+    },
+  }
+  const tree = render(t.DiagnosticsTab, { text, data: base })
+  const withHint = findByMarker(tree, 'marvis-check-gateway.reachable-hint')
+  assert.ok(withHint, 'a check with advice renders the disclosure')
+  assert.match(JSON.stringify(findByMarker(tree, 'marvis-check-gateway.reachable')), /启动 Marvis 客户端后点刷新/)
+  assert.equal(findByMarker(tree, 'marvis-check-legacy.check-hint'), null, 'a check without advice draws no row')
+  assert.equal(findByMarker(tree, 'marvis-check-healthy.check-hint'), null, 'a healthy check hides its advice — ten ok rows must not double the list height')
+})
+
+function formatOf(template, vars) {
+  return String(template || '').replace(/\{(\w+)\}/g, (whole, name) => (Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : whole))
+}
+
 function shouldShow(module) {
   return module.__test.shouldShowPill()
 }

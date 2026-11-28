@@ -33,6 +33,7 @@ import { AccountStore } from './accounts.js'
 import { ACTION_COUNT, LANE_ACTIONS, VERIFIED_ACTIONS, OBSERVED_ACTIONS, assertCoverage, lanes, riskBreakdown } from './capabilities.js'
 import { readSnapshots, snapshotsPath } from './snapshots.js'
 import { safeMessage } from './web-routes-util.js'
+import { checkHintFor } from './check-hints.js'
 import { describeCandidates, policyPath, readPolicy } from './pool.js'
 import { LANE_IDS, readLanePolicy } from './capability-policy.js'
 import type { MarvisConfig } from './config.js'
@@ -65,6 +66,9 @@ interface Check {
   label: string
   labelEn: string
   detail: string
+  /** What the operator can do about it; empty only when nothing can be done. */
+  hint: string
+  hintEn: string
 }
 
 interface WriteProbe {
@@ -186,8 +190,11 @@ export function capabilitiesPayload(o: ConsoleContext) {
 // ── diagnostics checks ────────────────────────────────────────────────────────────────
 
 function check(id: string, label: string, labelEn: string, level: Check['level'], detail: string): Check {
-  return { id, label, labelEn, level, detail }
+  const hint = checkHintFor(id)
+  return { id, label, labelEn, level, detail, hint: hint.zh, hintEn: hint.en }
 }
+
+
 
 /**
  * Can the plugin write into `dir`?

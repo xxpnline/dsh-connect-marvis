@@ -75,6 +75,9 @@ export const APPROVED_RUNTIME_MODULES = Object.freeze([
   'capability-policy',
   // --- v1.5.0 shared guards (1) ---
   'util',
+  // --- v1.6.0 route-module split (2) ---
+  'account-detect',
+  'check-hints',
 ])
 
 /**

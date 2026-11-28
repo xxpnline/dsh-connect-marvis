@@ -59,7 +59,7 @@ tab 列表是 `client.js` 的 `TABS`（当前 :1471），中文标题在 `COPY`�
 | 3 | GET | `/marvis/usage-days` | 近 N 天用量 |
 | 4 | GET | `/marvis/models` | 模型与上下文上限 |
 | 5 | GET | `/marvis/capabilities` | lane、coverage、absent |
-| 6 | GET | `/marvis/diagnostics` | report + checks + summary |
+| 6 | GET | `/marvis/diagnostics` | report + checks（含 `hint`/`hintEn`）+ summary |
 | 7 | POST | `/marvis/account-use` | 切换 active |
 | 8 | POST | `/marvis/account-remove` | 移除条目 |
 | 9 | POST | `/marvis/account-test` | 单账号健康检查 |
@@ -256,6 +256,17 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' -d '{}' $B/marvis/cloud
 ## 8. 审的时候会看到的东西
 
 1. `capabilities` 的 `coverage`（verified 31/observed 2/total 33/byRisk）与 `absent[].evidence` 只出现在 payload 里，`CapabilitiesTab` 不渲染；`diagnostics` 的 `checks`（10 条）与 `summary` 计数也不渲染（本次 `{ok:9,warn:1,fail:0}`，随状态变）。
+   → v1.2/v1.6 已补：`checks` 全量渲染（含 `hint`/`hintEn` 折进每行的「建议」），`summary` 变成顶部徽标。
 2. 能力页 intro 显示 7（分组数），不是 33（action 总数）。
 3. `accounts-export` 在 HTTP 上恒为掩码（`includeTokens:true` 直接 400）。明文导出走 CLI 的 `--out`，由 `bin.js` 以 0600 写文件并只在 stdout 打印路径。
 4. `maskAccount` 保留前 8 位；同一台机器上 8 位已经够区分账号，但足以和日志里的前缀对上号，不是可逆泄露。
+
+## v1.6 变更摘要
+
+- 路由仍 **30 条**、写动作仍 **19 个**：这一版没加接口。
+- `GET /marvis/diagnostics` 的 `checks[]` 每项多两个字符串字段 `hint` / `hintEn`（「该怎么做」），
+  来源 `src/check-hints.ts` 的 `CHECK_HINTS`；未知 id 返回空串，因此旧数据与新增检查都不会出现半句话。
+  这是**加法**：旧客户端忽略这两个字段即可，`checks[]` 的条数、顺序、其余字段都没变。
+- 运行时模块 44 → **46**（`account-detect`：`detectMachineAccount` 从 `web-routes-actions` 迁出并再导出；
+  `check-hints`：检查建议表），导出面 43/316 → **45/319**。
+- `src/web-routes-actions.ts` 490 → 405 行；`src/web-routes-console.ts` 516（已红）→ 466 行。

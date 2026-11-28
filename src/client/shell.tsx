@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { useMarvisData, postJson, describeError } from './data.js'
+import { useMarvisData, postJson, describeError, readFailures } from './data.js'
 import { copy } from './locale.js'
 import { connectionText, formatText } from './format.js'
 import {
@@ -15,7 +15,10 @@ import {
   ACTION_LANE,
   isRecord,
 } from './types.js'
-import { TabBar, LoadError, PanelBoundary } from './ui.js'
+import { TabBar, LoadError, PanelBoundary, PartialLoad } from './ui.js'
+
+/** Number of parallel reads `readAll()` makes; only used for the "N of M" sentence. */
+const DATA_READ_COUNT = 8
 import { OverviewTab } from './panels/overview.js'
 import { AccountsTab } from './panels/accounts.js'
 import { ModelsTab } from './panels/models.js'
@@ -151,6 +154,8 @@ export function SettingsPage(_props: SettingsPageProps): React.ReactElement {
 
   let panel: React.ReactNode = null
   const data = view.data || {}
+  // Reads are settled independently; name the ones that missed instead of showing a blank tab.
+  const partialFailures = readFailures(data)
   if (tab === 'overview') panel = React.createElement(OverviewTab, { text: text, data: data })
   else if (tab === 'accounts')
     panel = React.createElement(AccountsTab, { text: text, data: data, busy: busy, result: result, onAction: runAction, onDismissResult: () => setResult(null) })
@@ -191,6 +196,15 @@ export function SettingsPage(_props: SettingsPageProps): React.ReactElement {
         React.createElement('span', { className: 'dcm-spinner' }),
         text.refreshing,
       )
+      : null,
+    partialFailures.length > 0 && !view.error
+      ? React.createElement(PartialLoad, {
+        message: formatText(text.partialLoad, { count: partialFailures.length, total: DATA_READ_COUNT }),
+        rows: partialFailures.map((item) => ({ key: item.key, message: item.message })),
+        detailLabel: text.partialLoadDetail || '',
+        retryLabel: text.retry || text.refresh,
+        onRetry: view.refresh,
+      })
       : null,
     view.error && !view.loading
       ? React.createElement(LoadError, {

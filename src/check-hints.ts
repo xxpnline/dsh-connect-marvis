@@ -1,0 +1,74 @@
+/**
+ * What the operator can do about a health check.
+ *
+ * The detail sentence in `buildChecks()` says what was observed; this table says what to try.
+ * Keyed by check id so the console never has to own a second copy of the id vocabulary, and a
+ * missing row degrades to an empty hint (which the console does not draw) instead of a wrong
+ * instruction.
+ *
+ * Split out of `web-routes-console.ts` in v1.6.0 to keep that module under the 500-line gate;
+ * the content is unchanged.
+ */
+export interface CheckHint {
+  zh: string
+  en: string
+}
+
+/**
+ * The "what now" half of every verdict.
+ *
+ * Kept as a table rather than a parameter because the id already identifies the check: the detail
+ * sentence says what was observed, this one says what the operator should try. A row missing here
+ * degrades to an empty hint, which the console simply does not draw — never to a wrong instruction.
+ */
+export const CHECK_HINTS: Record<string, CheckHint> = {
+  'gateway.reachable': {
+    zh: '启动 Marvis 桌面客户端，等它完成登录后点刷新；端口不是 10123 时改 gatewayPort。',
+    en: 'Start the Marvis desktop client, wait for it to sign in, then refresh; set gatewayPort if it does not use 10123.',
+  },
+  'gateway.agentReady': {
+    zh: '在客户端里打开一次对话，让助手完成初始化后再试。',
+    en: 'Open one conversation in the client so the agent finishes initialising, then retry.',
+  },
+  'auth.source': {
+    zh: '跑 dsh-marvis login 重新抓一次凭据；确认本机 Marvis 已登录。',
+    en: 'Run dsh-marvis login to capture a fresh credential; make sure the desktop app is signed in.',
+  },
+  'wallet.fresh': {
+    zh: '打开概览页并点刷新（带 fresh=1）强制重新读一次余额。',
+    en: 'Open the overview tab and refresh (fresh=1) to force a new balance read.',
+  },
+  'budget.over': {
+    zh: '调大 budgetDailyTokens，或关掉 budgetEnabled；也可以等明日自动重置。',
+    en: 'Raise budgetDailyTokens, turn off budgetEnabled, or wait for tomorrow\'s reset.',
+  },
+  'limiter.consecutiveRateLimits': {
+    zh: '降低 maxConcurrent 或调大 minIntervalMs，等冷却结束再继续。',
+    en: 'Lower maxConcurrent or raise minIntervalMs, then wait out the cooldown.',
+  },
+  'state.dir': {
+    zh: '检查目录权限，或在配置里换一个可写的 stateDir。',
+    en: 'Check the directory permissions, or point stateDir at a writable location.',
+  },
+  'models.count': {
+    zh: '确认客户端已登录且模型目录加载完成，然后刷新。',
+    en: 'Make sure the client is signed in and its model catalogue loaded, then refresh.',
+  },
+  'snapshots.age': {
+    zh: '打开一次概览页即可写入今日快照；长期不写说明每日快照没在跑。',
+    en: 'Open the overview tab once to record today; a long gap means the daily job is not running.',
+  },
+  'accounts.empty': {
+    zh: '点账号池页的「本机登录」按钮自动探测，或在下面手动添加一个账号。',
+    en: 'Use the detect entry on the account-pool tab, or add an account by hand below it.',
+  },
+  'check.error': {
+    zh: '这一项的数据读不出来；刷新一次，若仍然失败请把诊断页内容一起反馈。',
+    en: 'This check could not read its input; refresh once, and include the diagnostics page if it persists.',
+  },
+}
+
+/** The hint for one check id; an unknown id yields empty strings, never a guess. */
+export function checkHintFor(id: string): CheckHint {
+  return CHECK_HINTS[id] ?? { zh: '', en: '' }
+}

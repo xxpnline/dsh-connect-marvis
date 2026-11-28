@@ -29,6 +29,9 @@ interface Report {
   checkedAt?: string
 }
 interface DiagCheck {
+  /** What to try about it; empty when the server has no advice for this id. */
+  hint?: string
+  hintEn?: string
   id?: string
   label?: string
   labelEn?: string
@@ -69,6 +72,11 @@ function checkLabel(check: DiagCheck, text: Text): string {
   return check.labelEn || check.label || check.id || ''
 }
 
+function checkHint(check: DiagCheck): string {
+  if (localeId() === 'zh') return check.hint || ''
+  return check.hintEn || check.hint || ''
+}
+
 /** Counts come from the server; when they are missing they are derived so the badge never lies. */
 function checkCounts(checks: DiagCheck[], summary: CheckSummary | undefined): CheckSummary {
   if (summary && (typeof summary.ok === 'number' || typeof summary.warn === 'number' || typeof summary.fail === 'number')) {
@@ -105,12 +113,21 @@ function checksSection(payload: { checks?: DiagCheck[]; summary?: CheckSummary }
       checks.map(function (check, index) {
         var level = checkLevel(check.level)
         var marker = 'marvis-check-' + checkMarker(check, index)
+        var advice = checkHint(check)
         return React.createElement(
           'div',
           { key: marker, className: 'dcm-check dcm-check-' + level, 'data-dsh-ui': marker, 'data-level': level },
           React.createElement('span', { className: 'dcm-check-dot' }),
           React.createElement('span', { className: 'dcm-check-label' }, checkLabel(check, text)),
           React.createElement('span', { className: 'dcm-check-detail' }, check.detail || ''),
+          advice && level !== 'ok'
+            ? React.createElement(
+              'details',
+              { className: 'dcm-check-hint' },
+              React.createElement('summary', { 'data-dsh-ui': marker + '-hint' }, text.checkHint || ''),
+              React.createElement('p', { className: 'dcm-check-advice' }, advice),
+            )
+            : null,
         )
       }),
     ),

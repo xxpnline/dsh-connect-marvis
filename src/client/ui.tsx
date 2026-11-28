@@ -148,6 +148,61 @@ export function LoadError(props: { message: string; retryLabel: string; onRetry:
     ),
   )
 }
+/**
+ * Which dashboard reads failed, without hiding the ones that worked.
+ *
+ * readAll() settles the eight reads independently, so three healthy tabs and one blank tab is a
+ * normal state — normal, but not self-explanatory. This banner names the keys and keeps the full
+ * sentences one click away, so a 500 on /models does not look like "you have no models".
+ */
+export interface PartialLoadProps {
+  /** The "{count} of {total}" sentence, already formatted by the caller. */
+  message: string
+  rows: Array<{ key: string; message: string }>
+  detailLabel: string
+  retryLabel: string
+  onRetry: () => void
+}
+
+export function PartialLoad(props: PartialLoadProps): React.ReactElement {
+  return React.createElement(
+    'div',
+    { className: 'dcm-banner dcm-banner-warn', role: 'status', 'data-dsh-ui': 'marvis-partial-load' },
+    React.createElement(
+      'div',
+      { className: 'dcm-banner-main' },
+      React.createElement('span', { className: 'dcm-banner-text' }, props.message),
+      props.rows.length > 0
+        ? React.createElement(
+          'details',
+          { className: 'dcm-banner-detail' },
+          React.createElement('summary', { 'data-dsh-ui': 'marvis-partial-load-detail' }, props.detailLabel),
+          React.createElement(
+            'ul',
+            { className: 'dcm-banner-list' },
+            props.rows.map((row) => React.createElement(
+              'li',
+              { key: row.key, 'data-dsh-ui': 'marvis-partial-load-' + row.key },
+              React.createElement('code', { className: 'dcm-chip' }, row.key),
+              ' ',
+              row.message,
+            )),
+          ),
+        )
+        : null,
+    ),
+    React.createElement(
+      'button',
+      {
+        type: 'button',
+        className: 'dcm-button dcm-small',
+        onClick: props.onRetry,
+        'data-dsh-ui': 'marvis-partial-retry',
+      },
+      props.retryLabel,
+    ),
+  )
+}
 
 /**
  * A dialog the bundle draws itself.

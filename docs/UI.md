@@ -408,3 +408,54 @@ v1.4 把**设置**和**动作**分开：账号的测试 / 删除 / 导入仍然�
 
 代码质量：`isRecord` 的 16 份副本合并成 1 份（服务端 `src/util.ts`、客户端 `types.ts`，统一拒绝数组）——
 合并时发现只有 `cloud-accounts.ts` 那一份拒绝数组，其余 15 份不拒绝，所以这是修掉一个潜在的形状误判而不是纯搬迁。
+
+## 17. v1.6v1.6 部分失败与建议
+
+v1.5 把「整页失败」说清楚了（错误保真 + 失败条 + 错误边界）。这一版补的是**部分失败**：
+十路数据里挂了两路，以前看见的是空表，现在看见的是一条点名到路由的黄色提示。同一版顺手把
+两个顶到 500 行结构闸的文件拆开，并给体检项补上「该怎么做」。
+
+### 一、逐路失败：数据层不再吞掉一半的成功
+
+| 缺口 | 以前 | 现在 |
+|---|---|---|
+| `readAll()` | 八个位置索引从 `Promise.allSettled` 里挑，失败项直接变 `null` | 一张 `DASHBOARD_READS` 表（键 + 路径成对）驱动，失败项进 `data.failed`，含 `key` 与服务器原话 |
+| 设置页 | 只有整页错误条 | 另有黄色 `PartialLoad` 条：「8 项数据里有 2 项没取到」，展开逐条点名，右侧「重试」 |
+| 老服务器 | — | `readFailures()` 对缺失字段返回 `[]`，坏行（`key` 不是字符串）被丢弃 |
+
+marker：`marvis-partial-load`（`role=status`）、`marvis-partial-load-detail`（`<summary>`）、
+`marvis-partial-load-<key>`（每条）、`marvis-partial-retry`。
+
+**为什么用原生 `<details>` 而不是状态**：测试沙箱把 `useState` 恒定为 `null`，用状态写的展开态既测不到，
+在 shim 下也不会自己打开。原生元素在没有任何 JS 的情况下就能展开，省掉一层状态。
+
+### 二、体检建议：从「是什么」到「该做什么」
+
+`buildChecks()` 的每一项多两个字段：`hint` / `hintEn`。措辞收在 `src/check-hints.ts`：
+
+- `CHECK_HINTS` 是有序表，键就是 check id；`checkHintFor(id)` 对未知 id 返回 `{zh:'', en:''}`，**不猜**。
+- 面板把建议折进每行末尾的 `<details class="dcm-check-hint">`，`<summary>` 是「建议」两个字；
+  有建议才画，没有就与旧版逐字节一致（`marvis-check-<id>-hint` 为 `null`）。
+- 服务端多出的字段对旧客户端是纯增益：它们忽略 `hint`，数组形状没变。
+
+### 三、结构：把顶到闸的两处拆开
+
+| 文件 | 拆分前 | 拆分后 | 做法 |
+|---|---|---|---|
+| `src/web-routes-actions.ts` | 490 行（limit 500） | 405 行 | `detectMachineAccount` + 六个接口搬到 `src/account-detect.ts`，原文件保留 `export { detectMachineAccount }` 与 `export type { … }` 再导出，既有 import 路径与测试全部照旧 |
+| `src/web-routes-console.ts` | 516 行（已红） | 466 行 | 11 条建议文案搬到 `src/check-hints.ts` |
+
+再次导出是刻意的：`tests/v2-routes-validation.test.mjs`、`tests/web-routes.test.mjs`、`tests/v2-routes-order.test.mjs`
+都从 `.v2-test/targets/web-routes-actions.js` 取 `detectMachineAccount`。**移动实现而不是移动接口**，
+让结构闸松下来而测试面不动。
+
+### 四、新增测试
+
+- `C52` 逐路失败：八路都请求、失败项为 `null`、`failed[0].key === 'models'`、message 保留服务器原话、`readFailures` 对
+  `{}` / `null` / 坏行健壮。
+- `C53` 黄色条与建议：`PartialLoad` 的句子、逐条 key、重试回调；诊断页有建议的 warn/fail 项画 `<details>`、
+  没有建议的完全不画，**ok 项即使带了建议也不画**——真机上十行「建议」把列表撑成两倍高，正常状态不该占这个位置。
+- `D01`–`D04` 本机账号检测：昵称优先、同 token 二次检测不重复、无 token、身份探针失败仍能建档。
+- `H01`–`H03` 建议表：双语非空且不含 UUID/token、未知 id 返回空、与 `buildChecks()` 双向对齐
+  （`check.error` 是抛错兜底，正常输入拿不到，测试里显式跳过）。
+

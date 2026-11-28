@@ -257,4 +257,7 @@ export const COPY_ZH = {
   diagnosticsEmptyHint: "诊断数据还没取到；点上面的刷新按钮重试一次。",
   modelsEmptyHint: "本机 gateway 没报出可用模型；确认 Marvis 客户端在运行后刷新。",
   dismiss: "知道了",
+  partialLoad: "{total} 项数据里有 {count} 项没取到",
+  partialLoadDetail: "看是哪几项",
+  checkHint: "建议",
 }

@@ -22,6 +22,7 @@
  * @type {Readonly<Record<string, readonly string[]>>}
  */
 export const APPROVED_EXPORT_SURFACE = Object.freeze({
+  "account-detect": Object.freeze(["detectMachineAccount"]),
   "accounts": Object.freeze(["ACCOUNTS_FILE", "AUTH_BENCH_MS", "AccountStore", "default"]),
   "activity": Object.freeze(["ACTIVITY_FILE", "ACTIVITY_KINDS", "DENIED_KEYS", "MAX_BYTES", "activityPath", "appendActivity", "readActivity", "scrubText"]),
   "adapter": Object.freeze(["MarvisAdapter", "resetConversationCache"]),
@@ -30,6 +31,7 @@ export const APPROVED_EXPORT_SURFACE = Object.freeze({
   "capabilities": Object.freeze(["ACTION_COUNT", "ACTION_META", "LANE_ACTIONS", "OBSERVED_ACTIONS", "RISK_LEVELS", "VERIFIED_ACTIONS", "assertCoverage", "lanes", "riskBreakdown"]),
   "capability-policy": Object.freeze(["LANE_IDS", "LANE_POLICY_FILE", "lanePolicyPath", "normalizeLanePolicy", "readLanePolicy", "updateLaneVisibility", "writeLanePolicy"]),
   "cdp": Object.freeze(["discoverServicePorts", "evaluate", "listTargets", "pickPageTarget"]),
+  "check-hints": Object.freeze(["CHECK_HINTS", "checkHintFor"]),
   "cloud-accounts": Object.freeze(["CLOUD_ACCOUNTS_FILE", "CLOUD_LOGIN_AUTHORIZE_QQ", "CLOUD_LOGIN_AUTHORIZE_WX", "CLOUD_LOGIN_CALLBACK", "activeAccount", "authorizeUrl", "cloudAccountsPath", "credentialsFromAccount", "discardStaging", "exchangeCallback", "importLiveAccount", "listAccounts", "loginTypeId", "maskAccount", "parseCallback", "readCloudAccounts", "removeAccount", "renameAccount", "selectAccount", "tailOf", "updateAccountTokens", "upsertAccount", "writeCloudAccounts"]),
   "cloud-adapter": Object.freeze(["CLOUD_PROVIDER_ID", "CloudAdapter", "cloudModelIds"]),
   "cloud-beacon": Object.freeze(["BEACON_APP_KEY", "beaconLoginType", "buildBusInfo", "loadBeaconAddon", "mintTicket", "newTicketContext", "resetBeaconState"]),
