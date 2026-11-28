@@ -110,8 +110,9 @@ export function SettingsPage(_props: SettingsPageProps): React.ReactElement {
         } else if (kind === 'redetect') {
           line = text.redetectResult.replace('{reason}', String((p && p.reason) || ''))
         } else if (kind === 'lane') {
-          // Folding is a view change, not a failure: say which lane moved, not "action failed".
-          line = (text.laneSaved || '').replace('{lane}', String((p && p.lane) || ''))
+          // Folding is a view change, not a failure: report how many lanes the save left folded.
+          const lanesSaved = p && Array.isArray(p.hiddenLanes) ? p.hiddenLanes.length : 0
+          line = (text.laneSavedCount || text.laneSaved || '').replace('{n}', String(lanesSaved))
         } else {
           line = ok ? text.actionOk : text.actionFailed
           if (p && p.message) line += ' · ' + p.message
@@ -137,7 +138,10 @@ export function SettingsPage(_props: SettingsPageProps): React.ReactElement {
       })
       .catch(function (error: unknown) {
         const message = isRecord(error) ? error.message : error
-        setResult({ ok: false, text: text.actionFailed.replace('{action}', kind) + ' · ' + String(message || error) })
+        if (kind === 'pool' || kind === 'lane') {
+          // A settings write that failed must say so in its own words, not "action failed".
+          setResult({ ok: false, text: (text.saveFailed || '{message}').replace('{message}', String(message || error)) })
+        } else setResult({ ok: false, text: text.actionFailed.replace('{action}', kind) + ' · ' + String(message || error) })
       })
       .then(function () {
         setBusy(false)

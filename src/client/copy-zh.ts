@@ -234,4 +234,12 @@ export const COPY_ZH = {
   healthCardHint: "{warn} 项提醒 · {fail} 项异常",
   healthCardOk: "全部正常",
   healthCardUnknown: "还没有体检数据",
+  // v1.4 settings need a save step: a switch is a setting, not an action.
+  save: "保存",
+  saving: "保存中…",
+  discard: "放弃修改",
+  dirtyHint: "● 未保存",
+  savedHint: "已保存",
+  saveFailed: "保存失败：{message}",
+  laneSavedCount: "已保存分组视图：折叠 {n} 组",
 }

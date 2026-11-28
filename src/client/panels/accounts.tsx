@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { ActionResult } from '../ui.js'
 import { ActivityRows, AccountTable, AddAccountForm, renderAccountsBody, type AccountDraft } from './accounts-parts.js'
+import { dirtyKeys, mergeDraft, toggleDraftField } from '../draft.js'
 
 type Text = Record<string, string>
 type ActionFn = (kind: string, ref: string | null, payload?: Record<string, unknown>) => void
@@ -75,6 +76,9 @@ export function AccountsTab(props: AccountsTabProps): React.ReactElement {
   var draftPair = React.useState<AccountDraft>({})
   var draft = draftPair[0] || {}
   var setDraft = draftPair[1]
+  var policyDraftPair = React.useState<Partial<Policy> | null>(null)
+  var policyDraft = policyDraftPair[0]
+  var setPolicyDraft = policyDraftPair[1]
   var fileRef = React.useRef<HTMLInputElement | null>(null)
 
   var ids = accounts.map(function (account) { return account.id })
@@ -95,6 +99,19 @@ export function AccountsTab(props: AccountsTabProps): React.ReactElement {
     var next = Object.assign({}, draft)
     next[field] = value
     setDraft(next)
+  }
+  var setPolicyField = function (field: string, value: boolean) {
+    setPolicyDraft(toggleDraftField(policy as unknown as Record<string, unknown>, policyDraft as unknown as Record<string, unknown> | null, field, value) as Partial<Policy>)
+  }
+  var discardPolicy = function () { setPolicyDraft(null) }
+  var savePolicy = function () {
+    // Only the fields the operator actually moved: the server merges the patch over the file.
+    var changed = dirtyKeys(policy as unknown as Record<string, unknown>, policyDraft as unknown as Record<string, unknown> | null)
+    if (!changed.length) return
+    var merged = mergeDraft(policy as unknown as Record<string, unknown>, policyDraft as unknown as Record<string, unknown> | null)
+    var patch: Record<string, unknown> = {}
+    changed.forEach(function (key) { patch[key] = merged[key] })
+    act('pool', null, patch)
   }
   var addForm = AddAccountForm({ text: text, form: draft, setField: setField, busy: busy, act: act, compact: accounts.length > 0 })
 
@@ -142,6 +159,10 @@ export function AccountsTab(props: AccountsTabProps): React.ReactElement {
     selectNone: selectNone,
     table: table,
     policy: policy,
+    policyDraft: policyDraft,
+    onPolicyDraft: setPolicyField,
+    savePolicy: savePolicy,
+    discardPolicy: discardPolicy,
     pool: pool,
     importMode: importMode,
     setImportMode: setImportMode,

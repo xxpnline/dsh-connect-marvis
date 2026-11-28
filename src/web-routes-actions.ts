@@ -17,7 +17,7 @@
 import { AccountStore } from './accounts.js'
 import { appendActivity } from './activity.js'
 import { normalizePolicy, policyPath, readPolicy, writePolicy } from './pool.js'
-import { updateLaneVisibility } from './capability-policy.js'
+import { updateLaneVisibility, writeLanePolicy } from './capability-policy.js'
 import { checkHealth } from './gateway.js'
 import { CODES, MarvisError, messageFor, type Locale } from './errors.js'
 import { readIdentity } from './identity.js'
@@ -278,6 +278,13 @@ export async function runAction(o: ActionContext, action: string, req: ReqLike, 
 
       case 'capability-lane': {
         // Folding a lane only changes what the console draws; the gateway surface is fixed.
+        // Two shapes: `{lanes: [...]}` saves a whole view at once (what the console does now),
+        // `{lane, hidden}` flips one (kept for the CLI and for existing callers).
+        if (Array.isArray(body.lanes)) {
+          const saved = await writeLanePolicy({ home: o.home, env: o.env }, body.lanes)
+          appendActivity(o.home, 'capability-lane', { lanes: saved.hiddenLanes.length }, { env: o.env })
+          return sendJson(res, 200, { ok: true, action, lane: '*', hidden: saved.hiddenLanes.length > 0, ...saved })
+        }
         const result = await updateLaneVisibility({ home: o.home, env: o.env }, body)
         appendActivity(o.home, 'capability-lane', { lane: result.lane, hidden: result.hidden }, { env: o.env })
         return sendJson(res, 200, { ok: true, action, ...result })

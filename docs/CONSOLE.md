@@ -50,7 +50,7 @@ tab 列表是 `client.js` 的 `TABS`（当前 :1471），中文标题在 `COPY`�
 
 ## 2. 三十条路由
 
-前缀 `WEB_ROUTE_PREFIX = '/marvis'`（`web-routes.js:51`），路由表 `ROUTE_PATHS`（:60）。v0.4 收口时从 12 条扩到 16 条：新加的 4 个 `accounts-*` 与 `activity` 都是追加在表尾，表头注释说明"只能追加，T44 断言索引"。v0.5 追加 `pool` 与 `pool-policy`；v0.8 追加 7 条 `cloud-*`（2 GET + 5 POST）；v0.9 追加第 8 条 `cloud-check`（POST，登录体检 + 顺带续期）；v1.1 追加三条 `cloud-qr-*`（POST，控制台自己开一个一次性浏览器把二维码画出来并读回调）；v1.3 追加 `capability-lane`（POST，折叠一组能力表的显示），全部同样只追加、不改既有索引。
+前缀 `WEB_ROUTE_PREFIX = '/marvis'`（`web-routes.js:51`），路由表 `ROUTE_PATHS`（:60）。v0.4 收口时从 12 条扩到 16 条：新加的 4 个 `accounts-*` 与 `activity` 都是追加在表尾，表头注释说明"只能追加，T44 断言索引"。v0.5 追加 `pool` 与 `pool-policy`；v0.8 追加 7 条 `cloud-*`（2 GET + 5 POST）；v0.9 追加第 8 条 `cloud-check`（POST，登录体检 + 顺带续期）；v1.1 追加三条 `cloud-qr-*`（POST，控制台自己开一个一次性浏览器把二维码画出来并读回调）；v1.3 追加 `capability-lane`（POST，折叠一组能力表的显示），全部同样只追加、不改既有索引；v1.4 没加路由，只给 `capability-lane` 加了「整集写入」的请求形态。
 
 | # | 方法 | 路径 | 用途 |
 | --- | --- | --- | --- |
@@ -83,7 +83,7 @@ tab 列表是 `client.js` 的 `TABS`（当前 :1471），中文标题在 `COPY`�
 | 27 | POST | `/marvis/cloud-qr-start` | 开一次扫码登录轮次，返回二维码（data URL）与 session id |
 | 28 | POST | `/marvis/cloud-qr-poll` | 轮询轮次状态：`pending` / `scanned` / `done` / `failed` / `expired` |
 | 29 | POST | `/marvis/cloud-qr-cancel` | 主动关掉轮次并回收临时浏览器目录 |
-| 30 | POST | `/marvis/capability-lane` | 折叠/展开一组能力表（只改控制台画什么） |
+| 30 | POST | `/marvis/capability-lane` | 折叠/展开能力表（只改控制台画什么）；v1.4 起也接受整集 `{lanes:[...]}` 保存 |
 
 第 31 个 handler 是前缀兜底 `notFoundEndpoint()`（`web-routes.js:520`，在 :535 追加）：`/marvis` 下其余路径统一 404，**只看 loopback、不看 method**——`POST /marvis/nope` 也是 404 而不是 405。
 
@@ -104,7 +104,7 @@ tab 列表是 `client.js` 的 `TABS`（当前 :1471），中文标题在 `COPY`�
 | `accounts-import` | `{"payload": object, "mode"?: merge 或 replace}` | `{ok,action,mode,added,skipped,failed[],accounts[],activeId}` |
 | `accounts-redetect` | `{}` | `{...detected, ok, action, accounts[], activeId}` |
 | `pool-policy` | 任意 `PoolPolicy` 键（`autoSwitch`/`switchOnQuota`/…） | `{ok,action,policy,file}` |
-| `capability-lane` | `{"lane": string, "hidden": boolean}`，`lane:"*"` + `hidden:false` 一次全展开 | `{ok,action,lane,hidden,hiddenLanes,file}` |
+| `capability-lane` | `{"lane": string, "hidden": boolean}`，`lane:"*"` + `hidden:false` 一次全展开；或 v1.4 的整集形态 `{"lanes": string[]}`（空数组 = 全部展开） | `{ok,action,lane,hidden,hiddenLanes,file}` |
 
 细节：
 
@@ -116,6 +116,10 @@ tab 列表是 `client.js` 的 `TABS`（当前 :1471），中文标题在 `COPY`�
 - `accounts-redetect` 不接收字段，直接调用 `detectMachineAccount`，返回 `found`/`created`/`label`/`accountId`/`identity`，`ok` 等于 `found === true`。
 - `pool-policy` 只收 `normalizePolicy({})` 的键，body 里一个都没有是 400 `no policy field in body`；写入后账号轮换策略立即生效。
 - `capability-lane` **只影响控制台画什么**：`capability-policy.json` 里记的是「哪些能力表折起来了」，网关的 33 个 action 一个都没被禁用，插件调用链上也没有代码读这个文件。未知 lane、`hidden` 非布尔、缺 `lane` 都是 400 且不落盘。
+- `capability-lane` 的两种形态不是历史包袱，是两种并发模型的取舍：**逐组**形态（`{lane, hidden}`）用于任意一次单点切换，
+  它读整个文件、改一项、写回；**整集**形态（`{lanes}`）用于「保存」——控制台编辑的是草稿，按下保存时它只知道
+"现在应该折叠哪几组"，如果这时逐组发 N 个请求，它们会在同一个 read-modify-write 上互相覆盖。`writeLanePolicy` 校验
+  非数组、空串、未知 lane，三种都是 400 且不落盘。
 
 **状态码**（`web-routes-actions.js:322` 的 catch 与 `web-routes.js:403` 的 `sendFailure`）：
 

@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { ActionResult, Row, Section } from '../ui.js'
 import { localeId } from '../locale.js'
+import { lanesDirty, laneList, toggleLaneDraft } from '../draft.js'
 
 type Text = Record<string, string>
 
@@ -156,7 +157,7 @@ function laneHead(lane: string, count: number, hidden: boolean, busy: boolean, a
         'aria-expanded': hidden ? 'false' : 'true',
         'data-dsh-ui': 'marvis-lane-toggle-' + laneMarker(lane),
         onClick: function () {
-          act.onAction('lane', null, { lane: lane, hidden: !hidden })
+          act.onFold(lane)
         },
       },
       label,
@@ -168,6 +169,88 @@ interface LaneAction {
   text: Text
   busy: boolean
   onAction: (kind: string, ref: string | null, payload?: Record<string, unknown>) => void
+  /** A fold click edits the draft; nothing is written until 保存. */
+  onFold: (lane: string) => void
+  onShowAll: () => void
+}
+
+export interface FoldBarParams {
+  text: Text
+  /** Lanes folded on disk. */
+  saved: string[]
+  /** Lanes folded in the draft; null means the operator has not touched anything. */
+  draft: string[] | null
+  busy?: boolean
+  onSave: () => void
+  onDiscard: () => void
+  onShowAll: () => void
+}
+
+/**
+ * The bar that appears once a lane is folded, and carries the save step.
+ *
+ * Folding is a setting, so it needs the same commit gate as the pool switches: without it a
+ * stray click hides a whole table with no way back except folding it again. `dirty` compares
+ * the draft against disk by set equality, so folding and unfolding the same lane clears it.
+ */
+export function foldBarRow(p: FoldBarParams): React.ReactElement | null {
+  const saved = laneList(p.saved)
+  const draft = p.draft === null || p.draft === undefined ? null : laneList(p.draft)
+  const pending = draft === null ? saved : draft
+  const dirty = lanesDirty(saved, draft)
+  const busy = p.busy === true
+  if (pending.length === 0 && !dirty) return null
+  return React.createElement(
+    'div',
+    { className: 'dcm-foldbar', 'data-dsh-ui': 'marvis-foldbar' },
+    React.createElement(
+      'span',
+      { className: 'dcm-muted', 'data-dsh-ui': 'marvis-fold-count' },
+      (p.text.laneHiddenCount ?? '{n} lanes folded').replace('{n}', String(pending.length)),
+    ),
+    dirty
+      ? React.createElement('span', {
+        className: 'dcm-dirty',
+        'data-dsh-ui': 'marvis-lane-dirty',
+        'data-count': String(pending.length),
+      }, p.text.dirtyHint ?? '●')
+      : null,
+    React.createElement(
+      'button',
+      {
+        type: 'button',
+        className: 'dcm-button dcm-small dcm-primary',
+        disabled: busy || !dirty,
+        'data-dsh-ui': 'marvis-lane-save',
+        onClick: function () { p.onSave() },
+      },
+      busy ? (p.text.saving ?? '…') : (p.text.save ?? 'Save'),
+    ),
+    React.createElement(
+      'button',
+      {
+        type: 'button',
+        className: 'dcm-button dcm-small',
+        disabled: busy || !dirty,
+        'data-dsh-ui': 'marvis-lane-discard',
+        onClick: function () { p.onDiscard() },
+      },
+      p.text.discard ?? 'Discard',
+    ),
+    pending.length
+      ? React.createElement(
+        'button',
+        {
+          type: 'button',
+          className: 'dcm-button dcm-small',
+          disabled: busy,
+          'data-dsh-ui': 'marvis-fold-show-all',
+          onClick: function () { p.onShowAll() },
+        },
+        p.text.laneShowAll ?? 'Expand all',
+      )
+      : null,
+  )
 }
 
 /**
@@ -186,13 +269,29 @@ export function CapabilitiesTab(props: CapabilitiesTabProps): React.ReactElement
   const lanes = payload.gateway.lanes ?? []
   const coverage = payload.coverage
   const busy = props.busy === true
+  const savedHidden = laneList(payload.view && payload.view.hidden)
+  const draftPair = React.useState<string[] | null>(null)
+  const draft = draftPair[0]
+  const setDraft = draftPair[1]
+  const pending = draft === null || draft === undefined ? savedHidden : laneList(draft)
+  const hidden = new Set(pending)
+  const dirty = lanesDirty(savedHidden, draft)
+  const onFold = function (lane: string): void {
+    setDraft(toggleLaneDraft(savedHidden, draft, lane))
+  }
+  const onShowAll = function (): void { setDraft([]) }
+  const saveLanes = function (): void {
+    if (!dirty) return
+    if (props.onAction) props.onAction('lane', null, { lanes: laneList(draft) })
+  }
+  const discardLanes = function (): void { setDraft(null) }
   const act: LaneAction = {
     text: text,
     busy: busy,
     onAction: props.onAction || function () {},
+    onFold: onFold,
+    onShowAll: onShowAll,
   }
-  const hiddenList = (payload.view && payload.view.hidden) || []
-  const hidden = new Set(hiddenList)
   const coverageSection = coverage
     ? React.createElement(
         Section,
@@ -213,30 +312,7 @@ export function CapabilitiesTab(props: CapabilitiesTabProps): React.ReactElement
       )
     : null
   // Only shown once something is folded: an always-present bar would be noise on a fresh install.
-  const foldBar = hidden.size
-    ? React.createElement(
-        'div',
-        { className: 'dcm-foldbar', 'data-dsh-ui': 'marvis-foldbar' },
-        React.createElement(
-          'span',
-          { className: 'dcm-muted', 'data-dsh-ui': 'marvis-fold-count' },
-          (text.laneHiddenCount ?? '{n} lanes folded').replace('{n}', String(hidden.size)),
-        ),
-        React.createElement(
-          'button',
-          {
-            type: 'button',
-            className: 'dcm-button dcm-small',
-            disabled: busy,
-            'data-dsh-ui': 'marvis-fold-show-all',
-            onClick: function () {
-              act.onAction('lane', null, { lane: '*', hidden: false })
-            },
-          },
-          text.laneShowAll ?? 'Expand all',
-        ),
-      )
-    : null
+  const foldBar = foldBarRow({ text: text, saved: savedHidden, draft: draft, busy: busy, onSave: saveLanes, onDiscard: discardLanes, onShowAll: onShowAll })
   return React.createElement(
     'div',
     null,

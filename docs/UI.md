@@ -343,3 +343,37 @@ v1.2 把服务端算好的结论搬上屏之后，剩下的是三处「看得见
 样式新增 `.dcm-lane-head` / `.dcm-lane-name` / `.dcm-foldbar` / `.dcm-cloud-switch` / `.dcm-cloud-kind` /
 `.dcm-health-ok|warn|fail`；体检卡的三色徽标故意不复用 `.dcm-check-ok|warn|fail`
 （那三个类在诊断列表里是**文字颜色**，复用会把字和底一起染）。
+
+## 15. v1.4 设置要能保存：开关先改草稿，落盘只发生在「保存」
+
+v1.3 的折叠按钮与账号池的三个开关都是点一下立刻 POST。那读起来就是「没有保存按钮」，
+而且一次误点就已经改掉了下一轮对话的行为，页面里没有撤销的地方。
+
+v1.4 把**设置**和**动作**分开：账号的测试 / 删除 / 导入仍然点了就发——它们有结论要回来；
+而写进文件的设置（换号策略三项、能力分组折叠集合）先在组件里留一份草稿，按「保存」才落盘，
+「放弃修改」把草稿丢掉。
+
+| 区域 | 编辑 | 保存 | UI 标记 |
+| --- | --- | --- | --- |
+| 账号池策略 | 三个开关只改草稿，主开关的草稿值同时决定两个子开关是否可点；开关一行、提交一行（挤成一行时「保存」会被折到第二行，看起来像附注） | 「保存」只提交**真正变了**的字段；「放弃修改」回到磁盘值 | `marvis-auto-switch` / `marvis-switch-quota` / `marvis-switch-ratelimit` / `marvis-policy-dirty` / `marvis-policy-save` / `marvis-policy-discard` |
+| 能力分组 | 每个折叠按钮只改草稿；页顶的条同时显示「草稿里有几组折着」 | 保存发**整个集合**（`{lanes: [...]}`），不是逐组 diff | `marvis-lane-toggle-<lane>` / `marvis-foldbar` / `marvis-lane-dirty` / `marvis-lane-save` / `marvis-lane-discard` / `marvis-fold-show-all` |
+
+三条约束：
+
+1. **保存发的是"现在应该是什么"，不是"改了什么"**。折叠保存 `{lanes: [...]}` 整集，服务端整文件重写；
+   换号策略仍走原本的 patch 语义，但客户端只把 `dirtyKeys()` 命中的字段放进去。
+   两种写法各自对应一个真实约束：折叠若逐组发，N 个 POST 会在同一个 read-modify-write 上互相覆盖；
+   策略若整集发，会把并发改过的别的字段一起盖掉。
+2. **草稿为 `null` 才代表"没动过"**。React stub 里 `useState` 永远返回 `null`，正好是"没有草稿"，
+   所以 `mergeDraft` / `dirtyKeys` / `toggleLaneDraft` / `lanesDirty` 全是纯函数，测试不依赖状态。
+   点两下回到原值必须让草稿变空、保存按钮变灰——否则「未保存」会永远挂着。
+3. **保存失败要说保存失败**。`pool` / `lane` 两类写入失败时结果行用 `saveFailed`（`保存失败：{message}`），
+   不再复用 `actionFailed`（那是「动作失败」，口径不同）。
+
+新增 `src/client/draft.ts`（纯函数）与 `src/client/panels/policy-row.tsx`（策略三联开关 + 保存行），
+`capabilities.tsx` 的折叠条抽成 `foldBarRow()`，两个面板都只保留状态机。
+服务端只多了一个入口形态：`POST /marvis/capability-lane` 现在也接受 `{lanes: string[]}` 整集写入
+（`writeLanePolicy`），路由总数与写动作数都没变（仍 30 条 / 19 个）。
+
+样式新增 `.dcm-dirty`（未保存标记）与 `.dcm-button.dcm-primary`（保存是主操作，不是又一个开关）。
+

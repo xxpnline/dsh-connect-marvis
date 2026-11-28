@@ -28,7 +28,7 @@ export const APPROVED_EXPORT_SURFACE = Object.freeze({
   "bin": Object.freeze(["VERSION", "doctorReport", "exitCodeFor", "loadConfig", "main", "parseArgs", "runAccounts"]),
   "budget": Object.freeze(["checkBudget", "readBudget", "todayKey", "usagePath"]),
   "capabilities": Object.freeze(["ACTION_COUNT", "ACTION_META", "LANE_ACTIONS", "OBSERVED_ACTIONS", "RISK_LEVELS", "VERIFIED_ACTIONS", "assertCoverage", "lanes", "riskBreakdown"]),
-  "capability-policy": Object.freeze(["LANE_IDS", "LANE_POLICY_FILE", "lanePolicyPath", "normalizeLanePolicy", "readLanePolicy", "updateLaneVisibility"]),
+  "capability-policy": Object.freeze(["LANE_IDS", "LANE_POLICY_FILE", "lanePolicyPath", "normalizeLanePolicy", "readLanePolicy", "updateLaneVisibility", "writeLanePolicy"]),
   "cdp": Object.freeze(["discoverServicePorts", "evaluate", "listTargets", "pickPageTarget"]),
   "cloud-accounts": Object.freeze(["CLOUD_ACCOUNTS_FILE", "CLOUD_LOGIN_AUTHORIZE_QQ", "CLOUD_LOGIN_AUTHORIZE_WX", "CLOUD_LOGIN_CALLBACK", "activeAccount", "authorizeUrl", "cloudAccountsPath", "credentialsFromAccount", "discardStaging", "exchangeCallback", "importLiveAccount", "listAccounts", "loginTypeId", "maskAccount", "parseCallback", "readCloudAccounts", "removeAccount", "renameAccount", "selectAccount", "tailOf", "updateAccountTokens", "upsertAccount", "writeCloudAccounts"]),
   "cloud-adapter": Object.freeze(["CLOUD_PROVIDER_ID", "CloudAdapter", "cloudModelIds"]),

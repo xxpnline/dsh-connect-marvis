@@ -137,6 +137,14 @@ export const CSS = [
   '.dcm-field input{height:26px;padding:0 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;min-width:0}',
   '.dcm-field input:disabled{opacity:.5}',
   '.dcm-field input:focus{outline:none;border-color:var(--dsw-alias-state-business-primary)}',
+  // v1.4: a settings row is edited and then saved, so it needs a "changed" marker and a
+  // primary action that reads as the commit step rather than one more toggle.
+  '.dcm-dirty{color:var(--dsw-alias-state-warn-primary);font-size:11px;line-height:18px;white-space:nowrap}',
+  '.dcm-button.dcm-primary{background:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-bg-layer-2)}',
+  '.dcm-button.dcm-primary:disabled{opacity:.4}',
+  '@media (hover:hover){.dcm-button.dcm-primary:not(:disabled):hover{opacity:.88}}',
+  '.dcm-foldbar .dcm-button.dcm-small{margin-left:0}',
+  '.dcm-commit{margin-top:6px;align-items:center}',
   '@media (hover:hover){.dcm-button:hover{background:var(--dsw-alias-interactive-bg-hover)}}',
 ].join('')
 
