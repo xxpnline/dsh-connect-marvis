@@ -4,6 +4,10 @@ import { ProgressBar } from '../charts.js'
 import { relativeTime, formatText } from '../format.js'
 import { policySwitchRow } from './policy-row.js'
 
+// The activity list lives in its own file since v1.7.0; the names are re-exported here so
+// the accounts panel keeps importing one place.
+export { ActivityRows, type ActivityItem } from './activity.js'
+
 type Text = Record<string, string>
 type ActionFn = (kind: string, ref: string | null, payload?: Record<string, unknown>) => void
 
@@ -21,16 +25,6 @@ interface Account {
   tokenMasked?: string
   lastError?: { code?: string; message?: string }
   wallet?: { avail?: unknown; total?: unknown }
-}
-interface ActivityItem {
-  at?: unknown
-  kind?: string
-  label?: string
-  tested?: number
-  passed?: number | string
-  added?: number
-  code?: string
-  reason?: string
 }
 interface Policy {
   autoSwitch?: boolean
@@ -52,9 +46,6 @@ export interface AccountDraft {
   port?: string
   token?: string
   [field: string]: string | undefined
-}
-interface ActivityRowsParams {
-  activity: ActivityItem[]
 }
 interface BodyParams {
   text: Text
@@ -126,24 +117,6 @@ export function addAccountPayload(form: AccountDraft | null | undefined): {
 export function draftReady(form: AccountDraft | null | undefined): boolean {
   const draft = form || {}
   return String(draft.label || '').trim().length > 0 && String(draft.token || '').trim().length > 0
-}
-
-export function ActivityRows(p: ActivityRowsParams): React.ReactElement[] {
-  return p.activity.map(function (item, index) {
-    var detail: string[] = []
-    if (item.label) detail.push(item.label)
-    if (typeof item.tested === 'number') detail.push(item.passed + '/' + item.tested)
-    if (typeof item.added === 'number') detail.push('+' + item.added)
-    if (item.code) detail.push(item.code)
-    if (item.reason) detail.push(item.reason)
-    return React.createElement(
-      'li',
-      { key: 'act-' + index, className: 'dcm-item dcm-activity', 'data-dsh-ui': 'marvis-activity-' + index },
-      React.createElement('span', { className: 'dcm-badge' }, item.kind),
-      React.createElement('span', { className: 'dcm-muted' }, String(item.at || '').replace('T', ' ').slice(0, 19)),
-      React.createElement('span', null, detail.join(' · ')),
-    )
-  })
 }
 
 function accountActions(account: Account, p: AccountTableParams): React.ReactElement[] {

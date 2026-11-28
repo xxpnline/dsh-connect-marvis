@@ -12,7 +12,8 @@
 | 事实来源 | 本文引用的部分 |
 | --- | --- |
 | `lib/web-routes.js` | `ROUTE_PATHS`、`guard()`、信封与状态码政策 |
-| `lib/web-routes-actions.js` | 账号池的八个写动作、池策略、能力分组折叠、`readBody()`、`maskAccount()` |
+| `lib/web-routes-actions.js` | HTTP shell：loopback/方法门、体上限、状态码策略、`ACTION_PATHS`、`readBody()` |
+| `lib/account-actions.js` | 每个动作做什么：十个 handler + `ACTION_HANDLERS` 调度表、`maskAccount()`、失败信封 |
 | `lib/web-routes-cloud.js` | 云端账号的九个写动作（含 `cloud-check` 与三条 `cloud-qr-*`）、`readJsonBody()`（16 KiB 上限） |
 | `lib/web-routes-console.js` | models / capabilities / diagnostics payload、`ABSENT_CAPABILITIES` |
 | `lib/capabilities.js` | 7 条 lane、31 + 2 条 action 的 tier 与 risk |
@@ -270,3 +271,19 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' -d '{}' $B/marvis/cloud
 - 运行时模块 44 → **46**（`account-detect`：`detectMachineAccount` 从 `web-routes-actions` 迁出并再导出；
   `check-hints`：检查建议表），导出面 43/316 → **45/319**。
 - `src/web-routes-actions.ts` 490 → 405 行；`src/web-routes-console.ts` 516（已红）→ 466 行。
+
+## v1.7 变更摘要
+
+- 路由仍 **30 条**、写动作仍 **19 个**、请求体与响应体**一个字段都没改**：这一版是纯结构重构。
+- `web-routes-actions.js` 里的十五分支 `switch` 拆成 `account-actions.js` 的十个 handler + 一张
+  `ACTION_HANDLERS` 调度表。**状态码规则仍只有一处**（route 模块）：域失败 200、请求形状 400、其它 500。
+  Handler 只返回 JSON payload，因此不可能自己把一个"账号不存在"回成 500。
+- 运行时模块 46 → **47**（`account-actions`），导出面 45/319 → **46/332**；
+  `src/web-routes-actions.ts` 405 → **154** 行，新模块 342 行。
+- **真缺陷修复**：`ACTIVITY_KINDS` 白名单原来只有 9 项，缺 `pool-policy` 与 `capability-lane`，
+  而 `appendActivity` 的第一行就是「不在白名单 → `return false`」。所以 v1.3 的分组折叠与 v0.5 的换号策略
+  从上线起**从未写进活动流，且不报错**。现在补到 11 项；活动行还会把变动的值渲染成 `key=value`
+  （`autoSwitch=false`、`lane=token hidden=true`、`lanes=2`），没有可显示字段时不画空 span。
+- `GET /marvis/activity` 的响应形状不变，只是这两类操作开始真的出现在 `items[]` 里了；
+  老版本的 `items[]` 里当然没有它们，读到的是同一个结构。
+

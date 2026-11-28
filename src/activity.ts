@@ -29,6 +29,11 @@ export const MAX_BYTES = 256 * 1024
 /** Never persisted, even when a caller spreads its whole options object into `fields`. */
 export const DENIED_KEYS = Object.freeze(new Set(['env', 'home', 'deps', 'config', 'store', 'token', 'gateway', 'process']))
 
+/**
+ * Every kind the log accepts. `appendActivity` silently drops unknown kinds (the guard is what
+ * keeps a typo from becoming a new column), so a caller that writes a kind missing here records
+ * nothing at all — that is how the two view settings went unlogged for three releases.
+ */
 export const ACTIVITY_KINDS = Object.freeze([
   'account-add',
   'account-use',
@@ -38,6 +43,8 @@ export const ACTIVITY_KINDS = Object.freeze([
   'account-import',
   'account-export',
   'redetect',
+  'pool-policy',
+  'capability-lane',
   'snapshot',
 ])
 

@@ -193,11 +193,11 @@ node lib/bin.js version
 
 ## 状态
 
-当前版本 **`1.6.0`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1572 tests / 1571 pass / 0 fail / 1 skip**
+当前版本 **`1.7.0`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1580 tests / 1579 pass / 0 fail / 1 skip**
 （v0.7.1 首次落盘时为 1440/1439；随后修四个 Windows 文件锁缺陷与两处并发自伤新增 D122–D132 十一条、收紧 D130 与一批
 计时断言，两份通过数下限 1439→1441→1443→1447→1450→1452→1456→1461→1466→1467→1476→1481→1485（1456 是 R9 新增 B-CA09/B-CA10、T47 改写、密钥规则自测与两处临时文件权限测试后的值；1461 是 G5/G6 获得产品入口后的值；1466 是 R9e 补上 G5 成功路径与目录作用域三条测试后的值；1467 是 S25 把两个 HTTP 读取点钉到同一个 scope 后的值；1476 是修"字段存在但形状错误"五个测试并把三个把错误行为写成断言的旧测试改对之后的当前值；1481 是数组不算对象、快照日表损坏即拒绝之后的值；1485 是把锁的截止期从不跳变的单调时钟上量、并给"墙钟往前跳"和"墙钟冻结"各加一条测试之后的当前值。**注意：1444/1445/1448 只在早期草稿注释里出现过，1463 只是"新增了 R9-N2/R9-N3"的那个测试数，1470、1472、1483 是注释或工作区里写过而没有任何提交携带过的值，这些都从未作为常量提交**（`git log -S` 可查），历史数不追溯改写）；
-两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`SCANNED_NODE_FILES 45`）；
-`verify:entries --wave lib` → `RUNTIME_TOTAL 46/46`、`NODE_MODULES_OK 45/45`。
+两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`SCANNED_NODE_FILES 46`）；
+`verify:entries --wave lib` → `RUNTIME_TOTAL 47/47`、`NODE_MODULES_OK 46/46`。
 
 版本沿革：v0.1 M1–M6（unit 70）；v0.2 P1–P5（限流/预算/状态文件、多账号、用量/快照、6 场景仿真）；
 v0.3 U1–U4（只读路由、输入框胶囊、模型标签槽、额度快照与 SVG 趋势）；v0.4 五 tab 控制台 +
@@ -287,13 +287,32 @@ read-modify-write 上互相覆盖）。点两下回到原值必须让草稿变�
 导出面 43/316 → **45/319**；测试 1563 → **1572**（1571 pass / 1 skip），文案 252 → **255** 键；路由仍 30 条、写动作仍 19 个、
 存储格式没变（`checks` 数组多了两个字符串字段，旧客户端忽略即可）。
 
-防假绿闸（v0.7.1 起，v0.8.0/v0.9.x/v1.0/v1.1/v1.2/v1.3/v1.5/v1.6 抬下限）：`verify:map`（批准集合锚定在 `scripts/approved-modules.mjs` 代码里）、
+**v1.7.0 把「一个 405 行的 switch」拆成「一张表 + 十个函数」，并补上一个静默丢日志的真缺陷**：
+`runAction` 里十五个分支各自二十来行，加上路径表正好 490 行——离 500 行结构闸只差一个 action，
+每加一个动作都要重新挪代码。现在按**职责**而不是按 endpoint 拆：新模块 `src/account-actions.ts` 放「每个动作到底做什么」
+（十个 `xAction(env)` 函数 + 一张 `ACTION_HANDLERS` 调度表），`web-routes-actions.ts` 只留 HTTP 这些东西——
+loopback 门、方法门、256KB 体上限、`status policy`（域失败 200 / 请求形状 400 / 其它 500）、路径表——
+**状态码规则因此仍然只有一处**，handler 不可能自己回 500 把一次"账号不存在"说成服务器炸了。405 行降到 154 行，
+加一个动作从"改 switch"变成"加一行表 + 一条路径"。
+拆的过程中撞上一个真缺陷：活动流的 `ACTIVITY_KINDS` 白名单只有 9 项，而 v1.3/v1.4 的两个视图设置
+（`pool-policy`、`capability-lane`）根本不在里面，`appendActivity` 的第一行就是「不在白名单就 `return false`」——
+所以这两类操作从上线起就没进过活动流，而且不报错。实测：`append pool-policy -> false`。现在白名单补到 11 项，
+活动行还会把「变了什么」写出来（`autoSwitch=false`、`lane=token hidden=true`、`lanes=2`），
+以前这一类行只有一个 kind 徽标和时间戳，等于一行空话。活动列表顺手从 `accounts-parts.tsx` 拆到 `panels/activity.tsx`
+（那是另一种关注点：它只负责格式化日志行），`ActivityItem` 也只有一份定义了。
+新增 `A01`–`A07`（掩码不带 token、失败信封保留码表原话且不回显 detail、策略空 patch 被拒且真改动进日志、
+分组折叠的单条与整集两种形态、切号/移除的 ref 校验、导出拒绝 token / 导入落库、调度表覆盖每个池动作 id）、
+`C54`（活动行把变动的值写出来，没有可显示字段时不画空 span）。运行时模块 46 → **47**（`account-actions`），
+导出面 45/319 → **46/332**；测试 1572 → **1580**（1579 pass / 1 skip），测试文件 66 → **67**；
+路由仍 30 条、写动作仍 19 个、存储格式没变——这一版动的全是代码结构，没有一个新对外接口。
+
+防假绿闸（v0.7.1 起，v0.8.0/v0.9.x/v1.0/v1.1/v1.2/v1.3/v1.5/v1.6/v1.7 抬下限）：`verify:map`（批准集合锚定在 `scripts/approved-modules.mjs` 代码里）、
 `verify:coverage`（每个批准模块必须有直测或声明的可达间接测试）、`verify:surface`
-（45 模块 × 319 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1571、
-测试文件数 ≥66——删测试只会让套件变小而不会变红，下限才是让它变红的东西；测试文件另有一份
+（46 模块 × 332 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1579、
+测试文件数 ≥67——删测试只会让套件变小而不会变红，下限才是让它变红的东西；测试文件另有一份
 逐字节摘要锚在 `scripts/approved-tests.mjs`）、**`verify:env`**（三层：环境名白名单 + `process` 成员白名单 + 11 种禁用标识符；
 `src/*.ts` 的 AST 形状检查——环境名必须在读取点写字面量，禁计算键/枚举/运行时拼装；
-46 个模块在有/无测试运行器环境与 `--test-*` argv 下的行为差分）、`check:release`、`verify:fresh`（产物新鲜度：`lib/` 必须是一次全新 `src/` 构建的产物）、`verify:struct`（T-STRUCT 行数预算：`src/client/**` 与 `src/web-routes*.ts` 单文件 ≤500 行）、`verify:gates`（28 组攻击 × 9 道闸，全绿才算过）。
+47 个模块在有/无测试运行器环境与 `--test-*` argv 下的行为差分）、`check:release`、`verify:fresh`（产物新鲜度：`lib/` 必须是一次全新 `src/` 构建的产物）、`verify:struct`（T-STRUCT 行数预算：`src/client/**` 与 `src/web-routes*.ts` 单文件 ≤500 行）、`verify:gates`（28 组攻击 × 9 道闸，全绿才算过）。
 
 > 为什么四道闸不够：前四道全是元数据闸（读声明、比名字、比数量），能抓「声明不自洽」，
 > 抓不到「声明自洽而行为消失」。`verify:tests` 把「跑一遍测试」这件事本身变成闸门；测试内容的

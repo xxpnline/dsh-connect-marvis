@@ -23,7 +23,9 @@ test('V100 activity constants are stable', () => {
   assert.equal(MAX_BYTES, 256 * 1024)
   assert.equal(Object.isFrozen(ACTIVITY_KINDS), true)
   assert.equal(ACTIVITY_KINDS.includes('switch'), true)
-  assert.equal(ACTIVITY_KINDS.length, 9)
+  // Every kind a route writes must be accepted here, or `appendActivity` drops the row.
+  for (const kind of ['pool-policy', 'capability-lane']) assert.equal(ACTIVITY_KINDS.includes(kind), true)
+  assert.equal(ACTIVITY_KINDS.length, 11)
 })
 test('V101 DENIED_KEYS covers the obvious credential carriers', () => {
   for (const key of ['env', 'home', 'deps', 'config', 'store', 'token', 'gateway', 'process']) assert.equal(DENIED_KEYS.has(key), true)

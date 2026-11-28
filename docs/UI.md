@@ -409,7 +409,7 @@ v1.4 把**设置**和**动作**分开：账号的测试 / 删除 / 导入仍然�
 代码质量：`isRecord` 的 16 份副本合并成 1 份（服务端 `src/util.ts`、客户端 `types.ts`，统一拒绝数组）——
 合并时发现只有 `cloud-accounts.ts` 那一份拒绝数组，其余 15 份不拒绝，所以这是修掉一个潜在的形状误判而不是纯搬迁。
 
-## 17. v1.6v1.6 部分失败与建议
+## 17. v1.6 部分失败与建议
 
 v1.5 把「整页失败」说清楚了（错误保真 + 失败条 + 错误边界）。这一版补的是**部分失败**：
 十路数据里挂了两路，以前看见的是空表，现在看见的是一条点名到路由的黄色提示。同一版顺手把
@@ -458,4 +458,80 @@ marker：`marvis-partial-load`（`role=status`）、`marvis-partial-load-detail`
 - `D01`–`D04` 本机账号检测：昵称优先、同 token 二次检测不重复、无 token、身份探针失败仍能建档。
 - `H01`–`H03` 建议表：双语非空且不含 UUID/token、未知 id 返回空、与 `buildChecks()` 双向对齐
   （`check.error` 是抛错兜底，正常输入拿不到，测试里显式跳过）。
+
+## 18. v1.7 结构：一个 405 行的 switch 折成一张表，以及它暴露的静默丢日志
+
+### 一、拆分：按职责，不按 endpoint
+
+`runAction` 原来是一个十五分支的 `switch`，每支二十来行，加上路径表正好 490 行——`verify-struct` 的上限是 500，
+也就是说**下一个 action 无法再加入**。v1.7 把它按职责拆开，而不是按 endpoint 拆成十五个文件：
+
+| 文件 | 职责 | 行数 |
+|---|---|---|
+| `src/web-routes-actions.ts` | HTTP shell：loopback 门、方法门、256KB 体上限、`status policy`、`ACTION_PATHS`、未知 action 的 404 | 405 → **154** |
+| `src/account-actions.ts` | 每个动作做什么：十个 `xAction(env)` + `ACTION_HANDLERS` 调度表 | **342** |
+
+拆分的分界线是「错误怎么变成状态码」：域失败是 200、请求形状是 400、其它是 500——这条规则**只在 route 模块里存在一处**。
+如果每个 handler 自己写响应，就总会有人把一个「账号不存在」回成 500。所以 handler 只返回 JSON payload，状态码由
+`runAction` 统一决定。
+
+加一个 action 的成本从「改 switch」变成「加一行表 + 一条路径」：
+
+```ts
+export const ACTION_HANDLERS = Object.freeze({
+  'pool-policy': poolPolicyAction,
+  'capability-lane': capabilityLaneAction,
+  …
+} as Record<string, (env: ActionEnv) => Promise<ActionPayload>>)
+```
+
+`ActionEnv` 由 `runAction` 构建一次（`{ action, o, body, store, probeHealth, probeWallet }`），handler 不再各自
+`new AccountStore(...)`。`maskAccount()` 逐字保留原实现搬进新模块——它是**唯一**允许渲染的账号投影，
+`tokenMasked: token ? \`${token.slice(0, 8)}****(${token.length})\` : null`。
+
+### 二、顺带发现的真缺陷：两类操作从来没进过活动流
+
+`appendActivity` 的第一行是白名单闸：
+
+```ts
+if (!(ACTIVITY_KINDS as readonly string[]).includes(kind)) return false
+```
+
+而 `ACTIVITY_KINDS` 只有 9 项，**`pool-policy` 与 `capability-lane` 都不在里面**。也就是说 v1.3 加的「折叠分组」与
+v0.5 加的「换号策略」从上线起就没写过一行日志，而且不报错、返回 `false` 也没人看。实测：
+
+```
+KINDS account-add,account-use,account-remove,account-test,switch,account-import,account-export,redetect,snapshot
+append pool-policy -> false   capability-lane -> false
+```
+
+修法是把两项补进白名单（9 → 11），并且让活动行**把变动的值写出来**。原来 `ActivityRows` 只画 kind 徽标、时间戳
+和 `label/tested/added/code/reason` 五个字段——而视图设置恰恰没有 `label`，于是这一行除了徽标什么都没有。
+现在按一张有序字段表渲染 `key=value`（`autoSwitch=false`、`lane=token hidden=true`、`lanes=2`），
+``data-dsh-ui="marvis-activity-fields-<index>"`` 可断言；没有可显示字段时**不画空 span**。
+
+活动列表本身也搬到了 `src/client/panels/activity.tsx`：它只负责格式化日志行，和账号表格/策略不是一回事。
+`ActivityItem` 因此只有一份定义（`accounts.tsx` 改成从 `accounts-parts.tsx` 再导出导入）。
+
+### 三、新增测试
+
+| 测试 | 钉住什么 |
+|---|---|
+| `A01` | `maskAccount` 只给形状不给 token；无 token 的记录是 `null` 而不是空串 |
+| `A02` | 失败信封保留码表原话，**不回显** `detail` 里可能带账号名的原文 |
+| `A03` | 策略空 patch 被拒；真改动落盘**并且进活动流**（这条就是上面那个缺陷的回归网） |
+| `A04` | 分组折叠的单条形态与整集形态；整集按词汇表顺序落盘；每次保存都记日志 |
+| `A05` | `account-use`/`account-remove` 的 ref 校验与返回的池永远掩码 |
+| `A06` | 导出拒绝 `includeTokens`；导入报 `added`/`mode` |
+| `A07` | 调度表与池动作集合一一对应，五个 cloud 动词不在里面（它们由 `web-routes-cloud` 服务） |
+| `C54` | 活动行把变动的值写出来；`pool-policy` 行不再是空行；无可显示字段时不画空 span |
+
+### 四、真机复核后的一处样式调整
+
+诊断行的「建议」原来用 `margin-left:auto` 贴到右边缘，和右侧的 detail 句挤在同一行末端，
+窄面板里还会折行。改成跟在 detail 后面的小胶囊：`<summary>` 带 `border` + `border-radius:var(--dsw-radius-xs)`
++ `background:var(--dsw-alias-bg-layer-2)`，展开时（`[open]`）才 `flex:1 0 100%` 占满一行。
+折叠状态下十个 check 仍是十行，展开某一条只推开那一条。
+
+路由仍 **30** 条、写动作仍 **19** 个、存储格式没变——v1.7 没有一个新对外接口，动的全是代码结构。
 

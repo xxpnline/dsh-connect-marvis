@@ -22,6 +22,7 @@
  * @type {Readonly<Record<string, readonly string[]>>}
  */
 export const APPROVED_EXPORT_SURFACE = Object.freeze({
+  "account-actions": Object.freeze(["ACTION_HANDLERS", "accountRefreshAction", "accountRemoveAction", "accountTestAction", "accountUseAction", "accountsExportAction", "accountsImportAction", "accountsRedetectAction", "accountsTestBatchAction", "capabilityLaneAction", "failure", "maskAccount", "poolPolicyAction"]),
   "account-detect": Object.freeze(["detectMachineAccount"]),
   "accounts": Object.freeze(["ACCOUNTS_FILE", "AUTH_BENCH_MS", "AccountStore", "default"]),
   "activity": Object.freeze(["ACTIVITY_FILE", "ACTIVITY_KINDS", "DENIED_KEYS", "MAX_BYTES", "activityPath", "appendActivity", "readActivity", "scrubText"]),
