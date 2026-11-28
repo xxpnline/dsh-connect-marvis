@@ -193,11 +193,11 @@ node lib/bin.js version
 
 ## 状态
 
-当前版本 **`1.5.0`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1563 tests / 1562 pass / 0 fail / 1 skip**
+当前版本 **`1.6.0`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1572 tests / 1571 pass / 0 fail / 1 skip**
 （v0.7.1 首次落盘时为 1440/1439；随后修四个 Windows 文件锁缺陷与两处并发自伤新增 D122–D132 十一条、收紧 D130 与一批
 计时断言，两份通过数下限 1439→1441→1443→1447→1450→1452→1456→1461→1466→1467→1476→1481→1485（1456 是 R9 新增 B-CA09/B-CA10、T47 改写、密钥规则自测与两处临时文件权限测试后的值；1461 是 G5/G6 获得产品入口后的值；1466 是 R9e 补上 G5 成功路径与目录作用域三条测试后的值；1467 是 S25 把两个 HTTP 读取点钉到同一个 scope 后的值；1476 是修"字段存在但形状错误"五个测试并把三个把错误行为写成断言的旧测试改对之后的当前值；1481 是数组不算对象、快照日表损坏即拒绝之后的值；1485 是把锁的截止期从不跳变的单调时钟上量、并给"墙钟往前跳"和"墙钟冻结"各加一条测试之后的当前值。**注意：1444/1445/1448 只在早期草稿注释里出现过，1463 只是"新增了 R9-N2/R9-N3"的那个测试数，1470、1472、1483 是注释或工作区里写过而没有任何提交携带过的值，这些都从未作为常量提交**（`git log -S` 可查），历史数不追溯改写）；
-两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`SCANNED_NODE_FILES 43`）；
-`verify:entries --wave lib` → `RUNTIME_TOTAL 44/44`、`NODE_MODULES_OK 43/43`。
+两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`SCANNED_NODE_FILES 45`）；
+`verify:entries --wave lib` → `RUNTIME_TOTAL 46/46`、`NODE_MODULES_OK 45/45`。
 
 版本沿革：v0.1 M1–M6（unit 70）；v0.2 P1–P5（限流/预算/状态文件、多账号、用量/快照、6 场景仿真）；
 v0.3 U1–U4（只读路由、输入框胶囊、模型标签槽、额度快照与 SVG 趋势）；v0.4 五 tab 控制台 +
@@ -271,13 +271,29 @@ read-modify-write 上互相覆盖）。点两下回到原值必须让草稿变�
 `text.active` 那种"渲染了但键不存在"的缺口以后再也不能悄悄出现）。运行时模块 43 → **44**（`util`），导出面 42/315 → **43/316**；
 测试 1557 → **1563**（1562 pass / 1 skip），文案 237 → **252** 键；路由、写动作、存储格式**一个都没变**。
 
-防假绿闸（v0.7.1 起，v0.8.0/v0.9.x/v1.0/v1.1/v1.2/v1.3/v1.5 抬下限）：`verify:map`（批准集合锚定在 `scripts/approved-modules.mjs` 代码里）、
+**v1.6.0 让「哪一步没成」自己说出来**：上一版把"整页失败"说清楚了，这一版补的是**部分失败**和**为结构腾地方**。
+十路仪表盘数据以前用八个位置索引从 `Promise.allSettled` 里挑，任何一路挂了都只是变成 `null`，面板上看见的是空表——
+现在 `readAll()` 用一张 `DASHBOARD_READS` 表（键/路径成对，顺序与结果一一对应）驱动，失败的读**带着路由名和服务器原话**
+进 `data.failed`，设置页顶部多一条黄色条：「8 项数据里有 2 项没取到」，展开是 `models — MARVIS_INTERNAL: models exploded`
+这样逐条点名，右边一个「重试」。这条条用原生 `<details>` 而不是状态，因为测试沙箱里 `useState` 恒为 `null`，
+用状态写的展开态既没法测也会在 shim 下卡死。
+体检的十项检查第一次带上了**建议**：`buildChecks()` 每项多 `hint`/`hintEn`，措辞收在新的 `src/check-hints.ts` 里
+（未知 id 返回空串，**不猜**），面板上折进每行末尾的「建议」小三角。正常状态下仍然是一行一项，不占地方。
+之所以单独成模块，是因为内联进 `web-routes-console.ts` 后它 516 行、直接撞了 500 行结构闸——这也顺带把
+`web-routes-actions.ts` 那 490/500 的头号隐患拆开了：`detectMachineAccount` 连同它的六个接口整体搬到 `src/account-detect.ts`，
+原文件留 `export { detectMachineAccount }` 与 `export type { … }` 的再导出，**所有既有 import 路径照旧**，原文件从 490 行降到 405 行。
+新增 `C52`/`C53`（逐路失败与黄色条、建议折叠与无建议时的降级）、`D01`–`D04`（本机账号检测的四种结果）、`H01`–`H03`
+（建议表双语、未知 id、与 `buildChecks()` 的双向对齐）。运行时模块 44 → **46**（`account-detect`、`check-hints`），
+导出面 43/316 → **45/319**；测试 1563 → **1572**（1571 pass / 1 skip），文案 252 → **255** 键；路由仍 30 条、写动作仍 19 个、
+存储格式没变（`checks` 数组多了两个字符串字段，旧客户端忽略即可）。
+
+防假绿闸（v0.7.1 起，v0.8.0/v0.9.x/v1.0/v1.1/v1.2/v1.3/v1.5/v1.6 抬下限）：`verify:map`（批准集合锚定在 `scripts/approved-modules.mjs` 代码里）、
 `verify:coverage`（每个批准模块必须有直测或声明的可达间接测试）、`verify:surface`
-（43 模块 × 316 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1562、
-测试文件数 ≥64——删测试只会让套件变小而不会变红，下限才是让它变红的东西；测试文件另有一份
+（45 模块 × 319 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1571、
+测试文件数 ≥66——删测试只会让套件变小而不会变红，下限才是让它变红的东西；测试文件另有一份
 逐字节摘要锚在 `scripts/approved-tests.mjs`）、**`verify:env`**（三层：环境名白名单 + `process` 成员白名单 + 11 种禁用标识符；
 `src/*.ts` 的 AST 形状检查——环境名必须在读取点写字面量，禁计算键/枚举/运行时拼装；
-44 个模块在有/无测试运行器环境与 `--test-*` argv 下的行为差分）、`check:release`、`verify:fresh`（产物新鲜度：`lib/` 必须是一次全新 `src/` 构建的产物）、`verify:struct`（T-STRUCT 行数预算：`src/client/**` 与 `src/web-routes*.ts` 单文件 ≤500 行）、`verify:gates`（28 组攻击 × 9 道闸，全绿才算过）。
+46 个模块在有/无测试运行器环境与 `--test-*` argv 下的行为差分）、`check:release`、`verify:fresh`（产物新鲜度：`lib/` 必须是一次全新 `src/` 构建的产物）、`verify:struct`（T-STRUCT 行数预算：`src/client/**` 与 `src/web-routes*.ts` 单文件 ≤500 行）、`verify:gates`（28 组攻击 × 9 道闸，全绿才算过）。
 
 > 为什么四道闸不够：前四道全是元数据闸（读声明、比名字、比数量），能抓「声明不自洽」，
 > 抓不到「声明自洽而行为消失」。`verify:tests` 把「跑一遍测试」这件事本身变成闸门；测试内容的

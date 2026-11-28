@@ -54,13 +54,15 @@ export function testFilesOnDisk() {
 // script below is the only thing that is allowed to decide what that fact is.
 /** @type {readonly {name: string, sha256: string}[]} */
 export const APPROVED_TEST_FILES = Object.freeze([
+  { name: 'account-detect.test.mjs', sha256: 'cf768766af7068f295dff9be8bec6fda2190d3776a47fb0ccc95a578d9758a03' },
   { name: 'accounts.test.mjs', sha256: '19d3fe00cc8cf47e4d9d602d1611d1f4c64c21e9c45832030be2d8d5c36d06d7' },
   { name: 'activity.test.mjs', sha256: '62248601f995971d6021388530e3cd64d6b93bd3fd2d0a024485a1d4308f7154' },
   { name: 'adapter.test.mjs', sha256: '1f1b926136e18d8294f290dd1ed6b63d925afb535d02266eaeb020f66631d3bf' },
   { name: 'bin.test.mjs', sha256: '8c31fdb8814a9e88bc2a94fc97e7333175ee15b4310255fd9784ae53409a434f' },
   { name: 'capabilities.test.mjs', sha256: '3c9c98a5d1f15d9935d88a416b12b6d14035f437e4f75e1948fa5b8df5391549' },
   { name: 'capability-policy.test.mjs', sha256: '8cad71136477b3e564a21a67bd59f3db33d0f76a8b9efae5c04bf6f06d7bd018' },
-  { name: 'client.test.mjs', sha256: '2adb8904492406840b8f826818d3f5716599558af4a77eb4c963ee7145133e7a' },
+  { name: 'check-hints.test.mjs', sha256: '667d905652efe29b8d142443cc8568e46ab21a8ca37647c782c828555a956fde' },
+  { name: 'client.test.mjs', sha256: 'bd3d7c63e4d4836d34ea6766c8a42a951f8791ed53c258e90bf52c0e1bf7ed32' },
   { name: 'cloud-accounts.test.mjs', sha256: '4bc63b84b34751da6d26b7b133b529a8f36d3cbbe79db6313fa5825de87cb29e' },
   { name: 'cloud-adapter.test.mjs', sha256: 'a0ef77fb1475ac1db64708f3d8bfb4df5b0f7de1f48e94af1fb22d6f08acc691' },
   { name: 'cloud-beacon.test.mjs', sha256: '96054d89cd696ef7daf8a2903fd92acdf4c546a9e0ecc0f8e74c329d193ab58b' },
@@ -129,10 +131,10 @@ export const APPROVED_TEST_FILES = Object.freeze([
  * and a one-sided edit is red. Neither copy is privileged — the PAIR is the anchor, which is why
  * the failure message says "the two copies disagree" rather than "you edited the wrong file".
  */
-export const ANCHOR_MIN_PASS = 1562
+export const ANCHOR_MIN_PASS = 1571
 
 /** Second anchor for the minimum test-file count. See `ANCHOR_MIN_PASS`. */
-export const ANCHOR_MIN_TEST_FILES = 64
+export const ANCHOR_MIN_TEST_FILES = 66
 
 const BEGIN = '// --- BEGIN GENERATED ROWS'
 const END = '// --- END GENERATED ROWS'

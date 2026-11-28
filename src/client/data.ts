@@ -109,6 +109,12 @@ export function describeError(error: unknown): string {
   return String(error)
 }
 
+/** One route that did not answer, named the way the console names it. */
+export interface DataFailure {
+  key: string
+  message: string
+}
+
 export interface AllData {
   summary: unknown
   snapshots: unknown
@@ -118,33 +124,60 @@ export interface AllData {
   diagnostics: unknown
   activity: unknown
   pool: unknown
+  /** Keys of the reads that failed this round; empty when everything answered. */
+  failed: DataFailure[]
 }
 
+/**
+ * The eight reads the console makes on every poll.
+ *
+ * One table instead of eight positional indexes: the order and the key have to agree, and
+ * keeping them in two places is how a route ends up reported under the wrong name when one is
+ * inserted in the middle.
+ */
+const DASHBOARD_READS: ReadonlyArray<{ key: Exclude<keyof AllData, 'failed'>; path: string }> = [
+  { key: 'summary', path: SUMMARY_PATH + '?fresh=0' },
+  { key: 'snapshots', path: SNAPSHOTS_PATH + '?days=7' },
+  { key: 'usage', path: USAGE_PATH + '?days=7' },
+  { key: 'models', path: MODELS_PATH },
+  { key: 'capabilities', path: CAPABILITIES_PATH },
+  { key: 'diagnostics', path: DIAGNOSTICS_PATH },
+  { key: 'activity', path: ACTIVITY_PATH + '?limit=20' },
+  { key: 'pool', path: POOL_PATH },
+]
+
 export function readAll(): Promise<AllData> {
-  return Promise.allSettled([
-    fetchJson(SUMMARY_PATH + '?fresh=0'),
-    fetchJson(SNAPSHOTS_PATH + '?days=7'),
-    fetchJson(USAGE_PATH + '?days=7'),
-    fetchJson(MODELS_PATH),
-    fetchJson(CAPABILITIES_PATH),
-    fetchJson(DIAGNOSTICS_PATH),
-    fetchJson(ACTIVITY_PATH + '?limit=20'),
-    fetchJson(POOL_PATH),
-  ]).then((settled) => {
-    const pick = (i: number): unknown => {
-      const entry = settled[i]
-      return entry && entry.status === 'fulfilled' ? entry.value : null
+  return Promise.allSettled(DASHBOARD_READS.map((read) => fetchJson(read.path))).then((settled) => {
+    const data: AllData = {
+      summary: null,
+      snapshots: null,
+      usage: null,
+      models: null,
+      capabilities: null,
+      diagnostics: null,
+      activity: null,
+      pool: null,
+      failed: [],
     }
-    return {
-      summary: pick(0),
-      snapshots: pick(1),
-      usage: pick(2),
-      models: pick(3),
-      capabilities: pick(4),
-      diagnostics: pick(5),
-      activity: pick(6),
-      pool: pick(7),
-    }
+    DASHBOARD_READS.forEach((read, index) => {
+      const entry = settled[index]
+      if (entry && entry.status === 'fulfilled') {
+        data[read.key] = entry.value
+      } else {
+        // The sentence, not the key: a 404 and a 500 read differently and both are actionable.
+        data.failed.push({ key: read.key, message: describeError(entry ? entry.reason : 'no response') })
+      }
+    })
+    return data
+  })
+}
+
+/** Read the failure list off an untyped payload; a console from before v1.6 has none. */
+export function readFailures(data: unknown): DataFailure[] {
+  const record = data && typeof data === 'object' ? (data as Record<string, unknown>) : null
+  const list = record && Array.isArray(record.failed) ? record.failed : []
+  return list.filter((item): item is DataFailure => {
+    return Boolean(item && typeof item === 'object' && typeof (item as DataFailure).key === 'string')
   })
 }
 

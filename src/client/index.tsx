@@ -3,10 +3,10 @@
 import { PACKAGE_ID, SECTION_SLOT, ICON_SLOT, SECTION_ORDER, PILL_SLOT, LABEL_SLOT, PILL_ORDER, DOCK_SLOT, DOCK_ORDER, OPTIONS_SLOT, OPTIONS_ORDER, REFRESH_MS, MODEL_LABEL_OFF, SUMMARY_PATH, MODELS_PATH, CAPABILITIES_PATH, DIAGNOSTICS_PATH } from './types.js'
 import { COPY, copy, copyKeys, copyValue, readLocaleService, setHostLocale } from './locale.js'
 import { formatText, formatBalance, formatPercent, formatDays, formatCompact, formatFull, connectionText, relativeTime, usageDays, shortDate } from './format.js'
-import { createPoller, MarvisClientError, describeError, fetchJson, postJson } from './data.js'
+import { createPoller, MarvisClientError, describeError, fetchJson, postJson, readAll, readFailures } from './data.js'
 import { recordModelSelection, activeSelection, liveSelection, shouldShowPill, providerIdOf, subscribeSelection, labelText, modelCardHint, modelLabelTitle, resetSelection, isMarvisProvider } from './selection.js'
 import { CSS, STYLE_ID, installStyles } from './styles.js'
-import { TabBar, Card, Row, Section, ActionResult, LoadError, PanelBoundary, Modal, EmptyState } from './ui.js'
+import { TabBar, Card, Row, Section, ActionResult, LoadError, PanelBoundary, Modal, EmptyState, PartialLoad } from './ui.js'
 import { UsageTrend, ProgressBar, Sparkline } from './charts.js'
 import { TABS, SettingsPage } from './shell.js'
 import { Pill, PillPanel, ModelLabel, SectionIcon, neighbourOrder, pillText, pillTitle } from './capsule.js'
@@ -139,4 +139,6 @@ export const __test = {
   healthView, accountLine,
   // v1.4 save-step seams: the switch row, the fold bar, and the pure draft helpers behind both.
   policySwitchRow, foldBarRow, mergeDraft, dirtyKeys, toggleDraftField, laneList, toggleLaneDraft, lanesDirty,
+  // v1.6 seams: the per-read failure list and the banner that draws it.
+  PartialLoad, readAll, readFailures,
 }

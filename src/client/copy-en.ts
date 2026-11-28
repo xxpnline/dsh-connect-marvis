@@ -255,4 +255,7 @@ export const COPY_EN = {
   diagnosticsEmptyHint: "The diagnostics payload has not arrived yet; try the refresh button above.",
   modelsEmptyHint: "The local gateway reported no models; start the Marvis client, then refresh.",
   dismiss: "Got it",
+  partialLoad: "{count} of {total} reads did not come back",
+  partialLoadDetail: "See which",
+  checkHint: "What to do",
 }
