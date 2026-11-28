@@ -591,3 +591,57 @@ composer dock、结果行、二维码面板）读不到祖先变量，圆角与�
 `connectionState` 的三种映射与 `null`/缺字段兜底。真机六屏（1572×999）+ 520px 窄屏各看一遍：
 分段控件滑块、Toggle 绿钮、体检卡红边框、「建议」胶囊独占一行、趋势柱不再成砖。
 测试 1580 → **1581**；路由 30 条、写动作 19 个、运行时模块 47 个、文案 255 键**全都没变**。
+
+## §20 v1.9 活动记录：筛选与翻页是服务端的事
+
+活动记录（`activity.jsonl`）从 v0.7 起就有，但直到 v1.8 它都只能「看最近二十条」：
+`GET /marvis/activity?limit=20` 返回轮询页，面板直出。v1.9 给它加了按类型筛选与翻页，
+这一节记的是**为什么这些逻辑在服务端**，以及三条向后兼容规则。
+
+### 20.1 先过滤，再切页
+
+`readActivity()` 的返回形状：
+
+| 字段 | 含义 |
+|---|---|
+| `total` | 整本日志的行数 |
+| `matched` | **按类型过滤之后**剩多少行；`offset` 在这个池子里走 |
+| `offset` / `limit` | 本次取页的起点与页大小（`limit` 夹在 1..200） |
+| `next` | 下一页该传的 `offset`，最后一页是 `null` |
+| `kinds` | 整本日志里每种类型各多少行（多的在前，同数按名字排） |
+
+顺序是这套设计里唯一容易写错的地方：`filtered = newestFirst.filter(...)` 必须在
+`slice(offset, offset + limit)` **之前**。反过来做（先切二十条再看有没有这个类型）会把
+「最近二十条里没有切号」答成「没有切号」，而整本日志里可能有几百条——只看轮询页就会产生这种错觉。
+
+`offset` 与 `limit` 都在服务端夹住（负数/非数字回落 0 与 50），客户端不需要重复校验；
+`kinds` 统计的是**未过滤**的全量，所以选中某个类型时「全部」那个 chip 的数字不会跟着变小。
+
+### 20.2 三条兼容规则
+
+1. **没碰过 chip 时，渲染的就是轮询页本身。** `ActivitySection` 的 `page` 是 `null`，
+   `activity` 是 `data.activity` 原样对象。旧服务端不返回 `kinds`/`next`，看起来和以前一样。
+2. **没有 `kinds` 时退化为本地计数。** `activityKindCounts()` 先读服务端的 `kinds`，
+   缺失时才数手上的 `items`。此时 chip 的计数只描述可见窗口——但它仍然出现，下次轮询自然修正。
+3. **`next === null` 时不画「加载更多」。** 一个画出来却点不出东西的按钮比没有更糟。
+
+### 20.3 chip 用原始 kind，不用文案键
+
+chip 的标签是日志里的 `kind` 字符串（`account-use`、`pool-policy`……），不是 `text.*` 的键。
+新增一种活动类型因此**不需要翻译**就能筛，和行上的徽标是同一条规矩。
+只有「全部」「加载更多」「按类型筛选」这三句进文案表（`activityAll` / `activityMore` / `activityKinds`，共 258 键）。
+
+### 20.4 样式钩子
+
+`.dcm-chip` 本来是给 `<code>` 用的内联胶囊（18px、mono、`bg-layer-3`）。把它当 `<button>` 用会带上
+浏览器默认边框与字体，所以补了 `button.dcm-chip{ border:1px solid transparent; cursor:pointer;
+font:inherit; height:20px; padding:0 8px }` 与选中态 `.dcm-chip-on{ background:brand; color:layer-2 }`。
+`.dcm-activity-filter` 给 chip 行单独的上边距，`.dcm-need-space` 是页级错误行的间距。
+测试要注意：任何 `data-dsh-ui` 以 `marvis-activity` 开头的元素都会被 C26 当成活动行数——
+chip 与「加载更多」因此用 `marvis-actfilter*` / `marvis-actmore` / `marvis-acterror` 前缀，避开这条老断言。
+
+### 20.5 验收
+
+`A10`–`A13`（先过滤后切页、`kinds` 数整本、走到最后一页返回 `null`、日志不存在仍给出分页形状）、
+`T52b`（路由层 kind 过滤 + offset 翻页 + 负数回落）、`C56`（`activityQuery` 的四种形态与转义、
+整本计数优先、旧服务端退化、零计数不出 chip、选中态与失败页）。

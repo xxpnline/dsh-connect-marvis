@@ -57,13 +57,13 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'account-actions.test.mjs', sha256: '017c3f40bd000e0bf971fbe1afd6cd14450b905f58052e39ad102019365c2da7' },
   { name: 'account-detect.test.mjs', sha256: 'cf768766af7068f295dff9be8bec6fda2190d3776a47fb0ccc95a578d9758a03' },
   { name: 'accounts.test.mjs', sha256: '19d3fe00cc8cf47e4d9d602d1611d1f4c64c21e9c45832030be2d8d5c36d06d7' },
-  { name: 'activity.test.mjs', sha256: '62248601f995971d6021388530e3cd64d6b93bd3fd2d0a024485a1d4308f7154' },
+  { name: 'activity.test.mjs', sha256: 'cad5e54a24af771eac34b83eb86f87282a34f969960f2157f4d136d68cd7520a' },
   { name: 'adapter.test.mjs', sha256: '1f1b926136e18d8294f290dd1ed6b63d925afb535d02266eaeb020f66631d3bf' },
   { name: 'bin.test.mjs', sha256: '8c31fdb8814a9e88bc2a94fc97e7333175ee15b4310255fd9784ae53409a434f' },
   { name: 'capabilities.test.mjs', sha256: '3c9c98a5d1f15d9935d88a416b12b6d14035f437e4f75e1948fa5b8df5391549' },
   { name: 'capability-policy.test.mjs', sha256: '8cad71136477b3e564a21a67bd59f3db33d0f76a8b9efae5c04bf6f06d7bd018' },
   { name: 'check-hints.test.mjs', sha256: '667d905652efe29b8d142443cc8568e46ab21a8ca37647c782c828555a956fde' },
-  { name: 'client.test.mjs', sha256: '9e658ca43ff4b6483acd3a5c70727e0ad9fddccce70d5c72c6f030b5b5d119ec' },
+  { name: 'client.test.mjs', sha256: '9bbf6a19ce67985e595752570694b3eaaa2fbb5ec0f9fd0fbfa638ae7b0daa02' },
   { name: 'cloud-accounts.test.mjs', sha256: '4bc63b84b34751da6d26b7b133b529a8f36d3cbbe79db6313fa5825de87cb29e' },
   { name: 'cloud-adapter.test.mjs', sha256: 'a0ef77fb1475ac1db64708f3d8bfb4df5b0f7de1f48e94af1fb22d6f08acc691' },
   { name: 'cloud-beacon.test.mjs', sha256: '96054d89cd696ef7daf8a2903fd92acdf4c546a9e0ecc0f8e74c329d193ab58b' },
@@ -75,6 +75,7 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'config.test.mjs', sha256: 'a2744977455238ef53dd12f7a4d4b401e025748436f5153ebcdd9e7d0a1efde5' },
   { name: 'errors.test.mjs', sha256: 'cb063a2005e873a743c0d81aff1678e14c2aad3f6219b4b3ae17534bde10ec77' },
   { name: 'flatten.test.mjs', sha256: '0cba28207599f94e8a39b2b603a2d390947cda636933bc6dc4e82d40ce5b8782' },
+  { name: 'fs-probe.test.mjs', sha256: '668947c79ae35ce6ea7b6d99699707ffeefaefdca591aaf9277efeda351684d4' },
   { name: 'gateway.test.mjs', sha256: '5ae7641350e3bfb2ef4a31c115a66114db01579767589ae3f77275e03ac40596' },
   { name: 'i18n.test.mjs', sha256: 'd191709d81409a8f166e74e197511f5d5670bc2bdd34051205f5bed4ff723ca0' },
   { name: 'identity.test.mjs', sha256: 'cee604da0181ffb200a7457e73ecc15e119d898665645ac02ebe02a893425ec9' },
@@ -119,8 +120,8 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'v2-routes-security.test.mjs', sha256: '8e5067bcfc0c9bca00e41db2d803f268704871a8bc12965676cadc8cb1a4bbde' },
   { name: 'v2-routes-validation.test.mjs', sha256: '4a0b1477244b309925221e25d62516d3ab95e319b09a465f0475d59f97a666a0' },
   { name: 'wallet.test.mjs', sha256: '6e8778e8768a1d511c57224a1bc16564876c0cd137a247d26294f59bce7dc8d0' },
-  { name: 'web-routes-cloud.test.mjs', sha256: '163e01bb493aa3153a680c1544a45e33cb276d18013a95ea70c9fbbfa57f3efb' },
-  { name: 'web-routes.test.mjs', sha256: '3164ae7229b7f6c1d9328ce3281153e1df72b75935f9e0587d6edcc8238ba65c' },
+  { name: 'web-routes-cloud.test.mjs', sha256: 'a6f8a5702f0831ef4d0499ee78f3d8d0e78ee3590a340a202fb1c8b9a54e01c4' },
+  { name: 'web-routes.test.mjs', sha256: '0109f10208587b3a98946c38a58e8d9e6690669b182055dbef95707f735d3c60' },
 ])
 // --- END GENERATED ROWS -----------------------------------------------------
 
@@ -132,10 +133,10 @@ export const APPROVED_TEST_FILES = Object.freeze([
  * and a one-sided edit is red. Neither copy is privileged — the PAIR is the anchor, which is why
  * the failure message says "the two copies disagree" rather than "you edited the wrong file".
  */
-export const ANCHOR_MIN_PASS = 1580
+export const ANCHOR_MIN_PASS = 1596
 
 /** Second anchor for the minimum test-file count. See `ANCHOR_MIN_PASS`. */
-export const ANCHOR_MIN_TEST_FILES = 67
+export const ANCHOR_MIN_TEST_FILES = 68
 
 const BEGIN = '// --- BEGIN GENERATED ROWS'
 const END = '// --- END GENERATED ROWS'

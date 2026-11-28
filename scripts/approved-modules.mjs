@@ -80,6 +80,8 @@ export const APPROVED_RUNTIME_MODULES = Object.freeze([
   'check-hints',
   // --- v1.7.0 action handlers (1) ---
   'account-actions',
+  // --- v1.9.0 filesystem probes (1) ---
+  'fs-probe',
 ])
 
 /**

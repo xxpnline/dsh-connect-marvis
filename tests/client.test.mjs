@@ -1771,6 +1771,64 @@ test('C54 the activity list renders the values a view setting changed', () => {
   assert.match(JSON.stringify(rows[0]), /pool-policy/)
 })
 
+test('C56 the activity chips count the whole log and paging asks the server, not the page', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  const text = textOfFor(t)
+
+  // The query is the contract with the route: a chip must narrow server-side, because the
+  // twenty rows in hand cannot answer "newest of this kind".
+  assert.equal(t.activityQuery(null, 0), '/marvis/activity?limit=20')
+  assert.equal(t.activityQuery('account-use', 0), '/marvis/activity?limit=20&kind=account-use')
+  assert.equal(t.activityQuery('account-use', 40), '/marvis/activity?limit=20&kind=account-use&offset=40')
+  assert.equal(t.activityQuery(null, 20), '/marvis/activity?limit=20&offset=20')
+  assert.equal(t.activityQuery('a b', 0), '/marvis/activity?limit=20&kind=a%20b', 'a kind cannot break the query')
+
+  // Whole-log counts win over the visible rows: that is the whole point of the server field.
+  const counts = t.activityKindCounts({ total: 40, items: [{ kind: 'account-use' }, { kind: 'account-use' }, { kind: 'test' }], kinds: [{ kind: 'account-use', count: 30 }, { kind: 'test', count: 10 }] })
+  assert.equal(JSON.stringify(counts), JSON.stringify([{ kind: 'account-use', count: 30 }, { kind: 'test', count: 10 }]))
+
+  // An older server sends no kinds: count the rows we have rather than showing no chips at all.
+  const fallback = t.activityKindCounts({ items: [{ kind: 'b' }, { kind: 'a' }, { kind: 'b' }, { kind: '' }, {}] })
+  assert.equal(JSON.stringify(fallback), JSON.stringify([{ kind: 'b', count: 2 }, { kind: 'a', count: 1 }]))
+  assert.equal(JSON.stringify(t.activityKindCounts(null)), '[]')
+  assert.equal(JSON.stringify(t.activityKindCounts({ kinds: [{ kind: 'x', count: 0 }, { kind: 3 }] })), '[]', 'a zero count is not a chip')
+
+  assert.equal(t.activityNextOffset({ next: 20 }), 20)
+  assert.equal(t.activityNextOffset({ next: null }), null)
+  assert.equal(t.activityNextOffset({ next: 0 }), null)
+  assert.equal(t.activityNextOffset({}), null, 'an older server has no next page')
+
+  // Untouched, the section renders the polled page exactly as before — no chip press needed.
+  const polled = t.ActivitySection({ text, activity: { total: 9, items: [{ at: '2026-11-28T07:00:00.000Z', kind: 'account-use', label: 'Main' }] }, page: null, onPick: () => {}, onMore: () => {} })
+  const polledTree = expand(polled)
+  assert.ok(findByMarker(polledTree, 'marvis-activity'), 'the polled rows still render')
+  assert.equal(findByMarker(polledTree, 'marvis-actmore'), null, 'nothing to page while unfiltered')
+  const allChip = findByMarker(polledTree, 'marvis-actfilter-all')
+  assert.ok(allChip, 'a chip row appears as soon as the server counts kinds')
+  assert.ok(JSON.stringify(allChip).includes(String(text.activityAll)), 'the all chip is labelled from copy')
+
+  // A pressed chip renders only that kind and offers the next page.
+  const page = t.ActivitySection({
+    text,
+    activity: { total: 9, items: [], kinds: [{ kind: 'account-use', count: 9 }] },
+    page: { kind: 'account-use', rows: [{ at: '2026-11-28T07:00:00.000Z', kind: 'account-use', label: 'Main' }], next: 20 },
+    onPick: () => {},
+    onMore: () => {},
+  })
+  const pageTree = expand(page)
+  const more = findByMarker(pageTree, 'marvis-actmore')
+  assert.ok(more, 'a next page is offered when the server says there is one')
+  assert.ok(JSON.stringify(more).includes(text.activityMore))
+  const picked = findByMarker(pageTree, 'marvis-actfilter-account-use')
+  assert.ok(JSON.stringify(picked).includes('dcm-chip-on'), 'the picked kind reads as pressed')
+  assert.equal(picked.props['aria-pressed'], true)
+
+  // An empty filtered page says so instead of rendering an empty list.
+  const empty = expand(t.ActivitySection({ text, activity: { items: [] }, page: { kind: 'test', rows: [], next: null, error: 'boom' }, onPick: () => {}, onMore: () => {} }))
+  assert.ok(findByMarker(empty, 'marvis-activity-empty'))
+  assert.ok(findByMarker(empty, 'marvis-acterror'), 'a failed page shows why instead of looking empty')
+})
 test('C55 a setting reads as a switch, and the connection says which state it is in', () => {
   const { module } = loadBundle()
   const t = module.__test
@@ -1830,6 +1888,57 @@ test('C55 a setting reads as a switch, and the connection says which state it is
   assert.equal(c({}).className, 'dcm-conn-idle')
   assert.equal(c(null).state, 'unknown')
   assert.equal(c({ connection: {} }).state, 'unknown')
+})
+
+test('C57 a log row is a line, not a card: the stylesheet keeps its density rules', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  const css = String(t.CSS)
+
+  // Every assertion below was a real defect seen on screen and invisible to the DOM tests:
+  // the row had gap/align-items but no display, so its three spans ran together as
+  // "2026-11-28 10:23:49L1"; the item margin stacked on the list gap and doubled the
+  // spacing; each row carried a card shadow; and the kind badge was as wide as its word,
+  // so no two timestamps started at the same x.
+  const rule = (selector) => {
+    const start = css.indexOf(selector + '{')
+    assert.ok(start >= 0, `${selector} must exist in the stylesheet`)
+    return css.slice(start + selector.length + 1, css.indexOf('}', start))
+  }
+
+  const row = rule('.dcm-activity')
+  assert.ok(/display\s*:\s*flex/.test(row), 'the log row must lay its parts out on a flex line')
+  assert.ok(/align-items\s*:\s*center/.test(row))
+
+  const itemInList = rule('.dcm-list>.dcm-item')
+  assert.ok(/margin-bottom\s*:\s*0/.test(itemInList), 'the list gap owns the spacing, not the item margin')
+
+  const denseRow = rule('.dcm-list>.dcm-activity')
+  assert.ok(/box-shadow\s*:\s*none/.test(denseRow), 'a log line is not a card')
+  assert.ok(/padding\s*:/.test(denseRow))
+
+  const kind = rule('.dcm-list>.dcm-activity>.dcm-badge')
+  assert.ok(/flex\s*:\s*0\s+0\s+\d+px/.test(kind), 'the kind column is a fixed width so timestamps align')
+  assert.ok(/background\s*:\s*none/.test(kind), 'in a dense list the kind is a label, not a pill')
+
+  // And the general rule, because that is how the first defect got in unnoticed: a
+  // container is given gap/align-items but never becomes a flex container. A later
+  // override may leave out display only when the base selector already declares it.
+  const bodies = new Map()
+  for (const match of css.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+    const selector = match[1].trim()
+    bodies.set(selector, (bodies.get(selector) || '') + ';' + match[2])
+  }
+  const isFlex = (selector) => /display\s*:\s*(inline-)?flex/.test(bodies.get(selector) || '')
+  for (const [selector, body] of bodies) {
+    if (!/(^|;)\s*(gap|align-items)\s*:/.test(body)) continue
+    if (/display\s*:/.test(body)) continue
+    const last = selector.split(/\s+|>/).filter(Boolean).pop()
+    assert.ok(
+      isFlex(selector) || isFlex('.' + last.replace(/^\./, '')) || isFlex(last),
+      `${selector} sets gap/align-items but nothing makes it a flex container`,
+    )
+  }
 })
 
 function shouldShow(module) {

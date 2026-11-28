@@ -44,6 +44,7 @@ export const APPROVED_EXPORT_SURFACE = Object.freeze({
   "config": Object.freeze(["Config", "DEFAULTS", "envDefaults", "normalizeConfig"]),
   "daily": Object.freeze(["CHECKIN_EVIDENCE", "CHECKIN_REASON", "buildDailySnapshot", "dailyDir", "writeDailySnapshot"]),
   "errors": Object.freeze(["CODES", "DSH_CODES", "MarvisError", "RETRYABLE_CODES", "codeForStatus", "dshCodeFor", "fromGatewayError", "messageFor", "toFailure"]),
+  "fs-probe": Object.freeze(["canWrite", "newestSnapshotAt"]),
   "flatten": Object.freeze(["blocksToText", "flatten", "truncate"]),
   "gateway": Object.freeze(["Gateway", "checkHealth"]),
   "i18n": Object.freeze(["LOCALES", "localeFromIntl", "localeFromSettings", "resolveLocale", "t"]),

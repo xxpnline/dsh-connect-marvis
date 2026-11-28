@@ -157,3 +157,70 @@ test('A09 a caller that spreads its whole options object cannot dump the environ
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('A10 a kind filter narrows the log before the page is cut', () => {
+  const home = tempHome()
+  try {
+    // Newest five are tests, then five older uses: filtering *after* slicing the newest page
+    // would report "no uses" even though ten uses exist.
+    for (let i = 0; i < 5; i += 1) appendActivity(home, 'account-use', { label: `u${i}` }, { env: {}, now: 1000 + i })
+    for (let i = 0; i < 5; i += 1) appendActivity(home, 'account-test', { label: `t${i}` }, { env: {}, now: 2000 + i })
+    const page = readActivity(home, { env: {}, limit: 2, kinds: ['account-use'] })
+    assert.equal(page.total, 10, 'total is the whole log')
+    assert.equal(page.matched, 5, 'matched is the filtered count')
+    assert.deepEqual(page.items.map((item) => item.label), ['u4', 'u3'], 'newest of that kind, not newest overall')
+    assert.equal(page.next, 2)
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('A11 kinds carries a count per kind, over the whole log', () => {
+  const home = tempHome()
+  try {
+    for (let i = 0; i < 3; i += 1) appendActivity(home, 'account-use', { label: `u${i}` }, { env: {}, now: 1000 + i })
+    appendActivity(home, 'account-test', { label: 't0' }, { env: {}, now: 2000 })
+    const page = readActivity(home, { env: {}, limit: 1 })
+    assert.deepEqual(page.kinds, [{ kind: 'account-use', count: 3 }, { kind: 'account-test', count: 1 }], 'busiest first, then by name')
+    assert.equal(page.items.length, 1, 'kinds is not narrowed by the page')
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('A12 offset walks the filtered list and stops with a null next', () => {
+  const home = tempHome()
+  try {
+    for (let i = 0; i < 5; i += 1) appendActivity(home, 'account-use', { label: `u${i}` }, { env: {}, now: 1000 + i })
+    const first = readActivity(home, { env: {}, limit: 2 })
+    assert.deepEqual(first.items.map((item) => item.label), ['u4', 'u3'])
+    assert.equal(first.offset, 0)
+    assert.equal(first.next, 2)
+    const second = readActivity(home, { env: {}, limit: 2, offset: first.next })
+    assert.deepEqual(second.items.map((item) => item.label), ['u2', 'u1'])
+    assert.equal(second.next, 4)
+    const last = readActivity(home, { env: {}, limit: 2, offset: 4 })
+    assert.deepEqual(last.items.map((item) => item.label), ['u0'])
+    assert.equal(last.next, null, 'the last page says so instead of sending the caller in circles')
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('A13 a missing log still answers with the paging shape', () => {
+  const home = tempHome()
+  try {
+    const page = readActivity(home, { env: {}, limit: 5, offset: 3, kinds: ['account-use'] })
+    // No log is not a failure: it is an empty log, and the caller still gets the paging shape
+    // so a chip can be pressed before the first event is ever written.
+    assert.equal(page.ok, true)
+    assert.deepEqual(page.items, [])
+    assert.equal(page.matched, 0)
+    assert.equal(page.offset, 3)
+    assert.equal(page.limit, 5)
+    assert.equal(page.next, null)
+    assert.deepEqual(page.kinds, [])
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})

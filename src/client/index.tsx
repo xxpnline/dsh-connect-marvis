@@ -14,7 +14,7 @@ import { ComposerDock, ModelMenuAccounts, MailboxPanel, MailboxBody, readAccount
 import { OverviewTab, healthView } from './panels/overview.js'
 import { AccountsTab } from './panels/accounts.js'
 import { AccountTable, AddAccountForm, addAccountPayload, draftReady, DEFAULT_GATEWAY_PORT } from './panels/accounts-parts.js'
-import { ActivityRows } from './panels/activity.js'
+import { ActivityRows, ActivitySection, activityKindCounts, activityNextOffset, activityQuery } from './panels/activity.js'
 import { ModelsTab } from './panels/models.js'
 import { CapabilitiesTab, foldBarRow } from './panels/capabilities.js'
 import { policySwitchRow } from './panels/policy-row.js'
@@ -144,4 +144,6 @@ export const __test = {
   PartialLoad, readAll, readFailures,
   // v1.7 seam: the activity list, which now renders view-setting rows too.
   ActivityRows,
+  // v1.9 seams: kind chips + paging for the activity log.
+  ActivitySection, activityKindCounts, activityNextOffset, activityQuery,
 }

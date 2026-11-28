@@ -275,6 +275,22 @@ test('K-WRC13 a QR round that cannot start a browser is a shaped failure, not a 
   assert.match(payload.session.reason, /browser not found/)
 })
 
+test('K-WRC13b a call with no provider fails before it spawns anything', async () => {
+  // The env-independence sweep calls every export with no arguments. Before this guard existed it
+  // launched a real headless browser, and the record flipped between "resolved" and "never
+  // settles" depending on whether Chrome painted in time — a green product reported as a red gate.
+  const { cloudQrStartPayload } = await import('../lib/web-routes-cloud.js')
+  for (const missing of [undefined, '', 'nope', 'qc']) {
+    const payload = await cloudQrStartPayload({ qr: { browserPath: 'H:/definitely/not/a/browser.exe' } }, missing)
+    assert.equal(payload.ok, true)
+    assert.equal(payload.session.phase, 'failed')
+    assert.match(payload.session.reason, /loginType must be QC or WX/)
+    // Nothing was spawned, so there is not even a session id to poll.
+    assert.equal(payload.session.id, '')
+    assert.equal(payload.session.qr, '')
+  }
+})
+
 test('K-WRC14 polling and cancelling an unknown round is empty rather than an error', async () => {
   const { cloudQrPollPayload } = await import('../lib/web-routes-cloud.js')
   const unknown = 'qr_deadbeefdead'

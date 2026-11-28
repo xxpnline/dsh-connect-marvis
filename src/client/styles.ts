@@ -78,6 +78,11 @@ export const CSS = [
   '.dcm-badge-on{background:var(--dsw-alias-state-success-primary);color:var(--dsw-alias-bg-layer-2)}',
   '.dcm-chip{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:var(--dcm-r-sm);background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary);font-family:var(--dcm-mono);font-size:11px;white-space:nowrap}',
   '.dcm-chips{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 0}',
+  '.dcm-chip-on{background:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-bg-layer-2)}',
+  'button.dcm-chip{border:1px solid transparent;cursor:pointer;font:inherit;height:20px;padding:0 8px;transition:background-color .16s var(--dcm-ease),color .16s var(--dcm-ease),border-color .16s var(--dcm-ease)}',
+  'button.dcm-chip:hover:not(.dcm-chip-on){background:var(--dsw-alias-interactive-bg-hover)}',
+  '.dcm-activity-filter{margin:8px 0 0}',
+  '.dcm-need-space{margin:8px 0 0;font-size:12px;line-height:17px}',
   // --- buttons --------------------------------------------------------------
   '.dcm-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:10px}',
   '.dcm-button{display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 12px;border:1px solid var(--dcm-hairline);border-radius:var(--dcm-r-sm);background:var(--dsw-alias-settings-card-fill);color:inherit;font:inherit;font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;transition:background-color .16s var(--dcm-ease),border-color .16s var(--dcm-ease),opacity .16s var(--dcm-ease),transform .12s var(--dcm-ease)}',
@@ -105,10 +110,22 @@ export const CSS = [
   '.dcm-switch-knob{position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.24);transition:transform .2s var(--dcm-ease)}',
   '.dcm-switch-on .dcm-switch-knob{transform:translateX(16px)}',
   '.dcm-dirty{color:var(--dsw-alias-state-warn-primary);font-size:11px;line-height:18px;white-space:nowrap}',
-  '.dcm-commit{margin-top:8px;align-items:center}',
+  // Always used together with .dcm-actions, which already lays it out.
+  '.dcm-commit{margin-top:8px}',
   // --- lists, activity ------------------------------------------------------
   '.dcm-list{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:8px}',
-  '.dcm-activity{gap:8px;align-items:center;font-size:12px}',
+  // `gap` and `align-items` only bite on a flex container: without the display the badge,
+  // the timestamp and the detail run together as inline text ("10:23:49L1").
+  '.dcm-activity{display:flex;gap:8px;align-items:center;font-size:12px}',
+  // The list already spaces its rows; a bottom margin on every card doubles that gap.
+  // Log rows also drop the card shadow and padding: twenty elevated cards read as noise.
+  '.dcm-list>.dcm-item{margin-bottom:0}',
+  '.dcm-list>.dcm-activity{padding:8px 12px;box-shadow:none}',
+  // A fixed kind column: badges are as wide as their text, so without this every row's
+  // timestamp starts somewhere else and the log reads as eight ragged lines. In a dense
+  // list the pill is dropped too — a 112px capsule holding a 9-character word is a box,
+  // not a label.
+  '.dcm-list>.dcm-activity>.dcm-badge{flex:0 0 104px;justify-content:flex-start;padding:0;background:none;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}',
   '.dcm-activity-fields{font-family:var(--dcm-mono);font-size:11px;opacity:.85}',
   '@media (max-width:600px){.dcm-activity{flex-wrap:wrap}.dcm-activity-fields{flex:1 0 100%;text-align:left}}',
   // --- result lines ---------------------------------------------------------

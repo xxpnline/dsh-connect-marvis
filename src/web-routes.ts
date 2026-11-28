@@ -36,7 +36,7 @@ import { ACTION_PATHS, runAction } from './web-routes-actions.js'
 import { handleSummary } from './web-routes-summary.js'
 import { cloudAccountsPayload, cloudAuthorizePayload, runCloudAction, type CloudRouteContext } from './web-routes-cloud.js'
 import { capabilitiesPayload, diagnosticsPayload, modelsPayload, poolPayload } from './web-routes-console.js'
-import { TRANSPORT_CODES, cacheStamp, errorObject, failure, isLoopback, parseDays, safeMessage, sendJson, warning } from './web-routes-util.js'
+import { TRANSPORT_CODES, cacheStamp, errorObject, failure, isLoopback, parseDays, safeMessage, sanitizeParam, sendJson, warning } from './web-routes-util.js'
 
 export { resetSummaryInflight } from './web-routes-summary.js'
 
@@ -227,14 +227,31 @@ function routesPayload() {
   }
 }
 
+/**
+ * `?limit=` (1..200), `?offset=` (skip that many matching rows) and repeated `?kind=`.
+ *
+ * The filter is applied before the limit, so `?kind=switch&limit=20` is the newest twenty
+ * switches rather than "of the newest twenty, the ones that happen to be switches" — the
+ * difference is the whole reason the filter exists. Unknown kinds are not an error: a stale
+ * bookmark must answer an empty list, not a 400.
+ */
 function activityPayload(o: Context, url: URL, now: number) {
   const raw = Number(url.searchParams.get('limit'))
   const limit = Number.isFinite(raw) && raw > 0 ? Math.min(Math.floor(raw), 200) : 50
-  const log = readActivity(o.home!, { env: o.env, limit })
+  const rawOffset = Number(url.searchParams.get('offset'))
+  const offset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0
+  const kinds = url.searchParams.getAll('kind')
+    .map((value) => sanitizeParam(value))
+    .filter((value, index, all) => value && all.indexOf(value) === index)
+  const log = readActivity(o.home!, { env: o.env, limit, offset, kinds })
   return {
     ok: log.ok,
     total: log.total,
-    limit,
+    matched: log.matched,
+    offset: log.offset,
+    limit: log.limit,
+    next: log.next,
+    kinds: log.kinds,
     items: log.items,
     ...cacheStamp(now, now, 0),
   }

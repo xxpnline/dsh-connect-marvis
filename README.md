@@ -193,11 +193,11 @@ node lib/bin.js version
 
 ## 状态
 
-当前版本 **`1.8.0`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1581 tests / 1580 pass / 0 fail / 1 skip**
+当前版本 **`1.9.0`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1617 tests / 1616 pass / 0 fail / 1 skip**
 （v0.7.1 首次落盘时为 1440/1439；随后修四个 Windows 文件锁缺陷与两处并发自伤新增 D122–D132 十一条、收紧 D130 与一批
 计时断言，两份通过数下限 1439→1441→1443→1447→1450→1452→1456→1461→1466→1467→1476→1481→1485（1456 是 R9 新增 B-CA09/B-CA10、T47 改写、密钥规则自测与两处临时文件权限测试后的值；1461 是 G5/G6 获得产品入口后的值；1466 是 R9e 补上 G5 成功路径与目录作用域三条测试后的值；1467 是 S25 把两个 HTTP 读取点钉到同一个 scope 后的值；1476 是修"字段存在但形状错误"五个测试并把三个把错误行为写成断言的旧测试改对之后的当前值；1481 是数组不算对象、快照日表损坏即拒绝之后的值；1485 是把锁的截止期从不跳变的单调时钟上量、并给"墙钟往前跳"和"墙钟冻结"各加一条测试之后的当前值。**注意：1444/1445/1448 只在早期草稿注释里出现过，1463 只是"新增了 R9-N2/R9-N3"的那个测试数，1470、1472、1483 是注释或工作区里写过而没有任何提交携带过的值，这些都从未作为常量提交**（`git log -S` 可查），历史数不追溯改写）；
-两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`SCANNED_NODE_FILES 46`）；
-`verify:entries --wave lib` → `RUNTIME_TOTAL 47/47`、`NODE_MODULES_OK 46/46`。
+两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`SCANNED_NODE_FILES 47`）；
+`verify:entries --wave lib` → `RUNTIME_TOTAL 48/48`、`NODE_MODULES_OK 47/47`。
 
 版本沿革：v0.1 M1–M6（unit 70）；v0.2 P1–P5（限流/预算/状态文件、多账号、用量/快照、6 场景仿真）；
 v0.3 U1–U4（只读路由、输入框胶囊、模型标签槽、额度快照与 SVG 趋势）；v0.4 五 tab 控制台 +
@@ -325,10 +325,69 @@ loopback 门、方法门、256KB 体上限、`status policy`（域失败 200 / �
 测试 1580 → **1581**（1 skip 不变）。**路由仍 30 条、写动作仍 19 个、运行时模块 47 个、文案 255 键、存储格式全都没变**——
 这一版没有一个新接口，把 `lib/` 换回 `a8667aa` 也一样能跑。
 
-防假绿闸（v0.7.1 起，v0.8.0/v0.9.x/v1.0/v1.1/v1.2/v1.3/v1.5/v1.6/v1.7/v1.8 抬下限）：`verify:map`（批准集合锚定在 `scripts/approved-modules.mjs` 代码里）、
+**v1.9.0 给活动记录加了「按类型筛选 + 翻页」**：这一版第一次让活动记录能被真正查询，而不是只看最近二十条。
+
+`readActivity` 的返回形状从 `{ok, items, total, path}` 扩成
+`{ok, items, total, matched, offset, limit, next, kinds, path}`：
+`total` 是整本日志的行数，`matched` 是**按类型过滤之后**剩多少行（`offset` 在这个池子里走），
+`next` 是下一页该传的 offset（最后一页是 `null`），`kinds` 是整本日志里每种类型的计数（多的在前、同数按名字排）。
+顺序很关键：**先过滤、再切页**。反过来做的话「最近二十条里没有切号」会被答成「没有切号」，
+而实际上整本日志里有几百条——这正是只看轮询页时会有的错觉。
+所有提前返回（日志不存在、读失败）也补齐了这组字段，调用方不需要分支判断。
+
+`GET /marvis/activity` 因此多了两个参数：`?kind=account-use`（可重复，去重，空白值丢弃）与 `?offset=40`
+（负数或非数字回落到 0）。`limit` 仍是 1..200、非法回落 50，**路由条数不变（30 条）、没有新增路由**。
+
+客户端 `panels/activity.tsx` 从 84 行长到 245 行，多了 `ActivitySection`（chip 行 + 行列表 + 「加载更多」）、
+`activityKindCounts`、`activityNextOffset`、`activityQuery` 四个可直测的出口。三条兼容规则：
+① 没碰过 chip 时渲染的就是轮询页本身——旧服务端（不返回 `kinds`/`next`）看起来和以前一模一样；
+② 没有 `kinds` 时退化为对当前页本地计数，chip 仍然出现，只是计数只描述可见窗口（下次轮询自然修正）；
+③ `row.next` 为 `null` 时不画「加载更多」，不会让人点进一个死循环。
+
+chip 用的是日志里的**原始 kind 字符串**，不是文案键——新增一种类型不需要翻译就能筛，
+和行上的徽标是同一条规矩。`.dcm-chip` 原本是给 `<code>` 用的，作为 `<button>` 会带浏览器默认边框，
+所以补了 `button.dcm-chip` 的按钮重置（透明边框、`cursor:pointer`、`font:inherit`、20px 高）与选中态 `.dcm-chip-on`（品牌蓝）。
+
+新增文案键三个（255 → **258**）：`activityAll`「全部」、`activityMore`「加载更多」、`activityKinds`「按类型筛选」。
+新增 `A10`–`A13`（过滤在切页之前、`kinds` 统计整本、offset 走到最后一页返回 `null`、日志不存在仍给出分页形状）、
+`T52b`（路由层按 kind 过滤 + offset 翻页 + 负数 offset 回落 + `kinds` 不受 `limit` 影响）、
+`C56`（`activityQuery` 的四种形态与 kind 转义、整本计数优先于可见行、旧服务端退化、`null`/零计数不出 chip、
+未筛选时不画「加载更多」、选中 chip 的 `dcm-chip-on` 与 `aria-pressed`、失败页显示 `marvis-acterror` 而不是空列表）。
+测试 1581 → **1617**（1616 pass / 1 skip），测试文件 67 → **68**（`tests/fs-probe.test.mjs`）；通过数下限抬到 1596。
+
+这一版还顺手做了结构余量：`src/web-routes-console.ts` 465 → 404 行（三个文件系统探针抽到新的 `src/fs-probe.ts`，
+`canWrite` / `newestSnapshotAt` / `WriteProbe` 逐字搬走、行为不变，console 仍然 re-export 它们作为唯一导入面），
+运行时模块 47 → **48**、导出面 46/332 → **47/334**。结构闸现在最大的是 `src/web-routes.ts` 464 行。
+`tests/fs-probe.test.mjs` 的 `F01`–`F08` 专测那些**从 payload 根本到不了**的否定分支（路径挂普通文件、空白输入、
+祖先链自循环、乱序快照日期取最新、损坏 JSON 吞成 `null`）。
+
+**v1.9.0 的收尾修的是「看得见但测试看不见」的四件事**（真机截图抓到，全部在 `src/client/styles.ts`）：
+
+活动记录一行由「徽标 + 时间 + 详情」三个 span 组成。`.dcm-activity` 上有 `gap:8px;align-items:center`，
+**但从 v0.3 建立客户端起就没有 `display:flex`** —— 于是这三个 span 按 inline 排版连成一串，屏幕上渲染成
+`2026-11-28 10:23:49L1`（时间与 label 粘在一起）。五个版本、五轮真机截图都没发现，因为它只在有
+`fields` 的行上才明显。同时 `.dcm-item` 自带 `margin:0 0 10px` 而 `.dcm-list` 又有 `gap:8px`，行距变成 18px；
+每行还带着卡片阴影和 12px 内边距，二十条日志看起来像二十张浮起的卡片。四条规则一起改：
+`.dcm-activity{display:flex;gap:8px;align-items:center}`、`.dcm-list>.dcm-item{margin-bottom:0}`、
+`.dcm-list>.dcm-activity{padding:8px 12px;box-shadow:none}`。
+
+第四条是徽标宽度：`account-test` 76px、`account-remove` 96px，**每行时间戳起点都不一样**，八行参差 40px。
+先试 `min-width:112px;justify-content:center`，量出实际 126px、大块空白比参差更难看；最后放弃胶囊形态，
+改成定宽纯文本列 `.dcm-list>.dcm-activity>.dcm-badge{flex:0 0 104px;justify-content:flex-start;padding:0;background:none;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}` ——
+六行徽标全 104px、时间戳左边界全 729px。密集列表里一个装着 9 个字母的胶囊是盒子，不是标签。
+
+**`C57` 把这几条钉进测试**：它不是断言渲染树（渲染树一直是对的），而是断言样式表本身——
+`.dcm-activity` 必须有 `display:flex`、`.dcm-list>.dcm-item` 必须清掉 margin、日志行必须无阴影、
+kind 列必须是定宽且无背景；外加一条通用规则：**任何设置了 `gap`/`align-items` 的规则块，必须有某个
+能命中它的规则声明了 `display:flex`**，否则报错。这条通用检查当场抓出 `.dcm-commit{margin-top:8px;align-items:center}`
+是一行无用的重复声明（它永远和 `.dcm-actions` 一起用，后者已经声明了 flex），顺手删掉。
+
+存储格式、写动作（19 个）、其余路由都没变。
+
+防假绿闸（v0.7.1 起，v0.8.0/v0.9.x/v1.0/v1.1/v1.2/v1.3/v1.5/v1.6/v1.7/v1.8/v1.9 抬下限）：`verify:map`（批准集合锚定在 `scripts/approved-modules.mjs` 代码里）、
 `verify:coverage`（每个批准模块必须有直测或声明的可达间接测试）、`verify:surface`
-（46 模块 × 332 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1580、
-测试文件数 ≥67——删测试只会让套件变小而不会变红，下限才是让它变红的东西；测试文件另有一份
+（47 模块 × 334 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1596、
+测试文件数 ≥68——删测试只会让套件变小而不会变红，下限才是让它变红的东西；测试文件另有一份
 逐字节摘要锚在 `scripts/approved-tests.mjs`）、**`verify:env`**（三层：环境名白名单 + `process` 成员白名单 + 11 种禁用标识符；
 `src/*.ts` 的 AST 形状检查——环境名必须在读取点写字面量，禁计算键/枚举/运行时拼装；
 47 个模块在有/无测试运行器环境与 `--test-*` argv 下的行为差分）、`check:release`、`verify:fresh`（产物新鲜度：`lib/` 必须是一次全新 `src/` 构建的产物）、`verify:struct`（T-STRUCT 行数预算：`src/client/**` 与 `src/web-routes*.ts` 单文件 ≤500 行）、`verify:gates`（28 组攻击 × 9 道闸，全绿才算过）。
