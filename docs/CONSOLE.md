@@ -273,6 +273,32 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' -d '{}' $B/marvis/cloud
 - `src/web-routes-actions.ts` 490 → 405 行；`src/web-routes-console.ts` 516（已红）→ 466 行。
 
 
+## v1.9 变更摘要
+
+**没有新增路由**，但 `GET /marvis/activity` 多了两个查询参数——这是本版唯一的对外形状变化：
+
+| 参数 | 语义 | 越界处理 |
+|---|---|---|
+| `?kind=account-use` | 按活动类型过滤，**可重复** | 去重、空白值丢弃；全部非法等同于不筛 |
+| `?offset=40` | 从过滤后的第 N 行开始 | 负数、非数字回落到 0 |
+
+响应从 `{ok, total, limit, items}` 扩成 `{ok, total, matched, offset, limit, next, kinds, items}`
+（`cacheStamp` 不变）。全为加法：老客户端读 `items`/`total` 的行为一字未变。
+`limit` 仍是 1..200、非法回落 50，这项没动。
+
+服务端实现落在 `src/activity.ts` 的 `readActivity()`：**先在整本日志上过滤，再按 offset 切页**，
+`matched` 是过滤后的总行数、`next` 是下一页的 offset（末页 `null`）、`kinds` 是整本日志的类型计数
+（不受本次过滤影响，所以 chip 上的数字不会跳动）。
+
+**结构**：`src/web-routes-console.ts` 465 → 404 行，三个文件系统探针
+（`canWrite` / `newestSnapshotAt` / `WriteProbe`）抽到新的 `src/fs-probe.ts`，行为逐字不变，
+console 仍然 re-export 它们作为唯一导入面。运行时模块 47 → **48**，导出面 46/332 → **47/334**，
+结构闸最大文件变成 `src/web-routes.ts` 464 行。
+
+文案 255 → **258** 键（`activityAll` / `activityMore` / `activityKinds`）。
+写动作仍 **19 个**、存储格式未变。
+详见 `docs/UI.md` §20。
+
 ## v1.8 变更摘要
 
 无接口变更。路由仍 30 条、写动作仍 19 个、运行时模块 47 个、文案 255 键、存储格式一字未改。

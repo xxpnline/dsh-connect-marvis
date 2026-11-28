@@ -140,9 +140,27 @@ function reasonText(err: unknown): string {
 
 export async function cloudQrStartPayload(
   context: CloudRouteContext = {},
-  loginType = 'QC',
+  loginType?: string,
 ): Promise<{ ok: true; session: QrSessionView }> {
-  const type = loginType === 'WX' ? 'WX' : 'QC'
+  // An unknown or missing provider must not reach `startQrSession`: that function validates its
+  // own argument, but only after this one has defaulted it, and defaulting it here is what made
+  // the env-independence probe launch a real browser on every gate run (it calls every export
+  // with no arguments) and record "never settles" whenever Chrome was slow to paint.
+  if (loginType !== 'QC' && loginType !== 'WX') {
+    return {
+      ok: true,
+      session: {
+        id: '',
+        loginType: 'QC',
+        phase: 'failed',
+        qr: '',
+        callback: '',
+        reason: 'loginType must be QC or WX',
+        remainingMs: 0,
+      },
+    }
+  }
+  const type = loginType
   try {
     const session = await startQrSession(type, context.qr ?? {})
     return { ok: true, session }

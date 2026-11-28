@@ -131,27 +131,66 @@ interface ActivityItem {
   [k: string]: unknown
 }
 
+/** One kind and how many rows the whole log holds of it. */
+export interface ActivityKindCount {
+  kind: string
+  count: number
+}
+
 interface ActivityReadResult {
   ok: boolean
   items: ActivityItem[]
   total: number
+  /** Rows left after the kind filter, i.e. the pool `offset` walks through. */
+  matched: number
+  offset: number
+  limit: number
+  /** Offset to ask for next, or null on the last page. */
+  next: number | null
+  /** Every kind present in the log with its count, newest-heavy kinds first. */
+  kinds: ActivityKindCount[]
   path: string
 }
 
 interface ReadActivityOptions extends StateDirLikeOptions {
   limit?: number
+  /** Keep only these kinds. Omitted or empty keeps every kind. */
+  kinds?: readonly string[]
+  /** How many matching rows to skip; used for "show more" without re-reading the prefix. */
+  offset?: number
+}
+
+/** The newest-first window plus the counts the filter row needs. */
+function summarizeKinds(items: readonly ActivityItem[]): ActivityKindCount[] {
+  const counts = new Map<string, number>()
+  for (const item of items) {
+    const kind = String(item.kind ?? '')
+    if (!kind) continue
+    counts.set(kind, (counts.get(kind) ?? 0) + 1)
+  }
+  return [...counts.entries()]
+    .map(([kind, count]) => ({ kind, count }))
+    .sort((a, b) => (b.count - a.count) || a.kind.localeCompare(b.kind))
 }
 
 /** Newest-first events, tolerant of a half-written last line. */
-export function readActivity(home: string, { env = process.env, limit = 50 }: ReadActivityOptions = {}): ActivityReadResult {
+export function readActivity(
+  home: string,
+  { env = process.env, limit = 50, kinds, offset = 0 }: ReadActivityOptions = {},
+): ActivityReadResult {
   const file = activityPath(home, env)
   const path = file
-  if (!existsSync(file)) return { ok: true, items: [], total: 0, path }
+  const capped = Math.max(1, Math.min(Number(limit) || 50, 200))
+  const start = Math.max(0, Math.floor(Number(offset) || 0))
+  const wanted = Array.isArray(kinds) && kinds.length ? new Set(kinds) : null
+  if (!existsSync(file)) {
+    return { ok: true, items: [], total: 0, matched: 0, offset: start, limit: capped, next: null, kinds: [], path }
+  }
   let text = ''
   try {
     text = readFileSync(file, 'utf8')
   } catch {
-    return { ok: false, items: [], total: 0, path }
+    return { ok: false, items: [], total: 0, matched: 0, offset: start, limit: capped, next: null, kinds: [], path }
   }
   const items: ActivityItem[] = []
   for (const line of text.split('\n')) {
@@ -166,7 +205,11 @@ export function readActivity(home: string, { env = process.env, limit = 50 }: Re
     }
   }
   const total = items.length
+  const kindCounts = summarizeKinds(items)
   const newestFirst = items.reverse()
-  const capped = Math.max(1, Math.min(Number(limit) || 50, 200))
-  return { ok: true, items: newestFirst.slice(0, capped), total, path }
+  const filtered = wanted ? newestFirst.filter((item) => wanted.has(String(item.kind ?? ''))) : newestFirst
+  const matched = filtered.length
+  const page = filtered.slice(start, start + capped)
+  const next = start + page.length < matched ? start + page.length : null
+  return { ok: true, items: page, total, matched, offset: start, limit: capped, next, kinds: kindCounts, path }
 }

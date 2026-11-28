@@ -67,7 +67,8 @@ interface BodyParams {
   importMode: string
   setImportMode: (value: string) => void
   fileRef: React.RefObject<HTMLInputElement | null>
-  activityRows: React.ReactElement[]
+  /** The whole activity section: chips, rows and the next-page button. */
+  activitySection: React.ReactElement
   addForm?: React.ReactElement
 }
 interface AccountTableParams {
@@ -410,13 +411,6 @@ export function renderAccountsBody(p: BodyParams): React.ReactElement {
         }),
       ),
     ),
-    React.createElement(
-      'section',
-      { className: 'dcm-section' },
-      React.createElement('h3', { className: 'dcm-section-title' }, p.text.activityTitle),
-      p.activityRows.length
-        ? React.createElement('ul', { className: 'dcm-list', 'data-dsh-ui': 'marvis-activity' }, p.activityRows)
-        : React.createElement('p', { className: 'dcm-muted', 'data-dsh-ui': 'marvis-activity-empty' }, p.text.activityEmpty),
-    ),
+    p.activitySection,
   )
 }
