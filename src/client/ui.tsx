@@ -6,12 +6,19 @@ interface CardProps {
   value: React.ReactNode
   bar?: React.ReactNode
   hint?: React.ReactNode
+  /** Optional state accent; only the health card sets it today. */
+  tone?: 'ok' | 'warn' | 'fail' | null
 }
 
 export function Card(props: CardProps): React.ReactElement {
   return React.createElement(
     'section',
-    { className: 'dcm-card', 'data-card': props.id, 'data-dsh-ui': 'marvis-card-' + props.id },
+    {
+      className: 'dcm-card',
+      'data-card': props.id,
+      'data-dsh-ui': 'marvis-card-' + props.id,
+      'data-tone': props.tone || null,
+    },
     React.createElement('h3', { className: 'dcm-card-title' }, props.title),
     React.createElement('div', { className: 'dcm-card-value' }, props.value),
     props.bar ? props.bar : null,

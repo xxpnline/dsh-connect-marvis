@@ -42,13 +42,16 @@ export function UsageTrend(props: UsageTrendProps): React.ReactElement {
   for (let index = 0; index < days.length; index += 1) if (days[index]!.total > max) max = days[index]!.total
   if (max <= 0) max = 1
   const slot = width / days.length
-  const barWidth = Math.max(2, Math.floor(slot * 0.62))
+  // A bar is a column, not a slab: it keeps a share of its slot and never grows past 26 units of
+  // the 320-wide viewBox, so two days do not become two blocks and thirty do not become a wall.
+  const barWidth = Math.max(2, Math.min(26, Math.floor(slot * 0.42)))
   const tops = days.map(function (day) {
     return padTop + plotHeight - (day.total / max) * plotHeight
   })
   const centres = days.map(function (_day, i) {
     return i * slot + slot / 2
   })
+  const baseline = height - padBottom
   return React.createElement(
     'div',
     { 'data-dsh-ui': 'marvis-usage-trend' },
@@ -71,7 +74,9 @@ export function UsageTrend(props: UsageTrendProps): React.ReactElement {
         fill: 'none',
         stroke: 'currentColor',
         strokeWidth: '1',
-        opacity: '0.45',
+        strokeLinejoin: 'round',
+        strokeLinecap: 'round',
+        opacity: '0.55',
       }),
       days.map(function (day, i) {
         return React.createElement('rect', {
@@ -79,8 +84,8 @@ export function UsageTrend(props: UsageTrendProps): React.ReactElement {
           x: (centres[i]! - barWidth / 2).toFixed(1),
           y: tops[i]!.toFixed(1),
           width: String(barWidth),
-          height: Math.max(1, height - padBottom - tops[i]!).toFixed(1),
-          rx: '2',
+          height: Math.max(1, baseline - tops[i]!).toFixed(1),
+          rx: String(Math.min(3, barWidth / 2)),
           fill: 'currentColor',
           'data-bar': day.date || String(i),
           'data-value': String(day.total),

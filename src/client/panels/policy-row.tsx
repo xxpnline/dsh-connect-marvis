@@ -30,6 +30,11 @@ export interface PolicySwitchParams {
  * A switch here writes a *setting*, not an action: it changes what the next conversation does
  * and has no answer to report. So a click only moves the draft; nothing reaches the file until
  * 保存. Account actions (test / remove / import) stay immediate — they have something to tell you.
+ *
+ * v1.8 shape: each switch is a labelled row with a real toggle on the right, the way a system
+ * settings pane does it, instead of three buttons whose label had to read "额度用尽换号: 开".
+ * The marker and `aria-pressed` contract is unchanged, so the draft tests still address the same
+ * elements; only the visual form moved.
  */
 export function policySwitchRow(p: PolicySwitchParams): React.ReactElement {
   const saved = p.policy as unknown as Record<string, unknown>
@@ -39,39 +44,53 @@ export function policySwitchRow(p: PolicySwitchParams): React.ReactElement {
   const locked = Boolean(p.busy)
   const hasDirty = dirty.length > 0
 
-  const switchButton = function (ui: string, field: string, label: string, small: boolean): React.ReactElement {
+  const switchRow = function (ui: string, field: string, label: string, hint: string, secondary: boolean): React.ReactElement {
     const on = Boolean((effective as unknown as Record<string, unknown>)[field])
-    const classes = small ? [ 'dcm-button', 'dcm-small' ] : [ 'dcm-button' ]
-    if (!on) classes.push('dcm-danger')
     // The two reason switches only matter while the master switch is on; dimming them is a
-    // statement about the saved state, not about the draft, so it follows `effective` too.
-    const secondary = field !== 'autoSwitch'
-    return React.createElement('button', {
-      type: 'button',
-      className: classes.join(' '),
-      disabled: locked || (secondary && !effective.autoSwitch),
-      'aria-pressed': on ? 'true' : 'false',
-      onClick: function () { p.onDraft(field, !on) },
-      'data-dsh-ui': ui,
-    }, label)
+    // statement about the effective state, not about the draft.
+    const off = locked || (secondary && !effective.autoSwitch)
+    const knob = React.createElement('span', { className: 'dcm-switch-knob' })
+    return React.createElement(
+      'div',
+      { key: ui, className: 'dcm-switch-row' },
+      React.createElement(
+        'span',
+        { className: 'dcm-switch-text' },
+        React.createElement('span', { className: 'dcm-switch-label' }, label),
+        hint ? React.createElement('span', { className: 'dcm-switch-hint' }, hint) : null,
+      ),
+      React.createElement('button', {
+        type: 'button',
+        role: 'switch',
+        className: on ? 'dcm-switch dcm-switch-on' : 'dcm-switch',
+        disabled: off,
+        'aria-checked': on ? 'true' : 'false',
+        // Kept for the draft/policy tests and for hosts that only read aria-pressed.
+        'aria-pressed': on ? 'true' : 'false',
+        'aria-label': label,
+        onClick: function () { p.onDraft(field, !on) },
+        'data-dsh-ui': ui,
+      }, knob),
+    )
   }
 
-  // Two rows on purpose: the switches read as "what the policy is", the row underneath reads as
-  // "commit what I just changed". One long row pushed 保存 onto a second line by itself at the
-  // real panel width, which made the save step look like an afterthought.
-  const switches: Array<React.ReactElement | null> = [
-    React.createElement('span', {
-      key: 'stats',
-      className: 'dcm-muted',
-      'data-dsh-ui': 'marvis-pool-stats',
-    }, formatText(p.text.poolStats, { usable: p.usable || 0, benched: p.benched || 0 })),
-    switchButton('marvis-auto-switch', 'autoSwitch',
-      effective.autoSwitch ? (p.text.autoSwitchOn || 'on') : (p.text.autoSwitchOff || 'off'), false),
-    switchButton('marvis-switch-quota', 'switchOnQuota',
-      p.text.switchQuota + ': ' + (effective.switchOnQuota ? p.text.on : p.text.off), true),
-    switchButton('marvis-switch-ratelimit', 'switchOnRateLimit',
-      p.text.switchRateLimit + ': ' + (effective.switchOnRateLimit ? p.text.on : p.text.off), true),
-  ]
+  const stats = React.createElement('span', {
+    key: 'stats',
+    className: 'dcm-muted',
+    'data-dsh-ui': 'marvis-pool-stats',
+  }, formatText(p.text.poolStats, { usable: p.usable || 0, benched: p.benched || 0 }))
+
+  const rows = React.createElement(
+    'div',
+    { className: 'dcm-switch-rows' },
+    switchRow('marvis-auto-switch', 'autoSwitch',
+      p.text.poolPolicyTitle || p.text.autoSwitchOn || 'auto',
+      p.text.poolPolicyHint || '', false),
+    switchRow('marvis-switch-quota', 'switchOnQuota',
+      p.text.switchQuota || 'quota', '', true),
+    switchRow('marvis-switch-ratelimit', 'switchOnRateLimit',
+      p.text.switchRateLimit || 'rate limit', '', true),
+  )
 
   const commit: Array<React.ReactElement | null> = [
     React.createElement('button', {
@@ -103,7 +122,8 @@ export function policySwitchRow(p: PolicySwitchParams): React.ReactElement {
   return React.createElement(
     'div',
     null,
-    React.createElement('div', { className: 'dcm-actions' }, switches),
+    stats,
+    rows,
     React.createElement('div', { className: 'dcm-actions dcm-commit' }, commit),
   )
 }

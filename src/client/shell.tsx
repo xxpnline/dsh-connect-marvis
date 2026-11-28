@@ -28,6 +28,21 @@ import { CloudPanel } from './panels/cloud.js'
 
 type Text = Record<string, string>
 
+/**
+ * Which colour the status dot gets, from the connection state the summary reports.
+ *
+ * Three outcomes, not two: a missing token and an unanswered poll are "idle" (nothing is wrong,
+ * we just do not know yet), and only a real failure turns the dot red. Rendering 'no-token' as
+ * an outage made a fresh install look broken.
+ */
+export function connectionState(summary: unknown): { state: string; className: string } {
+  const state = isRecord(summary) && isRecord(summary.connection) && typeof summary.connection.state === 'string'
+    ? summary.connection.state
+    : 'unknown'
+  const className = state === 'ready' ? 'dcm-conn-ok' : state === 'no-token' || state === 'unknown' ? 'dcm-conn-idle' : 'dcm-conn-bad'
+  return { state, className }
+}
+
 interface SettingsPageProps {
   copy?: unknown
   surface?: string
@@ -169,6 +184,9 @@ export function SettingsPage(_props: SettingsPageProps): React.ReactElement {
   // throws, and the key forces a fresh instance when the operator switches tabs.
   const body = React.createElement(PanelBoundary, { key: tab, crashed: text.panelCrashed || '' }, panel)
 
+  const summaryData = (view.data || {}) as { summary?: unknown }
+  const connection = connectionState(summaryData.summary)
+
   return React.createElement(
     'div',
     { className: 'dcm-settings', 'data-dsh-ui': 'marvis-settings', 'data-tab': tab },
@@ -181,7 +199,11 @@ export function SettingsPage(_props: SettingsPageProps): React.ReactElement {
     React.createElement(
       'div',
       { className: 'dcm-statusline' },
-      React.createElement('span', { className: 'dcm-connection', 'data-dsh-ui': 'marvis-connection' }, text.connection + ': ' + connectionText((view.data || {}).summary, text)),
+      React.createElement(
+        'span',
+        { className: 'dcm-connection ' + connection.className, 'data-dsh-ui': 'marvis-connection', 'data-state': connection.state },
+        text.connection + ': ' + connectionText(summaryData.summary, text),
+      ),
       React.createElement(
         'button',
         { type: 'button', className: 'dcm-button dcm-small', onClick: view.refresh, 'data-dsh-ui': 'marvis-refresh' },

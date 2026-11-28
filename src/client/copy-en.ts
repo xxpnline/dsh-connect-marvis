@@ -56,7 +56,7 @@ export const COPY_EN = {
   dockAccounts: "accounts",
   dockLastRefresh: "last checked",
   poolPolicyTitle: "Automatic account switching",
-  poolPolicyHint: "When the active account is throttled, out of credit or its login is rejected, the pool switches to the next usable account. Switching happens before a request is sent; once an answer starts, it never switches.",
+  poolPolicyHint: "Falls back to the next usable account when this one is throttled, out of credit or rejected — only before a request goes out.",
   poolStats: "usable {usable} · cooling down {benched}",
   autoSwitchOn: "Auto-switch: on",
   autoSwitchOff: "Auto-switch: off",

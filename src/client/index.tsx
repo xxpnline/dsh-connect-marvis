@@ -8,7 +8,7 @@ import { recordModelSelection, activeSelection, liveSelection, shouldShowPill, p
 import { CSS, STYLE_ID, installStyles } from './styles.js'
 import { TabBar, Card, Row, Section, ActionResult, LoadError, PanelBoundary, Modal, EmptyState, PartialLoad } from './ui.js'
 import { UsageTrend, ProgressBar, Sparkline } from './charts.js'
-import { TABS, SettingsPage } from './shell.js'
+import { TABS, SettingsPage, connectionState } from './shell.js'
 import { Pill, PillPanel, ModelLabel, SectionIcon, neighbourOrder, pillText, pillTitle } from './capsule.js'
 import { ComposerDock, ModelMenuAccounts, MailboxPanel, MailboxBody, readAccounts, readHealth, healthLine, badgeText, dateText, clockText, useCloudVault } from './composer.js'
 import { OverviewTab, healthView } from './panels/overview.js'
@@ -128,7 +128,7 @@ export const __test = {
   activeSelection, liveSelection, subscribeSelection, resetSelection,
   labelText, providerIdOf, createPoller,
   TabBar, Card, Row, Section, OverviewTab, AccountsTab, ModelsTab,
-  CapabilitiesTab, DiagnosticsTab, SettingsPage, UsageTrend, ProgressBar,
+  CapabilitiesTab, DiagnosticsTab, SettingsPage, UsageTrend, ProgressBar, connectionState,
   Sparkline, ActionResult, Pill, PillPanel, ModelLabel,
   relativeTime, usageDays, shortDate,
   ComposerDock, MailboxPanel, MailboxBody, readAccounts, readHealth,

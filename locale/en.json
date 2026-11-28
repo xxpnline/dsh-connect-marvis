@@ -204,7 +204,7 @@
   "pillTooltip": "Marvis quota: {avail} / {total} ({pct})",
   "poolPick": "Select",
   "poolPolicyFile": "Policy file",
-  "poolPolicyHint": "When the active account is throttled, out of credit or its login is rejected, the pool switches to the next usable account. Switching happens before a request is sent; once an answer starts, it never switches.",
+  "poolPolicyHint": "Falls back to the next usable account when this one is throttled, out of credit or rejected — only before a request goes out.",
   "poolPolicySaved": "Switching policy updated",
   "poolPolicyTitle": "Automatic account switching",
   "poolSelected": "{n}/{total} selected",

@@ -56,7 +56,7 @@ export const COPY_ZH = {
   dockAccounts: "个账号",
   dockLastRefresh: "最近检查",
   poolPolicyTitle: "自动换号策略",
-  poolPolicyHint: "当前账号限流、额度用尽或登录失效时，自动切到池里可用的下一个账号。只在发出请求前切换：一旦开始回答就不再换。",
+  poolPolicyHint: "限流、额度用尽或登录失效时，自动切到池里下一个可用账号，只在请求发出前切换。",
   poolStats: "可用 {usable} · 冷却中 {benched}",
   autoSwitchOn: "自动换号：开",
   autoSwitchOff: "自动换号：关",

@@ -400,7 +400,9 @@ export function CloudPanel(props: { text: Text }): React.ReactElement {
         { key: 'submit', className: 'dcm-actions' },
         React.createElement(
           'button',
-          { type: 'button', className: 'dcm-button dcm-small', disabled: busy || !callback.trim(), onClick: submitLogin, 'data-dsh-ui': 'marvis-cloud-login-submit' },
+          // The one action on this panel that is worth a filled button: it is the only path that
+          // changes the vault from a pasted URL. Everything else here is secondary.
+          { type: 'button', className: 'dcm-button dcm-small dcm-primary', disabled: busy || !callback.trim(), onClick: submitLogin, 'data-dsh-ui': 'marvis-cloud-login-submit' },
           pick(text, 'cloudLoginSubmit'),
         ),
       ),
