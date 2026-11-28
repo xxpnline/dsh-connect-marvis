@@ -339,7 +339,7 @@ test('N519 normalizeConfig with no args returns all defaults', () => {
   const cfg = normalizeConfig();
   assert.equal(cfg.maxConcurrent, 1);
   assert.equal(cfg.minIntervalMs, 1500);
-  assert.equal(cfg.budgetDailyTokens, 2000000);
+  assert.equal(cfg.budgetDailyTokens, 20000000);
 });
 
 test('N520 normalizeConfig preserves stateDir', () => {

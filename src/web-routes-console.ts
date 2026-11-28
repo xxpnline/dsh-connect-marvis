@@ -252,9 +252,9 @@ export function buildChecks(o: ConsoleContext, report: Report, facts: BuildFacts
       return check('budget.over', '今日预算', 'Daily budget', 'ok', `本地预算已关闭（budgetEnabled=false），今日已用 ${used} token 不计入拦截`)
     }
     if (limit > 0 && used >= limit) {
-      return check('budget.over', '今日预算', 'Daily budget', 'fail', `今日已用 ${used}/${limit} token，超出本地预算上限；提高 budgetDailyTokens 或等明日重置`)
+      return check('budget.over', '今日预算', 'Daily budget', 'fail', `今日已用 ${used}/${limit} token，超出本地预算上限（这是插件的日闸，不是 Marvis 额度；缓存读取也按原价计入）；提高 budgetDailyTokens 或等明日重置`)
     }
-    return check('budget.over', '今日预算', 'Daily budget', 'ok', `今日已用 ${used}/${limit} token`)
+    return check('budget.over', '今日预算', 'Daily budget', 'ok', `今日已用 ${used}/${limit} token（本地日闸，非 Marvis 额度）`)
   })
 
   add(() => {
