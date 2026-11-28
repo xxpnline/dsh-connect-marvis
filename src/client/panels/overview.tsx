@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { Card } from '../ui.js'
 import { UsageTrend, ProgressBar, Sparkline } from '../charts.js'
-import { dash, formatBalance, formatDays, formatPercent } from '../format.js'
+import { dash, formatBalance, formatDays, formatPercent, formatText } from '../format.js'
 import { localeId } from '../locale.js'
 import { activeSelection, isMarvisProvider, liveSelection, modelCardHint } from '../selection.js'
 
@@ -135,7 +135,7 @@ export function OverviewTab(props: OverviewTabProps): React.ReactElement {
       const label = localeId() === 'zh' ? health.worst.label || health.worst.id : health.worst.labelEn || health.worst.label || health.worst.id
       healthHint = String(label || '') + (health.worst.detail ? ' · ' + health.worst.detail : '')
     } else if (health.fail === 0 && health.warn === 0) healthHint = text.healthCardOk
-    else healthHint = (text.healthCardHint || '').replace('{warn}', String(health.warn)).replace('{fail}', String(health.fail))
+    else healthHint = formatText(text.healthCardHint, { warn: health.warn, fail: health.fail })
   }
   return React.createElement(
     'div',
@@ -187,7 +187,7 @@ export function OverviewTab(props: OverviewTabProps): React.ReactElement {
         value: wallet ? formatDays(wallet.estimatedDaysLeft, text as unknown as Parameters<typeof formatDays>[1]) : '—',
         hint:
           wallet && Number(wallet.observedDays) >= 2
-            ? text.observedDays!.replace('{n}', String(wallet.observedDays))
+            ? formatText(text.observedDays, { n: wallet.observedDays })
             : text.insufficient + (wallet ? ' (' + String(wallet.observedDays || 0) + '/' + 2 + ')' : ''),
       }),
       React.createElement(Card, {

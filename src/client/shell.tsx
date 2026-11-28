@@ -1,7 +1,7 @@
 import * as React from 'react'
-import { useMarvisData, postJson } from './data.js'
+import { useMarvisData, postJson, describeError } from './data.js'
 import { copy } from './locale.js'
-import { connectionText } from './format.js'
+import { connectionText, formatText } from './format.js'
 import {
   ACTION_USE,
   ACTION_REMOVE,
@@ -13,8 +13,9 @@ import {
   ACTION_REDETECT,
   ACTION_POOL,
   ACTION_LANE,
+  isRecord,
 } from './types.js'
-import { TabBar } from './ui.js'
+import { TabBar, LoadError, PanelBoundary } from './ui.js'
 import { OverviewTab } from './panels/overview.js'
 import { AccountsTab } from './panels/accounts.js'
 import { ModelsTab } from './panels/models.js'
@@ -47,10 +48,6 @@ interface ActionResponse {
   payload?: { accounts?: unknown[] }
   policy?: { autoSwitch?: unknown }
   [key: string]: unknown
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
 }
 
 export const TABS = [
@@ -94,30 +91,29 @@ export function SettingsPage(_props: SettingsPageProps): React.ReactElement {
       .then(function (response: ActionResponse) {
         const p = isRecord(response) ? response as ActionResponse : null
         const ok = Boolean(p && p.ok)
+        // One call per branch, slots filled by name instead of a chain of .replace() that
+        // silently ships "{total}" when a step is forgotten.
         let line: string
         if (kind === 'batch' && p && typeof p.passed === 'number') {
-          line = text.batchResult.replace('{passed}', String(p.passed)).replace('{tested}', String(p.tested))
+          line = formatText(text.batchResult, { passed: p.passed, tested: p.tested })
         } else if (kind === 'import' && p && typeof p.added === 'number') {
-          line = text.importResult
-            .replace('{added}', String(p.added))
-            .replace('{skipped}', String(p.skipped))
-            .replace('{failed}', String((p.failed || []).length))
+          line = formatText(text.importResult, { added: p.added, skipped: p.skipped, failed: (p.failed || []).length })
         } else if (kind === 'export' && p && p.payload) {
-          line = text.exportDone.replace('{n}', String((p.payload.accounts || []).length))
+          line = formatText(text.exportDone, { n: (p.payload.accounts || []).length })
         } else if (kind === 'pool') {
           line = ok ? text.poolPolicySaved : text.actionFailed
           if (p && p.policy) line += ' · autoSwitch=' + String(p.policy.autoSwitch)
         } else if (kind === 'redetect') {
-          line = text.redetectResult.replace('{reason}', String((p && p.reason) || ''))
+          line = formatText(text.redetectResult, { reason: (p && p.reason) || '' })
         } else if (kind === 'lane') {
           // Folding is a view change, not a failure: report how many lanes the save left folded.
           const lanesSaved = p && Array.isArray(p.hiddenLanes) ? p.hiddenLanes.length : 0
-          line = (text.laneSavedCount || text.laneSaved || '').replace('{n}', String(lanesSaved))
+          line = formatText(text.laneSavedCount || text.laneSaved, { n: lanesSaved })
         } else {
           line = ok ? text.actionOk : text.actionFailed
           if (p && p.message) line += ' · ' + p.message
           if (p && p.error && !ok) line += ' (' + p.error + ')'
-          line = line.replace('{action}', kind)
+          line = formatText(line, { action: kind })
         }
         if (kind === 'export' && p && p.payload) {
           try {
@@ -137,11 +133,11 @@ export function SettingsPage(_props: SettingsPageProps): React.ReactElement {
         setResult({ ok: ok || kind === 'batch' || kind === 'redetect' || kind === 'lane', text: line })
       })
       .catch(function (error: unknown) {
-        const message = isRecord(error) ? error.message : error
+        const message = describeError(error)
         if (kind === 'pool' || kind === 'lane') {
           // A settings write that failed must say so in its own words, not "action failed".
-          setResult({ ok: false, text: (text.saveFailed || '{message}').replace('{message}', String(message || error)) })
-        } else setResult({ ok: false, text: text.actionFailed.replace('{action}', kind) + ' · ' + String(message || error) })
+          setResult({ ok: false, text: formatText(text.saveFailed || '{message}', { message }) })
+        } else setResult({ ok: false, text: formatText(text.actionFailed, { action: kind }) + ' · ' + message })
       })
       .then(function () {
         setBusy(false)
@@ -153,16 +149,20 @@ export function SettingsPage(_props: SettingsPageProps): React.ReactElement {
     return { id: entry.id, label: text[entry.key] }
   })
 
-  let body: React.ReactNode = null
+  let panel: React.ReactNode = null
   const data = view.data || {}
-  if (tab === 'overview') body = React.createElement(OverviewTab, { text: text, data: data })
+  if (tab === 'overview') panel = React.createElement(OverviewTab, { text: text, data: data })
   else if (tab === 'accounts')
-    body = React.createElement(AccountsTab, { text: text, data: data, busy: busy, result: result, onAction: runAction })
-  else if (tab === 'models') body = React.createElement(ModelsTab, { text: text, data: data })
+    panel = React.createElement(AccountsTab, { text: text, data: data, busy: busy, result: result, onAction: runAction, onDismissResult: () => setResult(null) })
+  else if (tab === 'models') panel = React.createElement(ModelsTab, { text: text, data: data })
   else if (tab === 'capabilities')
-    body = React.createElement(CapabilitiesTab, { text: text, data: data, busy: busy, result: result, onAction: runAction })
-  else if (tab === 'cloud') body = React.createElement(CloudPanel, { text: text })
-  else body = React.createElement(DiagnosticsTab, { text: text, data: data })
+    panel = React.createElement(CapabilitiesTab, { text: text, data: data, busy: busy, result: result, onAction: runAction, onDismissResult: () => setResult(null) })
+  else if (tab === 'cloud') panel = React.createElement(CloudPanel, { text: text })
+  else panel = React.createElement(DiagnosticsTab, { text: text, data: data })
+
+  // One tab's bad payload should cost that tab, not the drawer: the boundary catches render
+  // throws, and the key forces a fresh instance when the operator switches tabs.
+  const body = React.createElement(PanelBoundary, { key: tab, crashed: text.panelCrashed || '' }, panel)
 
   return React.createElement(
     'div',
@@ -184,7 +184,21 @@ export function SettingsPage(_props: SettingsPageProps): React.ReactElement {
       ),
     ),
     React.createElement(TabBar, { tabs: tabs, active: tab, onSelect: setTab }),
-    view.loading && !view.data ? React.createElement('p', { className: 'dcm-muted' }, text.refreshing) : null,
+    view.loading && !view.data
+      ? React.createElement(
+        'p',
+        { className: 'dcm-loading', 'data-dsh-ui': 'marvis-loading' },
+        React.createElement('span', { className: 'dcm-spinner' }),
+        text.refreshing,
+      )
+      : null,
+    view.error && !view.loading
+      ? React.createElement(LoadError, {
+        message: formatText(text.loadFailed, { message: view.error }),
+        retryLabel: text.retry || text.refresh,
+        onRetry: view.refresh,
+      })
+      : null,
     body,
   )
 }

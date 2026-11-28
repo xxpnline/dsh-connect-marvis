@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { ActionResult } from '../ui.js'
 import { ProgressBar } from '../charts.js'
-import { relativeTime } from '../format.js'
+import { relativeTime, formatText } from '../format.js'
 import { policySwitchRow } from './policy-row.js'
 
 type Text = Record<string, string>
@@ -347,7 +347,7 @@ export function renderAccountsBody(p: BodyParams): React.ReactElement {
         'div',
         { className: 'dcm-actions' },
         React.createElement('span', { className: 'dcm-muted', 'data-dsh-ui': 'marvis-pool-count' },
-          p.text.poolSelected!.replace('{n}', String(p.picked.length)).replace('{total}', String(p.total))),
+          formatText(p.text.poolSelected, { n: p.picked.length, total: p.total })),
         React.createElement('button', { type: 'button', className: 'dcm-button dcm-small', disabled: p.busy, onClick: p.selectAll, 'data-dsh-ui': 'marvis-select-all' }, p.text.selectAll),
         React.createElement('button', { type: 'button', className: 'dcm-button dcm-small', disabled: p.busy, onClick: p.selectNone, 'data-dsh-ui': 'marvis-select-none' }, p.text.selectNone),
         React.createElement('button', {

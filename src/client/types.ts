@@ -98,7 +98,7 @@ export interface ClientContext {
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 /** Props shapes shared by the four injected components (local typing, no cross-file imports). */

@@ -1,6 +1,7 @@
 import * as React from 'react'
-import { Row, Section } from '../ui.js'
-import { fetchJson, postJson } from '../data.js'
+import { EmptyState, LoadError, Modal, Row, Section } from '../ui.js'
+import { fetchJson, postJson, describeError } from '../data.js'
+import { formatText } from '../format.js'
 import {
   dateText,
   errorText,
@@ -46,16 +47,37 @@ export function CloudPanel(props: { text: Text }): React.ReactElement {
   const qrPair = React.useState<QrSession | null>(null)
   const qr = qrPair[0]
   const setQr = qrPair[1]
+  // Which account a dialog is about, and the name being typed. Null means "no dialog open".
+  // Replacing the browser's prompt/confirm keeps the question inside the panel's own styling
+  // and makes both paths assertable from the element tree.
+  const dialogPair = React.useState<{ kind: 'rename' | 'remove'; openid: string; label: string; tail: string } | null>(null)
+  const dialog = dialogPair[0]
+  const setDialog = dialogPair[1]
+  const draftLabelPair = React.useState('')
+  const draftLabel = draftLabelPair[0]
+  const setDraftLabel = draftLabelPair[1]
+  // "No accounts" and "not loaded yet" are different screens. Before v1.5 both fell through to
+  // the empty block, so a slow first read looked like a vault with nothing in it.
+  const loadedPair = React.useState(false)
+  const loaded = loadedPair[0]
+  const setLoaded = loadedPair[1]
+  const loadErrorPair = React.useState('')
+  const loadError = loadErrorPair[0]
+  const setLoadError = loadErrorPair[1]
 
   const refresh = React.useCallback(function (): void {
     fetchJson('/marvis/cloud-accounts')
       .then((payload) => {
         const next = readState(payload)
         if (next) setState(next)
+        setLoadError('')
       })
-      .catch(() => {
-        /* keep the last good view rather than blanking the panel */
+      .catch((err: unknown) => {
+        // Keep the last good view: a transient read failure should not blank a working table.
+        // The banner above it is what tells the operator the numbers are old.
+        setLoadError(describeError(err))
       })
+      .finally(() => setLoaded(true))
   }, [])
 
   React.useEffect(() => {
@@ -222,25 +244,71 @@ export function CloudPanel(props: { text: Text }): React.ReactElement {
   const healthNote = Object.keys(health).length > 0 ? pick(text, 'cloudCheckHint') : ''
 
   const rows =
-    accounts.length === 0
-      ? [React.createElement('p', { key: 'empty', className: 'dcm-muted' }, pick(text, 'cloudEmpty'))]
+    !loaded
+      ? [React.createElement('p', { key: 'loading', className: 'dcm-loading', 'data-dsh-ui': 'marvis-cloud-loading' },
+        React.createElement('span', { className: 'dcm-spinner' }),
+        pick(text, 'refreshing'))]
+      : accounts.length === 0
+      ? [React.createElement(EmptyState, {
+        key: 'empty',
+        ui: 'marvis-cloud-empty',
+        title: pick(text, 'cloudEmptyTitle'),
+        hint: pick(text, 'cloudEmptyHint'),
+      })]
       : accounts.map((account) =>
           accountLine(account, text, busy, health[account.openid], {
             onSelect: (openid) => run(pick(text, 'cloudSetActive'), () => postJson('/marvis/cloud-select', { openid })),
             onRelogin: (item) => startLogin(item.loginType === 'WX' ? 'WX' : 'QC'),
             onRename: (item) => {
-              const next = window.prompt(pick(text, 'cloudRenamePrompt'), item.label)
-              if (next && next.trim()) {
-                run(pick(text, 'cloudRename'), () => postJson('/marvis/cloud-rename', { openid: item.openid, label: next.trim() }))
-              }
+              setDraftLabel(item.label)
+              setDialog({ kind: 'rename', openid: item.openid, label: item.label, tail: item.tail })
             },
             onRemove: (item) => {
-              if (window.confirm(`${pick(text, 'cloudRemoveConfirm')} ${item.label} · ${item.tail}?`)) {
-                run(pick(text, 'cloudRemove'), () => postJson('/marvis/cloud-remove', { openid: item.openid }))
-              }
+              setDialog({ kind: 'remove', openid: item.openid, label: item.label, tail: item.tail })
             },
           }),
         )
+  /**
+   * Both dialogs end here: the same run() wrapper, the same outline on failure, so a rejected
+   * rename and a failed remove read the same way.
+   */
+  const commitDialog = function (): void {
+    if (!dialog) return
+    if (dialog.kind === 'rename') {
+      const next = draftLabel.trim()
+      if (!next || next === dialog.label) { setDialog(null); return }
+      run(pick(text, 'cloudRename'), () => postJson('/marvis/cloud-rename', { openid: dialog.openid, label: next }))
+    } else {
+      run(pick(text, 'cloudRemove'), () => postJson('/marvis/cloud-remove', { openid: dialog.openid }))
+    }
+    setDialog(null)
+  }
+
+  const dialogNode = dialog
+    ? React.createElement(Modal, {
+      id: dialog.kind,
+      title: pick(text, dialog.kind === 'rename' ? 'modalRenameTitle' : 'modalRemoveTitle'),
+      body: dialog.kind === 'rename'
+        ? null
+        : formatText(pick(text, 'modalRemoveBody'), { label: dialog.label, tail: dialog.tail }),
+      field: dialog.kind === 'rename'
+        ? React.createElement('label', { className: 'dcm-field' },
+          React.createElement('span', { className: 'dcm-field-k' }, pick(text, 'modalRenameLabel')),
+          React.createElement('input', {
+            value: draftLabel,
+            'data-dsh-ui': 'marvis-modal-input',
+            onChange: (event: { target: { value: string } }) => setDraftLabel(event.target.value),
+          }))
+        : null,
+      confirmLabel: pick(text, dialog.kind === 'rename' ? 'save' : 'modalConfirm'),
+      cancelLabel: pick(text, 'modalCancel'),
+      danger: dialog.kind === 'remove',
+      busy: busy,
+      onConfirm: commitDialog,
+      onCancel: () => setDialog(null),
+    })
+    : null
+
   const list =
     accounts.length === 0
       ? rows
@@ -270,6 +338,12 @@ export function CloudPanel(props: { text: Text }): React.ReactElement {
     React.createElement(
       Section,
       { title: pick(text, 'cloudTitle'), ui: 'cloud-accounts' },
+      loadError ? React.createElement(LoadError, {
+        key: 'load-error',
+        message: formatText(pick(text, 'loadFailed'), { message: loadError }),
+        retryLabel: pick(text, 'retry'),
+        onRetry: refresh,
+      }) : null,
       React.createElement('p', { key: 'hint', className: 'dcm-muted' }, pick(text, 'cloudHint')),
       React.createElement(
         'p',
@@ -332,5 +406,6 @@ export function CloudPanel(props: { text: Text }): React.ReactElement {
       ),
     ),
     message ? React.createElement('p', { key: 'msg', className: 'dcm-muted' }, message) : null,
+    dialogNode,
   )
 }

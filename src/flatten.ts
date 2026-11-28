@@ -9,6 +9,8 @@
  *  - over maxBytes: keep the newest tail and mark `[历史已截断]`
  */
 
+import { isRecord } from './util.js'
+
 const DEFAULT_MAX_BYTES = 48000
 const TRUNCATED_MARK = '[历史已截断]'
 const IMAGE_MARK = '[图片]'
@@ -23,10 +25,6 @@ function stringify(value: unknown): string {
 }
 
 /** Local guard for the dynamic content blocks; keeps the truthy-object test of the baseline. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object'
-}
-
 interface BlockToTextOptions {
   imageInput?: boolean
   locale?: 'zh-CN' | 'en'

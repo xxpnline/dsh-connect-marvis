@@ -21,16 +21,13 @@ import { readState, STATE_DEFAULTS, stateDir, updateState, withStateLock, writeS
 import { CODES, MarvisError } from './errors.js'
 import { Gateway } from './gateway.js'
 import { summarizeWallet } from './wallet.js'
+import { isRecord } from './util.js'
 
 export { STATE_DEFAULTS }
 
 export const USAGE_FILE = 'usage.json'
 
 /** Local guard for the dynamic JSON state this module reads and writes. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object'
-}
-
 /**
  * Stricter guard for the fields this module itself writes.
  *

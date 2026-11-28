@@ -27,6 +27,7 @@ import { dirname, join } from 'node:path'
 
 import { CODES, messageFor } from './errors.js'
 import { readState, stateDir, writeState } from './state-store.js'
+import { isRecord } from './util.js'
 
 export const POOL_POLICY_FILE = 'pool-policy.json'
 
@@ -76,10 +77,6 @@ interface PolicyOptions {
 type LoadedPolicy = PoolPolicy & { file: string }
 
 /** Local guard for dynamic JSON state; keeps the truthy-object test of the baseline. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object'
-}
-
 /** @param home @param env */
 export function policyPath(home: string | undefined, env: NodeJS.ProcessEnv = process.env): string {
   const options = { home, env }

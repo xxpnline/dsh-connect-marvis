@@ -15,6 +15,7 @@ import * as React from 'react'
 import { fetchJson, postJson } from './data.js'
 import { copy } from './locale.js'
 import { shouldShowPill, subscribeSelection } from './selection.js'
+import { isRecord } from './types.js'
 
 type Text = Record<string, string>
 
@@ -33,10 +34,6 @@ export interface CloudAccount {
 export interface CloudHealth {
   state: string
   reason: string
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function str(value: unknown): string {

@@ -19,6 +19,7 @@ import { join } from 'node:path'
 import { CODES, MarvisError } from './errors.js'
 import { readState, stateDir, updateState } from './state-store.js'
 import { maskToken } from './tokens.js'
+import { isRecord } from './util.js'
 
 export const ACCOUNTS_FILE = 'accounts.json'
 
@@ -125,10 +126,6 @@ function normalizeHost(host: unknown): string {
 }
 
 /** Narrow guard for a wallet-like object supplied to `markOk`. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object'
-}
-
 /** Narrow the error's `code`/`detail`/`message` fields read by `markError`/`importAll`. */
 function errorFields(error: unknown): { code?: unknown; detail?: unknown; message?: unknown } {
   return isRecord(error) ? error : {}

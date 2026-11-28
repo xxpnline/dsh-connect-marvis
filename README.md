@@ -193,11 +193,11 @@ node lib/bin.js version
 
 ## 状态
 
-当前版本 **`1.4.0`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1557 tests / 1556 pass / 0 fail / 1 skip**
+当前版本 **`1.5.0`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1563 tests / 1562 pass / 0 fail / 1 skip**
 （v0.7.1 首次落盘时为 1440/1439；随后修四个 Windows 文件锁缺陷与两处并发自伤新增 D122–D132 十一条、收紧 D130 与一批
 计时断言，两份通过数下限 1439→1441→1443→1447→1450→1452→1456→1461→1466→1467→1476→1481→1485（1456 是 R9 新增 B-CA09/B-CA10、T47 改写、密钥规则自测与两处临时文件权限测试后的值；1461 是 G5/G6 获得产品入口后的值；1466 是 R9e 补上 G5 成功路径与目录作用域三条测试后的值；1467 是 S25 把两个 HTTP 读取点钉到同一个 scope 后的值；1476 是修"字段存在但形状错误"五个测试并把三个把错误行为写成断言的旧测试改对之后的当前值；1481 是数组不算对象、快照日表损坏即拒绝之后的值；1485 是把锁的截止期从不跳变的单调时钟上量、并给"墙钟往前跳"和"墙钟冻结"各加一条测试之后的当前值。**注意：1444/1445/1448 只在早期草稿注释里出现过，1463 只是"新增了 R9-N2/R9-N3"的那个测试数，1470、1472、1483 是注释或工作区里写过而没有任何提交携带过的值，这些都从未作为常量提交**（`git log -S` 可查），历史数不追溯改写）；
-两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`SCANNED_NODE_FILES 42`）；
-`verify:entries --wave lib` → `RUNTIME_TOTAL 43/43`、`NODE_MODULES_OK 42/42`。
+两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`SCANNED_NODE_FILES 43`）；
+`verify:entries --wave lib` → `RUNTIME_TOTAL 44/44`、`NODE_MODULES_OK 43/43`。
 
 版本沿革：v0.1 M1–M6（unit 70）；v0.2 P1–P5（限流/预算/状态文件、多账号、用量/快照、6 场景仿真）；
 v0.3 U1–U4（只读路由、输入框胶囊、模型标签槽、额度快照与 SVG 趋势）；v0.4 五 tab 控制台 +
@@ -258,13 +258,26 @@ read-modify-write 上互相覆盖）。点两下回到原值必须让草稿变�
 折叠条抽成 `foldBarRow()`。服务端只多一个入口形态：`POST /marvis/capability-lane` 也接受 `{lanes: string[]}` 整集写入
 （`writeLanePolicy`），**路由仍 30 条、写动作仍 19 个**，导出面只因它自己多了 1 个绑定（42/314 → **42/315**）。文案 230 → **237** 键。
 
-防假绿闸（v0.7.1 起，v0.8.0/v0.9.x/v1.0/v1.1/v1.2/v1.3/v1.4 抬下限）：`verify:map`（批准集合锚定在 `scripts/approved-modules.mjs` 代码里）、
+**v1.5.0 从「能点」到「点了知道发生了什么的」**：这一版不加功能，专门补流程闭环和代码质量，四处改动都能用手验。
+错误不再只剩状态码——`fetchJson`/`postJson` 以前把服务端的 `{ok:false,error,message}` 丢掉，页面上永远只有 "HTTP 400"；
+现在解析失败体，`describeError()` 给出 `unknown_action: that is not a route` 这样的一整句，502 的 HTML 也会截成可读的一句话而不是
+`Unexpected token <`。设置页第一次有加载态（转圈 + 文案）和**独立的失败条**（带重试）：`view.error` 以前从来没被渲染过。
+每个面板套了错误边界，一个面板崩了只显示一条红条，其余五个 tab 照常。云端账号页的「改名」「删除」从 `window.prompt`/`window.confirm`
+换成自绘 `Modal`（`role=dialog`/`aria-modal`/危险按钮变红），空账号池从"渲染空表格"换成有标题有下一步的空态。
+动作结果那一行现在可以手动关掉，不用等下次刷新。代码上：23 处手写 `.replace('{key}', …)` 收进 `formatText()`（未知 slot 保留原文，
+非字符串模板返回空串），`isRecord` 的 **16 份副本合并成 1 份**（`src/util.ts` + 客户端 `types.ts`，统一拒绝数组）——
+合并时发现 `cloud-accounts.ts` 那份本来就额外拒绝数组，其它 15 份不拒绝，所以这实际修掉了一个潜在的形状误判。
+新增 `C47`–`C51`（错误保真、四个原语、`formatText`、可关闭的结果行、**文案键审计**：这条会扫源码里每个 `text.foo`，
+`text.active` 那种"渲染了但键不存在"的缺口以后再也不能悄悄出现）。运行时模块 43 → **44**（`util`），导出面 42/315 → **43/316**；
+测试 1557 → **1563**（1562 pass / 1 skip），文案 237 → **252** 键；路由、写动作、存储格式**一个都没变**。
+
+防假绿闸（v0.7.1 起，v0.8.0/v0.9.x/v1.0/v1.1/v1.2/v1.3/v1.5 抬下限）：`verify:map`（批准集合锚定在 `scripts/approved-modules.mjs` 代码里）、
 `verify:coverage`（每个批准模块必须有直测或声明的可达间接测试）、`verify:surface`
-（42 模块 × 315 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1556、
-测试文件数 ≥63——删测试只会让套件变小而不会变红，下限才是让它变红的东西；测试文件另有一份
+（43 模块 × 316 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1562、
+测试文件数 ≥64——删测试只会让套件变小而不会变红，下限才是让它变红的东西；测试文件另有一份
 逐字节摘要锚在 `scripts/approved-tests.mjs`）、**`verify:env`**（三层：环境名白名单 + `process` 成员白名单 + 11 种禁用标识符；
 `src/*.ts` 的 AST 形状检查——环境名必须在读取点写字面量，禁计算键/枚举/运行时拼装；
-43 个模块在有/无测试运行器环境与 `--test-*` argv 下的行为差分）、`check:release`、`verify:fresh`（产物新鲜度：`lib/` 必须是一次全新 `src/` 构建的产物）、`verify:struct`（T-STRUCT 行数预算：`src/client/**` 与 `src/web-routes*.ts` 单文件 ≤500 行）、`verify:gates`（28 组攻击 × 9 道闸，全绿才算过）。
+44 个模块在有/无测试运行器环境与 `--test-*` argv 下的行为差分）、`check:release`、`verify:fresh`（产物新鲜度：`lib/` 必须是一次全新 `src/` 构建的产物）、`verify:struct`（T-STRUCT 行数预算：`src/client/**` 与 `src/web-routes*.ts` 单文件 ≤500 行）、`verify:gates`（28 组攻击 × 9 道闸，全绿才算过）。
 
 > 为什么四道闸不够：前四道全是元数据闸（读声明、比名字、比数量），能抓「声明不自洽」，
 > 抓不到「声明自洽而行为消失」。`verify:tests` 把「跑一遍测试」这件事本身变成闸门；测试内容的

@@ -13,10 +13,7 @@ import { dirname, join } from 'node:path'
 import { CODES, MarvisError, messageFor } from './errors.js'
 import { discoverServicePorts } from './cdp.js'
 import { readIdentity } from './identity.js'
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object'
-}
+import { isRecord } from './util.js'
 
 /** Only the config fields actually consumed by credential resolution. */
 interface TokenConfig {

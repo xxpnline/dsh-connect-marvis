@@ -15,15 +15,12 @@ import { join } from 'node:path'
 
 import { stateDir, withStateLock, writeState } from './state-store.js'
 import { dayKey } from './usage.js'
+import { isRecord } from './util.js'
 
 export const CHECKIN_REASON = 'Marvis has no sign-in API'
 export const CHECKIN_EVIDENCE = 'docs/CHECKIN-REALITY.md'
 
 /** Local guard for the dynamic data collected into a snapshot. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object'
-}
-
 /** The only config field daily consumes (real source: ./config.js). */
 interface DailyConfig {
   stateDir?: string

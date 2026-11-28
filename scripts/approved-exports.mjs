@@ -56,6 +56,7 @@ export const APPROVED_EXPORT_SURFACE = Object.freeze({
   "stream-map": Object.freeze(["createStreamMapper"]),
   "tokens": Object.freeze(["accountFingerprint", "cachePath", "identityPath", "login", "maskToken", "readCache", "readRememberedIdentity", "rememberIdentity", "resolveToken", "writeCache"]),
   "usage": Object.freeze(["STATE_DEFAULTS", "USAGE_FILE", "checkBudget", "checkBudgetFile", "dayKey", "emptyUsageState", "fetchUsageLogs", "mergeUsageLogs", "normalizeUsageLogs", "readUsage", "recordTurnUsage", "rememberWallet", "summarizeUsage", "usagePath", "writeUsageFile"]),
+  "util": Object.freeze(["isRecord"]),
   "wallet": Object.freeze(["assertQuota", "getWallet", "normalizeWallet", "peekWalletCache", "resetWalletCache", "summarizeWallet"]),
   "web-routes": Object.freeze(["ROUTE_PATHS", "WEB_ROUTE_PREFIX", "createWebRoutes", "registerWebRoutes", "resetSummaryInflight"]),
   "web-routes-actions": Object.freeze(["ACTION_PATHS", "detectMachineAccount", "maskAccount", "policyPath", "readBody", "readPolicy", "runAction"]),

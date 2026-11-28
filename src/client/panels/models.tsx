@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { Row, Section } from '../ui.js'
+import { EmptyState, Row, Section } from '../ui.js'
 import { formatBalance } from '../format.js'
 import { localeId } from '../locale.js'
 
@@ -65,7 +65,9 @@ function modelRow(model: Model, text: Text, keyPrefix: string): React.ReactEleme
 export function ModelsTab(props: ModelsTabProps): React.ReactElement {
   var text = props.text as Text
   var payload = (props.data as ModelsData).models
-  if (!payload || !payload.models) return React.createElement('p', { className: 'dcm-muted' }, text.noData)
+  if (!payload || !payload.models) {
+    return React.createElement(EmptyState, { ui: 'marvis-models-empty', title: text.noData, hint: text.modelsEmptyHint })
+  }
   var cloud = payload.cloud
   var cloudModels = cloud && Array.isArray(cloud.models) ? cloud.models : []
   return React.createElement(

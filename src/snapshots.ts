@@ -12,14 +12,11 @@ import { join } from 'node:path'
 import { CODES, MarvisError } from './errors.js'
 import { readState, stateDir, withStateLock, writeState } from './state-store.js'
 import { dayKey } from './usage.js'
+import { isRecord } from './util.js'
 
 export const SNAPSHOTS_FILE = 'snapshots.json'
 
 /** Local guard for the dynamic JSON state this module reads. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object'
-}
-
 /** The only config field snapshots consumes (real source: ./config.js). */
 interface SnapshotConfig {
   stateDir?: string

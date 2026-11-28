@@ -18,15 +18,12 @@ import { join } from 'node:path'
 import { readState, STATE_DEFAULTS, stateDir, updateState } from './state-store.js'
 import { CODES, MarvisError } from './errors.js'
 import { dayKey } from './usage.js'
+import { isRecord } from './util.js'
 
 const MINUTE_MS = 60000
 const ACCOUNT_DEFAULT = 'acc_default'
 
 /** Local guard for the dynamic JSON state this module reads. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object'
-}
-
 /** Only the config fields consumed by this module (config's real source is `./config.js`). */
 interface CooldownStepsConfig {
   cooldownStepsMs?: number[]

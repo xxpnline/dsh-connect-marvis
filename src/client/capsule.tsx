@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { formatFull, formatDays } from './format.js'
+import { formatFull, formatDays, formatText } from './format.js'
 import { useMarvisData } from './data.js'
 import { copy, hostLocale } from './locale.js'
 import {
@@ -74,7 +74,7 @@ export function pillTitle(wallet: Wallet | null | undefined, locale: unknown, te
   var avail = wallet ? formatFull(wallet.avail, locale) : '—'
   var total = wallet ? formatFull(wallet.total, locale) : '—'
   var pct = wallet && typeof wallet.remainingPct === 'number' && Number.isFinite(wallet.remainingPct) ? wallet.remainingPct.toFixed(1) + '%' : '—'
-  return template.replace('{avail}', avail).replace('{total}', total).replace('{pct}', pct)
+  return formatText(template, { avail, total, pct })
 }
 
 export function Pill(_props: PillProps): React.ReactElement | null {
