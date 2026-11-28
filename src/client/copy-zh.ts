@@ -223,4 +223,15 @@ export const COPY_ZH = {
   addAccountTokenPh: "粘贴该账号的 token",
   addAccountSubmit: "添加账号",
   active: "使用中",
+  // v1.3 lane folding: a view preference, worded so nobody reads it as disabling a gateway action.
+  laneCollapse: "折叠",
+  laneExpand: "展开",
+  laneHiddenCount: "已折叠 {n} 组",
+  laneShowAll: "全部展开",
+  laneFoldedNote: "这一组已折叠（{n} 个 action 仍在网关里可用，只是这张表不显示）。",
+  laneSaved: "已更新分组视图：{lane}",
+  healthCardTitle: "体检",
+  healthCardHint: "{warn} 项提醒 · {fail} 项异常",
+  healthCardOk: "全部正常",
+  healthCardUnknown: "还没有体检数据",
 }

@@ -272,7 +272,7 @@ UI_BROWSER_PASS 7/7
 ## 12. v1.2 面板升级：把服务端已经算好的东西显示出来
 
 v1.1 之前有三块数据服务端一直在算、客户端一直没渲染。v1.2 把它们接上，并且**没有新增任何路由**
-（仍然 29 条、18 个写动作）——「手动加账号」走的也是现成的 `POST /marvis/accounts-import`，
+（v1.2 时仍然 29 条、18 个写动作；v1.3 的 `capability-lane` 是后来加的第 30 条）——「手动加账号」走的也是现成的 `POST /marvis/accounts-import`，
 一行 `accounts` 数组就是一条新账号。
 
 | 面板 | 之前 | 现在 | UI 标记 |
@@ -313,3 +313,33 @@ v1.2 装到桌面后逐屏截图复核，又抓出四个「测试没覆盖到、
 回归测试是 **C41**：断言 `text.active` 是非空字符串且真的出现在账号行里、`usageDays()` 对倒序输入返回升序。
 教训写在这里——**「服务端算了但没人渲染」和「渲染了但键不存在」是同一类缺口**：前者靠对照 payload 键名
 发现，后者靠逐屏截图发现，两者都要有。
+
+## 14. v1.3 三处「能就地整理」：折叠、同一套表格、一眼体检
+
+v1.2 把服务端算好的结论搬上屏之后，剩下的是三处「看得见但动不了 / 长得不一样」的落差。
+
+| 面板 | v1.2 | v1.3 | UI 标记 |
+| --- | --- | --- | --- |
+| 能力 | 七组表全展开，页很长；`view` 没有 | 每组标题右边一个折叠按钮，折起的组只留一行说明；页顶出现「已折叠 N 组 · 全部展开」 | `marvis-lane-toggle-<lane>` / `marvis-lane-folded-<lane>` / `marvis-foldbar` / `marvis-fold-count` / `marvis-fold-show-all` |
+| 云端账号 | 复用 composer 的 `dcm-mail-table`（`.dcm-mail-switch` 之类），和账号池两套长相 | 换成与账号池同一套 `.dcm-table`：账号 / 状态 / 到期 / 操作；死号条件渲染「重新登录」 | `marvis-cloud-table` / `marvis-cloud-row-<key>` / `marvis-cloud-pick-<key>` / `marvis-cloud-state-<key>` / `marvis-cloud-expiry-<key>` / `marvis-cloud-current-<key>` |
+| 概览 | 七张卡，`diagnostics` 一个字没用 | 第 8 张卡「体检」：三个数字 + 最严重那一项的原话 | `marvis-card-health` / `marvis-health-summary` |
+
+三条约束：
+
+1. **折叠是视图偏好，不能假装是能力开关**。插件只调 4 个网关 action（`conversations.create` / `agent.run` /
+   `token.wallet` / `token.usage_logs`），`mcp`/`tools`/`browser`/`account`/`misc` 这些组本来就不在调用链上，
+   「关掉」它们没有任何东西可关。所以开关只写 `<stateDir>/capability-policy.json`，
+   `capabilitiesPayload()` 把它作为 `view.hidden` 回传，**没有任何运行时模块读这个文件**——这一点写进了
+   `src/capability-policy.ts` 的文件头，也写进了 `docs/CONSOLE.md` 的 `capability-lane` 一行。
+2. **`lane:'*'` 一次写全清**。「全部展开」如果发 N 个 POST，会在同一个 read-modify-write 上互相覆盖，
+   最后一个请求赢、其余被吞。所以 `updateLaneVisibility` 接受通配 lane，一次落盘。
+3. **概览卡在数据缺失时也必须渲染**。C20 的 rich fixture 里 `diagnostics` 只有 `report`（没有 `checks`/`summary`），
+   所以 `healthView()` 返回 `null` 时卡片显示「还没有体检数据」，不能因为少一个字段整张卡消失，
+   也不能把 `undefined` 当成 0 画出一个"全部正常"。
+
+服务端只多了一条写路由 `POST /marvis/capability-lane`（第 30 条、第 19 个写动作），
+新模块 `src/capability-policy.ts` 的存储纪律照抄 `src/pool.ts`（`readState`/`writeState` 原子写、
+未知 lane 丢弃、文件坏了退回「全部展开」而不是让整个 tab 报错）。
+样式新增 `.dcm-lane-head` / `.dcm-lane-name` / `.dcm-foldbar` / `.dcm-cloud-switch` / `.dcm-cloud-kind` /
+`.dcm-health-ok|warn|fail`；体检卡的三色徽标故意不复用 `.dcm-check-ok|warn|fail`
+（那三个类在诊断列表里是**文字颜色**，复用会把字和底一起染）。

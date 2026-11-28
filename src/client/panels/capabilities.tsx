@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { Row, Section } from '../ui.js'
+import { ActionResult, Row, Section } from '../ui.js'
 import { localeId } from '../locale.js'
 
 type Text = Record<string, string>
@@ -28,16 +28,30 @@ interface CapabilityCoverage {
   lanes?: number
   byRisk?: { read?: number; write?: number; control?: number }
 }
+interface CapabilityView {
+  lanes?: number
+  hidden?: string[]
+  expanded?: number
+  file?: string
+}
 interface CapabilitiesData {
   capabilities?: {
     gateway?: { actions?: unknown; totalActions?: unknown; lanes?: CapabilityLane[] }
+    view?: CapabilityView
     coverage?: CapabilityCoverage
     absent?: { id?: string; note?: string }[]
   }
 }
+interface LaneResult {
+  ok?: boolean
+  text: React.ReactNode
+}
 interface CapabilitiesTabProps {
   text: unknown
   data: unknown
+  busy?: boolean
+  result?: LaneResult | null
+  onAction?: (kind: string, ref: string | null, payload?: Record<string, unknown>) => void
 }
 
 function riskLine(byRisk: { read?: number; write?: number; control?: number } | undefined, text: Text): string {
@@ -71,6 +85,11 @@ function rowTier(row: CapabilityRow, text: Text): string {
   if (row.tier === 'verified') return text.coverageVerified ?? 'verified'
   if (row.tier === 'observed') return text.coverageObserved ?? 'observed'
   return row.tier ?? ''
+}
+
+/** Marker-safe lane id: the payload's lane names are ours, but a marker must never carry spaces. */
+function laneMarker(lane: string): string {
+  return String(lane || 'lane').replace(/[^A-Za-z0-9._:-]/g, '-')
 }
 
 /**
@@ -117,13 +136,48 @@ function laneTable(lane: CapabilityLane, text: Text): React.ReactElement | null 
 }
 
 /**
+ * A lane header that is also its fold control.
+ *
+ * The toggle is a real button rather than a click handler on the title, so the keyboard path
+ * and the marker path are the same one the rest of the console uses.
+ */
+function laneHead(lane: string, count: number, hidden: boolean, busy: boolean, act: LaneAction): React.ReactElement {
+  const label = (hidden ? act.text.laneExpand : act.text.laneCollapse) || (hidden ? 'expand' : 'collapse')
+  return React.createElement(
+    'div',
+    { className: 'dcm-lane-head' },
+    React.createElement('span', { className: 'dcm-lane-name' }, lane + ' · ' + String(count)),
+    React.createElement(
+      'button',
+      {
+        type: 'button',
+        className: 'dcm-button dcm-small',
+        disabled: busy,
+        'aria-expanded': hidden ? 'false' : 'true',
+        'data-dsh-ui': 'marvis-lane-toggle-' + laneMarker(lane),
+        onClick: function () {
+          act.onAction('lane', null, { lane: lane, hidden: !hidden })
+        },
+      },
+      label,
+    ),
+  )
+}
+
+interface LaneAction {
+  text: Text
+  busy: boolean
+  onAction: (kind: string, ref: string | null, payload?: Record<string, unknown>) => void
+}
+
+/**
  * The capability matrix: which gateway actions exist, how they are tiered, and what the
  * plugin deliberately does not support.
  *
- * This tab is a read-only view on purpose — the actions themselves live behind the account
- * pool's buttons. What it adds over a bare chip list is the tier/risk breakdown per lane, a
- * per-action sentence, and the coverage totals, so a missing action is visible here instead
- * of being silently absent.
+ * v1.3 adds the fold control. It is a **view** preference and is labelled that way: folding a
+ * lane hides its table, it does not disable the gateway action behind it. The state lives in
+ * `capability-policy.json` next to the account pool so it survives a reload, and the payload
+ * carries it back under `view.hidden`.
  */
 export function CapabilitiesTab(props: CapabilitiesTabProps): React.ReactElement {
   const text = props.text as Text
@@ -131,6 +185,14 @@ export function CapabilitiesTab(props: CapabilitiesTabProps): React.ReactElement
   if (!payload || !payload.gateway) return React.createElement('p', { className: 'dcm-muted' }, text.noData)
   const lanes = payload.gateway.lanes ?? []
   const coverage = payload.coverage
+  const busy = props.busy === true
+  const act: LaneAction = {
+    text: text,
+    busy: busy,
+    onAction: props.onAction || function () {},
+  }
+  const hiddenList = (payload.view && payload.view.hidden) || []
+  const hidden = new Set(hiddenList)
   const coverageSection = coverage
     ? React.createElement(
         Section,
@@ -150,43 +212,85 @@ export function CapabilitiesTab(props: CapabilitiesTabProps): React.ReactElement
         React.createElement(Row, { label: pick(text, 'coverageRisk', 'by risk'), value: riskLine(coverage.byRisk, text) }),
       )
     : null
+  // Only shown once something is folded: an always-present bar would be noise on a fresh install.
+  const foldBar = hidden.size
+    ? React.createElement(
+        'div',
+        { className: 'dcm-foldbar', 'data-dsh-ui': 'marvis-foldbar' },
+        React.createElement(
+          'span',
+          { className: 'dcm-muted', 'data-dsh-ui': 'marvis-fold-count' },
+          (text.laneHiddenCount ?? '{n} lanes folded').replace('{n}', String(hidden.size)),
+        ),
+        React.createElement(
+          'button',
+          {
+            type: 'button',
+            className: 'dcm-button dcm-small',
+            disabled: busy,
+            'data-dsh-ui': 'marvis-fold-show-all',
+            onClick: function () {
+              act.onAction('lane', null, { lane: '*', hidden: false })
+            },
+          },
+          text.laneShowAll ?? 'Expand all',
+        ),
+      )
+    : null
   return React.createElement(
     'div',
     null,
     React.createElement(
       'p',
       { className: 'dcm-muted' },
-      (text.capabilitiesIntro ?? '').replace('{n}', String(payload.gateway.actions)),
+      // `gateway.actions` is the number of LANES; `totalActions` is the number of gate actions.
+      // The sentence says "N actions", so it must read the total or it under-reports 33 as 7.
+      (text.capabilitiesIntro ?? '').replace('{n}', String(payload.gateway.totalActions ?? payload.gateway.actions)),
     ),
     coverageSection,
+    React.createElement(ActionResult, { result: props.result || null }),
+    foldBar,
     lanes.map(function (lane) {
+      const name = String(lane.lane ?? '')
       const tiers = lane.tiers
-      const head = lane.lane + ' · ' + String(lane.count ?? (lane.actions ?? []).length)
+      const count = lane.count ?? (lane.actions ?? []).length
+      const folded = hidden.has(name)
       const tierText = tiers
         ? `${pick(text, 'coverageVerified', 'verified')} ${tiers.verified ?? 0} · ${pick(text, 'coverageObserved', 'observed')} ${tiers.observed ?? 0}`
         : ''
       const table = laneTable(lane, text)
+      const body = folded
+        ? React.createElement(
+            'p',
+            { className: 'dcm-muted', 'data-dsh-ui': 'marvis-lane-folded-' + laneMarker(name) },
+            (text.laneFoldedNote ?? '').replace('{n}', String(count)),
+          )
+        : React.createElement(
+            React.Fragment,
+            null,
+            React.createElement('p', { className: 'dcm-muted' }, lane.note),
+            React.createElement(
+              'p',
+              { className: 'dcm-muted', 'data-dsh-ui': 'marvis-lane-meta-' + name },
+              [tierText, riskLine(lane.byRisk, text)].filter(Boolean).join(' · '),
+            ),
+            table,
+            // The table already lists every action; the chip row is only a fallback for a lane
+            // whose payload predates `rows`, where a bare chip list is all we have.
+            table
+              ? null
+              : React.createElement(
+                  'p',
+                  { className: 'dcm-chips' },
+                  (lane.actions ?? []).map(function (action) {
+                    return React.createElement('code', { key: action, className: 'dcm-chip' }, action)
+                  }),
+                ),
+          )
       return React.createElement(
         Section,
-        { key: lane.lane, title: head, ui: 'marvis-lane-' + lane.lane },
-        React.createElement('p', { className: 'dcm-muted' }, lane.note),
-        React.createElement(
-          'p',
-          { className: 'dcm-muted', 'data-dsh-ui': 'marvis-lane-meta-' + lane.lane },
-          [tierText, riskLine(lane.byRisk, text)].filter(Boolean).join(' · '),
-        ),
-        table,
-        // The table already lists every action; the chip row is only a fallback for a lane
-        // whose payload predates `rows`, where a bare chip list is all we have.
-        table
-          ? null
-          : React.createElement(
-              'p',
-              { className: 'dcm-chips' },
-              (lane.actions ?? []).map(function (action) {
-                return React.createElement('code', { key: action, className: 'dcm-chip' }, action)
-              }),
-            ),
+        { key: name, title: laneHead(name, count, folded, busy, act), ui: 'marvis-lane-' + name },
+        body,
       )
     }),
     React.createElement(

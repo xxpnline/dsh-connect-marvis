@@ -11,12 +11,13 @@ import { UsageTrend, ProgressBar, Sparkline } from './charts.js'
 import { TABS, SettingsPage } from './shell.js'
 import { Pill, PillPanel, ModelLabel, SectionIcon, neighbourOrder, pillText, pillTitle } from './capsule.js'
 import { ComposerDock, ModelMenuAccounts, MailboxPanel, MailboxBody, readAccounts, readHealth, healthLine, badgeText, dateText, clockText, useCloudVault } from './composer.js'
-import { OverviewTab } from './panels/overview.js'
+import { OverviewTab, healthView } from './panels/overview.js'
 import { AccountsTab } from './panels/accounts.js'
 import { AccountTable, AddAccountForm, addAccountPayload, draftReady, DEFAULT_GATEWAY_PORT } from './panels/accounts-parts.js'
 import { ModelsTab } from './panels/models.js'
 import { CapabilitiesTab } from './panels/capabilities.js'
 import { DiagnosticsTab } from './panels/diagnostics.js'
+import { accountLine } from './panels/cloud-parts.js'
 
 export const inject = ['slots']
 
@@ -131,4 +132,6 @@ export const __test = {
   isMarvisProvider,
   // v1.2 panel upgrade seams (diagnostics checks, capability rows, account table + add form).
   addAccountPayload, draftReady, AccountTable, AddAccountForm, DEFAULT_GATEWAY_PORT,
+  // v1.3 seams (lane folding, cloud table rows, overview health card).
+  healthView, accountLine,
 }

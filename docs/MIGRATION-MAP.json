@@ -2,8 +2,8 @@
   "source": "lib/*.js @ v0.5.1 (e69ec9d)",
   "target": "src/*.ts (v0.6.0 / v2)",
   "note": "31 runtime JS modules. V0 ports 3 leaf pilots; client is deferred to V3. VERIFIED by lead 2026-11-23: 31 files, 0 cycles.",
-  "runtimeTotal": 42,
-  "approvedRuntimeTotal": 42,
+  "runtimeTotal": 43,
+  "approvedRuntimeTotal": 43,
   "entries": [
     {
       "from": "lib/errors.js",
@@ -220,6 +220,11 @@
     {
       "from": "lib/qr-login.js",
       "to": "src/qr-login.ts",
+      "status": "ported"
+    },
+    {
+      "from": "lib/capability-policy.js",
+      "to": "src/capability-policy.ts",
       "status": "ported"
     }
   ]

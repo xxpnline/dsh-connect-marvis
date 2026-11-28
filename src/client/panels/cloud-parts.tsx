@@ -128,7 +128,10 @@ export function accountLine(
   },
 ): React.ReactElement {
   const key = account.tail || account.openid || 'x'
-  const badge = account.active ? pick(text, 'cloudActive') : account.expired ? pick(text, 'cloudExpired') : ''
+  // `cloudActive` and `dockCurrent` are the same words, so drawing both put "使用中 · 使用中"
+  // in the cell. The current-account marker now owns the active badge; this one only carries
+  // the expiry verdict for rows that are not current.
+  const badge = !account.active && account.expired ? pick(text, 'cloudExpired') : ''
   // `expired` above is arithmetic on the stored lease; the server's answer wins when we have it,
   // because a record can be "not expired yet" and already dropped (measured 2026-11-27).
   const dead = health ? health.state === 'expired' || health.state === 'unknown' : account.expired
@@ -138,66 +141,74 @@ export function accountLine(
       : `${pick(text, 'cloudDead')}${health.reason ? ` (${health.reason})` : ''}`
     : pick(text, 'dockUnchecked')
   const kind = account.loginType === 'WX' ? pick(text, 'cloudKindWx') : pick(text, 'cloudKindQq')
+  // v1.3: the shared `.dcm-table` instead of the composer's `dcm-mail-table`. The marker names
+  // are unchanged on purpose — they are the contract the tests and docs already pin.
   return React.createElement(
     'tr',
     {
       key: account.openid,
       'data-dsh-ui': 'marvis-cloud-row-' + key,
-      className: account.active ? 'dcm-mail-row-on' : undefined,
+      'data-active': account.active ? '1' : '0',
+      className: account.active ? 'dcm-cloud-row-on' : undefined,
     },
     React.createElement(
-      'th',
-      { scope: 'row', className: 'dcm-cloud-who' },
+      'td',
+      { className: 'dcm-cloud-who' },
       React.createElement(
         'button',
         {
           type: 'button',
-          className: 'dcm-mail-switch',
+          className: 'dcm-cloud-switch',
           'data-dsh-ui': 'marvis-cloud-pick-' + key,
           disabled: busy || account.active,
           onClick: () => actions.onSelect(account.openid),
         },
         account.label || key,
       ),
-      React.createElement('span', { className: 'dcm-muted' }, ' · ' + key),
-      account.active
-        ? React.createElement('span', { className: 'dcm-mail-mark', 'data-dsh-ui': 'marvis-cloud-current-' + key }, pick(text, 'dockCurrent'))
-        : null,
+      React.createElement('span', { className: 'dcm-caption dcm-muted' }, key),
     ),
     React.createElement(
       'td',
-      { className: 'dcm-mail-state', 'data-dsh-ui': 'marvis-cloud-state-' + key },
-      kind,
-      ' · ',
-      healthText,
-      badge ? ' · ' + badge : '',
+      { className: 'dcm-cloud-state', 'data-dsh-ui': 'marvis-cloud-state-' + key },
+      React.createElement(
+        'div',
+        { className: 'dcm-cloud-kind' },
+        React.createElement('span', { className: 'dcm-badge' }, kind),
+        badge ? React.createElement('span', { className: 'dcm-badge dcm-badge-on' }, badge) : null,
+        account.active
+          ? React.createElement('span', { className: 'dcm-badge', 'data-dsh-ui': 'marvis-cloud-current-' + key }, pick(text, 'cloudActive'))
+          : null,
+      ),
+      React.createElement('div', { className: 'dcm-caption dcm-muted' }, healthText),
     ),
     React.createElement(
       'td',
-      { className: 'dcm-mail-num', 'data-dsh-ui': 'marvis-cloud-expiry-' + key },
+      { className: 'dcm-cloud-expiry', 'data-dsh-ui': 'marvis-cloud-expiry-' + key },
       dateText(account.expiresAt),
     ),
     React.createElement(
       'td',
-      { className: 'dcm-cloud-ops' },
-      dead
-        ? React.createElement(
-            'button',
-            { type: 'button', className: 'dcm-button dcm-small', 'data-dsh-ui': 'marvis-cloud-relogin-' + key, disabled: busy, onClick: () => actions.onRelogin(account) },
-            pick(text, 'cloudRelogin'),
-          )
-        : null,
-      ' ',
+      { className: 'dcm-td-ops dcm-cloud-ops' },
       React.createElement(
-        'button',
-        { type: 'button', className: 'dcm-button dcm-small', 'data-dsh-ui': 'marvis-cloud-rename-' + key, disabled: busy, onClick: () => actions.onRename(account) },
-        pick(text, 'cloudRename'),
-      ),
-      ' ',
-      React.createElement(
-        'button',
-        { type: 'button', className: 'dcm-button dcm-small dcm-danger', 'data-dsh-ui': 'marvis-cloud-remove-' + key, disabled: busy, onClick: () => actions.onRemove(account) },
-        pick(text, 'cloudRemove'),
+        'div',
+        { className: 'dcm-actions' },
+        dead
+          ? React.createElement(
+              'button',
+              { type: 'button', className: 'dcm-button dcm-small', 'data-dsh-ui': 'marvis-cloud-relogin-' + key, disabled: busy, onClick: () => actions.onRelogin(account) },
+              pick(text, 'cloudRelogin'),
+            )
+          : null,
+        React.createElement(
+          'button',
+          { type: 'button', className: 'dcm-button dcm-small', 'data-dsh-ui': 'marvis-cloud-rename-' + key, disabled: busy, onClick: () => actions.onRename(account) },
+          pick(text, 'cloudRename'),
+        ),
+        React.createElement(
+          'button',
+          { type: 'button', className: 'dcm-button dcm-small dcm-danger', 'data-dsh-ui': 'marvis-cloud-remove-' + key, disabled: busy, onClick: () => actions.onRemove(account) },
+          pick(text, 'cloudRemove'),
+        ),
       ),
     ),
   )

@@ -17,6 +17,7 @@
 import { AccountStore } from './accounts.js'
 import { appendActivity } from './activity.js'
 import { normalizePolicy, policyPath, readPolicy, writePolicy } from './pool.js'
+import { updateLaneVisibility } from './capability-policy.js'
 import { checkHealth } from './gateway.js'
 import { CODES, MarvisError, messageFor, type Locale } from './errors.js'
 import { readIdentity } from './identity.js'
@@ -275,6 +276,13 @@ export async function runAction(o: ActionContext, action: string, req: ReqLike, 
         return sendJson(res, 200, { ok: true, action, policy: values, file: typeof file === 'string' ? file.split(/[\\/]/).pop() : null })
       }
 
+      case 'capability-lane': {
+        // Folding a lane only changes what the console draws; the gateway surface is fixed.
+        const result = await updateLaneVisibility({ home: o.home, env: o.env }, body)
+        appendActivity(o.home, 'capability-lane', { lane: result.lane, hidden: result.hidden }, { env: o.env })
+        return sendJson(res, 200, { ok: true, action, ...result })
+      }
+
       case 'account-use': {
         const ref = sanitizeParam(body.ref, '')
         if (!ref) throw new MarvisError(CODES.CONFIG, { detail: 'ref is required' })
@@ -463,6 +471,7 @@ export const ACTION_PATHS = Object.freeze({
   accountsImport: '/marvis/accounts-import',
   accountsRedetect: '/marvis/accounts-redetect',
   poolPolicy: '/marvis/pool-policy',
+  capabilityLane: '/marvis/capability-lane',
   cloudImport: '/marvis/cloud-import',
   cloudSelect: '/marvis/cloud-select',
   cloudRemove: '/marvis/cloud-remove',

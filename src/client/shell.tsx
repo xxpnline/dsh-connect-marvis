@@ -12,6 +12,7 @@ import {
   ACTION_IMPORT,
   ACTION_REDETECT,
   ACTION_POOL,
+  ACTION_LANE,
 } from './types.js'
 import { TabBar } from './ui.js'
 import { OverviewTab } from './panels/overview.js'
@@ -86,6 +87,7 @@ export function SettingsPage(_props: SettingsPageProps): React.ReactElement {
       : kind === 'import' ? ACTION_IMPORT
       : kind === 'redetect' ? ACTION_REDETECT
       : kind === 'pool' ? ACTION_POOL
+      : kind === 'lane' ? ACTION_LANE
       : ACTION_REFRESH
     const body = payload && typeof payload === 'object' ? payload : { ref: ref, force: kind === 'remove' }
     postJson(path, body)
@@ -107,6 +109,9 @@ export function SettingsPage(_props: SettingsPageProps): React.ReactElement {
           if (p && p.policy) line += ' · autoSwitch=' + String(p.policy.autoSwitch)
         } else if (kind === 'redetect') {
           line = text.redetectResult.replace('{reason}', String((p && p.reason) || ''))
+        } else if (kind === 'lane') {
+          // Folding is a view change, not a failure: say which lane moved, not "action failed".
+          line = (text.laneSaved || '').replace('{lane}', String((p && p.lane) || ''))
         } else {
           line = ok ? text.actionOk : text.actionFailed
           if (p && p.message) line += ' · ' + p.message
@@ -128,7 +133,7 @@ export function SettingsPage(_props: SettingsPageProps): React.ReactElement {
             /* download is best effort; the result line already said it exported */
           }
         }
-        setResult({ ok: ok || kind === 'batch' || kind === 'redetect', text: line })
+        setResult({ ok: ok || kind === 'batch' || kind === 'redetect' || kind === 'lane', text: line })
       })
       .catch(function (error: unknown) {
         const message = isRecord(error) ? error.message : error
@@ -150,7 +155,8 @@ export function SettingsPage(_props: SettingsPageProps): React.ReactElement {
   else if (tab === 'accounts')
     body = React.createElement(AccountsTab, { text: text, data: data, busy: busy, result: result, onAction: runAction })
   else if (tab === 'models') body = React.createElement(ModelsTab, { text: text, data: data })
-  else if (tab === 'capabilities') body = React.createElement(CapabilitiesTab, { text: text, data: data })
+  else if (tab === 'capabilities')
+    body = React.createElement(CapabilitiesTab, { text: text, data: data, busy: busy, result: result, onAction: runAction })
   else if (tab === 'cloud') body = React.createElement(CloudPanel, { text: text })
   else body = React.createElement(DiagnosticsTab, { text: text, data: data })
 

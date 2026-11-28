@@ -1051,6 +1051,20 @@ test('C39 the capabilities tab lists every action with its tier, risk and senten
   assert.equal(findByMarker(bare, 'marvis-actions-chat'), null)
   assert.ok(findByMarker(bare, 'marvis-lane-chat'), 'the lane section is still there')
   assert.match(JSON.stringify(bare), /agent\.run/, 'the chip still names the action')
+
+  // The intro sentence says "N actions", so it must read `totalActions`, not the lane count.
+  // The live gateway has 7 lanes / 33 actions and the header used to claim "共 7 个 action".
+  const counted = render(t.CapabilitiesTab, {
+    text,
+    data: {
+      capabilities: {
+        gateway: { actions: 7, totalActions: 33, lanes: [{ lane: 'chat', actions: ['agent.run'], note: 'n' }] },
+        absent: [],
+      },
+    },
+  })
+  const expectedIntro = text.capabilitiesIntro.replace('{n}', '33')
+  assert.ok(JSON.stringify(counted).includes(expectedIntro), 'the intro counts actions, not lanes')
 })
 
 test('C40 the pool renders as a table and the add form posts a one-row import', () => {
@@ -1125,6 +1139,157 @@ test('C41 copy covers what the pool renders and the trend reads oldest-first', (
   // Cross realm again: the helper builds its rows inside the vm context.
   assert.equal(JSON.stringify(days.map((row) => row.date)), JSON.stringify(['2026-11-25', '2026-11-26', '2026-11-27']))
   assert.equal(JSON.stringify(days.map((row) => row.total)), JSON.stringify([1, 2, 3]))
+})
+
+test('C42 a folded lane collapses to one line and the fold bar can undo every fold', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  const text = textOfFor(t, 'zh')
+  const data = {
+    capabilities: {
+      gateway: {
+        actions: 3,
+        totalActions: 3,
+        lanes: [
+          { lane: 'token', actions: ['token.wallet'], rows: [{ action: 'token.wallet', tier: 'verified', risk: 'read', summary: '读额度', summaryEn: 'read wallet' }], note: 'n', count: 1 },
+          { lane: 'tools', actions: ['tools.call'], rows: [{ action: 'tools.call', tier: 'verified', risk: 'write', summary: '调工具', summaryEn: 'call tool' }], note: 'n', count: 1 },
+        ],
+      },
+      coverage: { verified: 3, observed: 0, total: 3, lanes: 2, byRisk: { read: 1, write: 1, control: 0 } },
+      absent: [],
+      view: { lanes: 2, hidden: ['tools'], expanded: 1, file: 'capability-policy.json' },
+    },
+  }
+  const calls = []
+  const tree = render(t.CapabilitiesTab, {
+    text,
+    data,
+    busy: false,
+    result: null,
+    onAction: (kind, ref, payload) => calls.push({ kind, ref, payload }),
+  })
+
+  // The folded lane keeps its header + toggle, but drops the table and says why.
+  const toolToggle = findByMarker(tree, 'marvis-lane-toggle-tools')
+  assert.ok(toolToggle, 'the folded lane still renders its toggle')
+  assert.equal(toolToggle.props['aria-expanded'], 'false')
+  assert.equal(findByMarker(tree, 'marvis-actions-tools'), null, 'a folded lane draws no table')
+  assert.ok(findByMarker(tree, 'marvis-lane-folded-tools'), 'and it explains the fold instead')
+  assert.ok(findByMarker(tree, 'marvis-actions-token'), 'the expanded lane still draws its table')
+
+  // The bar only exists while something is folded, and one click clears all of it.
+  assert.ok(findByMarker(tree, 'marvis-foldbar'), 'the fold bar is there while a lane is hidden')
+  assert.ok(JSON.stringify(findByMarker(tree, 'marvis-fold-count')).includes(text.laneHiddenCount.replace('{n}', '1')), 'the bar counts the folds')
+  findByMarker(tree, 'marvis-fold-show-all').props.onClick()
+  assert.equal(JSON.stringify(calls.at(-1)), JSON.stringify({ kind: 'lane', ref: null, payload: { lane: '*', hidden: false } }))
+
+  // Toggling the folded lane asks to expand that one lane (not the wildcard).
+  toolToggle.props.onClick()
+  assert.equal(JSON.stringify(calls.at(-1).payload), JSON.stringify({ lane: 'tools', hidden: false }))
+
+  // Nothing folded => no bar at all, and the toggle offers "fold" rather than "expand".
+  const clean = render(t.CapabilitiesTab, { text, data: { capabilities: { ...data.capabilities, view: { lanes: 2, hidden: [], expanded: 2 } } }, onAction: () => {} })
+  assert.equal(findByMarker(clean, 'marvis-foldbar'), null, 'no fold bar when nothing is folded')
+  assert.equal(findByMarker(clean, 'marvis-lane-toggle-token').props['aria-expanded'], 'true')
+})
+
+test('C43 the cloud account list is a real table row, not a composer mail row', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  const text = textOfFor(t, 'zh')
+  const calls = []
+  const account = {
+    openid: 'o-1234567890',
+    label: '微云小万',
+    tail: 'E617',
+    loginType: 'QC',
+    expiresAt: 1790000000,
+    savedAt: 1764000000,
+    expired: false,
+    hasRefresh: true,
+    active: true,
+  }
+  const row = t.accountLine(account, text, false, { state: 'live', checkedAt: 1764000000, reason: '' }, {
+    onSelect: () => calls.push('select'),
+    onRelogin: () => calls.push('relogin'),
+    onRename: () => calls.push('rename'),
+    onRemove: () => calls.push('remove'),
+  })
+
+  assert.equal(row.type, 'tr')
+  assert.equal(row.props['data-dsh-ui'], 'marvis-cloud-row-E617')
+  assert.equal(row.props['data-active'], '1')
+  // The composer's mail classes stay with the composer; the console table uses the shared ones.
+  assert.equal(JSON.stringify(row).includes('dcm-mail'), false, 'no composer mail classes leak in')
+  const cells = row.children
+  assert.equal(cells.length, 4, 'four cells: who, state, expiry, actions')
+
+  const pick = findByMarker(row, 'marvis-cloud-pick-E617')
+  assert.equal(pick.props.disabled, true, 'the active account cannot be re-selected')
+  assert.equal(typeof pick.props.onClick, 'function')
+
+  // The state cell carries the badge the dashboard already computed, not a second opinion.
+  const stateText = JSON.stringify(findByMarker(row, 'marvis-cloud-state-E617'))
+  assert.ok(stateText.includes(text.cloudActive), 'active badge text is rendered')
+  // ...and only once: `cloudActive` and `dockCurrent` are the same words, so drawing both
+  // produced "使用中 · 使用中" (caught on the real console in the v1.3 screenshots).
+  assert.equal(stateText.split(text.cloudActive).length - 1, 1, 'the active badge is not duplicated')
+  findByMarker(row, 'marvis-cloud-remove-E617').props.onClick()
+  assert.equal(calls.at(-1), 'remove')
+
+  // An inactive row is selectable and offers re-login only when the refresh token is gone.
+  const dead = t.accountLine({ ...account, active: false, hasRefresh: false, expired: true }, text, false, undefined, {
+    onSelect: () => calls.push('select2'),
+    onRelogin: () => calls.push('relogin2'),
+    onRename: () => {},
+    onRemove: () => {},
+  })
+  assert.equal(dead.props['data-active'], '0')
+  assert.equal(findByMarker(dead, 'marvis-cloud-pick-E617').props.disabled, false)
+  assert.ok(findByMarker(dead, 'marvis-cloud-relogin-E617'), 'a dead credential gets the re-login button')
+})
+
+test('C44 the overview answers one question: is anything wrong right now', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  const text = textOfFor(t, 'zh')
+
+  // Checks win over the summary (they carry the worst offender's sentence).
+  const checks = [
+    { id: 'gateway.reachable', label: '网关可达', labelEn: 'Gateway reachable', level: 'fail', detail: 'connect ECONNREFUSED' },
+    { id: 'state.dir', label: '状态目录', labelEn: 'State dir', level: 'ok', detail: 'ok' },
+    { id: 'wallet.fresh', label: '余额新鲜', labelEn: 'Wallet fresh', level: 'ok', detail: 'ok' },
+  ]
+  const view = t.healthView(checks, { ok: 9, warn: 9, fail: 9 })
+  assert.equal(view.total, 3, 'checks decide the counts, not the stale summary')
+  assert.equal(view.ok, 2)
+  assert.equal(view.fail, 1)
+  assert.equal(view.worst.id, 'gateway.reachable')
+
+  // A warning-only run names the first warning.
+  assert.equal(t.healthView([{ id: 'a', level: 'warn' }, { id: 'b', level: 'warn' }], undefined).worst.id, 'a')
+  // All-clear has no worst offender.
+  assert.equal(t.healthView([{ id: 'a', level: 'ok' }], undefined).worst, null)
+  // No checks but a summary: fall back to the counts the server already totalled.
+  const fromSummary = t.healthView(undefined, { ok: 7, warn: 2, fail: 1 })
+  assert.equal(fromSummary.total, 10)
+  assert.equal(fromSummary.worst, null)
+  // Neither: no card value at all (C20's rich fixture has exactly this shape).
+  assert.equal(t.healthView(undefined, undefined), null)
+  assert.equal(t.healthView([], {}), null)
+
+  const tree = render(t.OverviewTab, { text, data: { diagnostics: { checks }, summary: {} } })
+  const card = findByMarker(tree, 'marvis-card-health')
+  assert.ok(card, 'the overview grows a health card')
+  const value = findByMarker(tree, 'marvis-health-summary')
+  assert.ok(value, 'with the three counts')
+  const hint = JSON.stringify(card)
+  assert.ok(hint.includes('网关可达'), 'and the worst offender named in zh')
+  assert.ok(hint.includes('connect ECONNREFUSED'), 'including what went wrong')
+
+  // Without diagnostics the card still renders, showing the honest blank.
+  const bare = render(t.OverviewTab, { text, data: { summary: {} } })
+  assert.ok(findByMarker(bare, 'marvis-card-health'), 'no diagnostics does not remove the card')
 })
 
 function shouldShow(module) {

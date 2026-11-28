@@ -77,6 +77,22 @@ export const CSS = [
   '.dcm-cloud-table{margin-top:6px}',
   '.dcm-cloud-who{font-weight:500;text-align:left}',
   '.dcm-cloud-ops{white-space:nowrap;text-align:right}',
+  // v1.3: cloud table on the shared `.dcm-table`, plus the lane fold bar and the health card.
+  '.dcm-cloud-table td{vertical-align:top}',
+  '.dcm-cloud-table th:first-child{min-width:150px}',
+  '.dcm-cloud-switch{background:none;border:0;padding:0;font:inherit;font-weight:500;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left}',
+  '.dcm-cloud-switch:disabled{cursor:default;opacity:1}',
+  '.dcm-cloud-switch:not(:disabled):hover{color:var(--dsw-alias-state-business-primary)}',
+  '.dcm-cloud-kind{display:flex;flex-wrap:wrap;gap:4px;align-items:center}',
+  '.dcm-lane-head{display:flex;align-items:center;justify-content:space-between;gap:12px}',
+  '.dcm-lane-name{font-weight:600;font-size:12px;color:var(--dsw-alias-label-secondary)}',
+  '.dcm-foldbar{display:flex;align-items:center;gap:10px;margin:10px 0 2px;padding:6px 10px;border:1px dashed var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm);background:var(--dsw-alias-bg-layer-2)}',
+  '.dcm-health{display:inline-flex;gap:4px;align-items:center}',
+  // The health card reuses `.dcm-badge` but colours by verdict; separate class names so the
+  // diagnostics list's text-colour rules above cannot bleed into a filled badge.
+  '.dcm-health-ok{background:var(--dsw-alias-state-success-primary);color:var(--dsw-alias-bg-layer-2)}',
+  '.dcm-health-warn{background:var(--dsw-alias-state-warn-primary);color:var(--dsw-alias-bg-layer-2)}',
+  '.dcm-health-fail{background:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-bg-layer-2)}',
   // v1.2: shared table/caption/check/form primitives so the panels stop hand-rolling rows.
   '.dcm-table{width:100%;border-collapse:collapse;font-size:12px;margin:8px 0 0}',
   '.dcm-table th{font-weight:500;text-align:left;color:var(--dsw-alias-label-tertiary);padding:4px 8px 6px 0;border-bottom:1px solid var(--dsw-alias-border-l1);white-space:nowrap}',
