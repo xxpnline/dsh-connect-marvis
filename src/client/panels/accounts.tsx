@@ -100,6 +100,9 @@ export function AccountsTab(props: AccountsTabProps): React.ReactElement {
     setSelected(next)
   }
   var selectNone = function () { setSelected({}) }
+  var toggleAll = function (on: boolean) { if (on) selectAll(); else selectNone() }
+  var allSelected = ids.length > 0 && picked.length === ids.length
+  var someSelected = picked.length > 0 && picked.length < ids.length
   var setField = function (field: string, value: string) {
     var next = Object.assign({}, draft)
     next[field] = value
@@ -178,7 +181,18 @@ export function AccountsTab(props: AccountsTabProps): React.ReactElement {
     )
   }
 
-  var table = AccountTable({ text: text, accounts: accounts, selected: selected, busy: busy, act: act, toggle: toggle, now: now })
+  var table = AccountTable({
+    text: text,
+    accounts: accounts,
+    selected: selected,
+    busy: busy,
+    act: act,
+    toggle: toggle,
+    allSelected: allSelected,
+    someSelected: someSelected,
+    onToggleAll: toggleAll,
+    now: now,
+  })
   var activitySection = ActivitySection({ text: text, activity: data.activity, page: activityPage, onPick: pickKind, onMore: loadMore })
   return renderAccountsBody({
     text: text,
@@ -187,8 +201,9 @@ export function AccountsTab(props: AccountsTabProps): React.ReactElement {
     act: act,
     picked: picked,
     total: accounts.length,
-    selectAll: selectAll,
-    selectNone: selectNone,
+    toggleAll: toggleAll,
+    allSelected: allSelected,
+    someSelected: someSelected,
     table: table,
     policy: policy,
     policyDraft: policyDraft,

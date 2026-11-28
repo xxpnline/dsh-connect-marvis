@@ -100,15 +100,53 @@ export function UsageTrend(props: UsageTrendProps): React.ReactElement {
         strokeWidth: '1',
         opacity: '0.25',
       }),
+      // Ticks live inside the SVG so they sit exactly under their own bar; the flex row below
+      // keeps the max value and the range, which are not positional.
+      trendTicks(days.length).map(function (index) {
+        return React.createElement(
+          'text',
+          {
+            key: 'tick-' + String(days[index]!.date),
+            x: centres[index]!.toFixed(1),
+            y: String(height - 3),
+            textAnchor: 'middle',
+            className: 'dcm-axis-tick',
+            'data-tick': String(days[index]!.date),
+          },
+          shortDate(days[index]!.date),
+        )
+      }),
     ),
     React.createElement(
       'div',
       { className: 'dcm-axis', 'data-dsh-ui': 'marvis-trend-axis' },
-      React.createElement('span', { className: 'dcm-axis-x' }, shortDate(days[0]!.date)),
       React.createElement('span', { className: 'dcm-axis-y', 'data-dsh-ui': 'marvis-trend-range' }, formatCompact(max, localeId())),
-      React.createElement('span', { className: 'dcm-axis-x' }, shortDate(days[days.length - 1]!.date)),
     ),
   )
+}
+
+/**
+ * Which days get a label under the chart.
+ *
+ * Every day is a tick when the slots are wide enough for "11-23" (~34px); below that the axis
+ * thins out by taking the first, the last and every other one, which is the densest set that
+ * still fits without colliding. Two days always both get a label.
+ */
+export function trendTicks(count: number): number[] {
+  if (!Number.isFinite(count) || count <= 0) return []
+  const total = Math.floor(count)
+  if (total <= 2) return total === 2 ? [0, 1] : [0]
+  const stride = Math.max(1, Math.ceil(total / 6))
+  const ticks: number[] = []
+  for (let index = 0; index < total; index += stride) ticks.push(index)
+  const last = total - 1
+  // The final day is the one a reader checks first ("is today flat?"), so it must not be
+  // dropped by the stride; swap the neighbour out rather than adding a colliding pair.
+  if (ticks[ticks.length - 1] !== last) {
+    if (last - ticks[ticks.length - 1]! === 1) ticks.pop()
+    ticks.push(last)
+  }
+  return ticks
 }
 
 interface ProgressBarProps {

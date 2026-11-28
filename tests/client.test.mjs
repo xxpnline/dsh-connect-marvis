@@ -450,15 +450,16 @@ test('C15 OverviewTab renders one bar per usage day (3 days -> 3 usable points)'
     assert.ok(Number(bar.props.height) > 0, 'every bar has a visible height')
     assert.ok(Number.isFinite(Number(bar.props.x)) && Number.isFinite(Number(bar.props.y)))
   }
-  // Axis labels: earliest and latest date as MM-DD, plus the compact value range.
+  // Axis labels: one tick per day inside the SVG (v1.10 — the two end dates moved out of the
+  // flex row, where they floated away from the bars they described), plus the compact range.
   const axis = findByMarker(tree, 'marvis-trend-axis')
   assert.ok(axis, 'axis block exists')
-  const axisText = collect(axis, () => true).flatMap((node) => (node.children === undefined ? [] : [node.children]))
   const joined = JSON.stringify(axis)
-  assert.match(joined, /11-20/)
-  assert.match(joined, /11-22/)
   assert.match(joined, /3\.4K/, 'range label uses formatCompact')
-  assert.ok(axisText.length > 0)
+  const ticks = collect(chart, (node) => node.type === 'text' && node.props['data-tick'] !== undefined)
+  assert.equal(ticks.length, 3, 'every day is labelled while they all fit')
+  assert.deepEqual(Array.from(ticks, (tick) => tick.props['data-tick']), ['2026-11-20', '2026-11-21', '2026-11-22'])
+  assert.deepEqual(Array.from(ticks, (tick) => [].concat(tick.children).join('')), ['11-20', '11-21', '11-22'])
 
   // A single day is not a trend.
   const single = render(t.OverviewTab, { text: textOfFor(t), data: { ...data, usage: { items: [{ date: '2026-11-20', total: 1200 }] } } })
@@ -819,7 +820,8 @@ test('C29 export offers a masked and an explicit-token button, both real actions
     'no token export control is rendered',
   )
   assert.ok(findByMarker(tree, 'marvis-import-mode'), 'import mode selector is present')
-  assert.ok(findByMarker(tree, 'marvis-import-file'), 'import file picker is present')
+  assert.ok(findByMarker(tree, 'marvis-import-pick'), 'the import button is visible')
+  assert.ok(findByMarker(tree, 'marvis-import-file'), 'and it drives a real file input')
   assert.ok(JSON.stringify(tree).includes(text.exportWarn), 'the token warning is shown verbatim')
 })
 
@@ -1208,7 +1210,7 @@ test('C41 copy covers what the pool renders and the trend reads oldest-first', (
   assert.equal(JSON.stringify(days.map((row) => row.total)), JSON.stringify([1, 2, 3]))
 })
 
-test('C42 a folded lane collapses to one line and the fold bar can undo every fold', () => {
+test('C42 every lane draws its table and the count is its own badge', () => {
   const { module } = loadBundle()
   const t = module.__test
   const text = textOfFor(t, 'zh')
@@ -1224,37 +1226,138 @@ test('C42 a folded lane collapses to one line and the fold bar can undo every fo
       },
       coverage: { verified: 3, observed: 0, total: 3, lanes: 2, byRisk: { read: 1, write: 1, control: 0 } },
       absent: [],
-      view: { lanes: 2, hidden: ['tools'], expanded: 1, file: 'capability-policy.json' },
     },
   }
-  const calls = []
-  const tree = render(t.CapabilitiesTab, {
+  const tree = render(t.CapabilitiesTab, { text, data, busy: false, result: null, onAction: () => {} })
+
+  // v1.10 removed the fold control: hiding a table never disabled anything, and it cost a
+  // button per lane plus a save step. Both lanes now draw in full, always.
+  assert.equal(findByMarker(tree, 'marvis-lane-toggle-tools'), null, 'no fold button survives')
+  assert.ok(findByMarker(tree, 'marvis-actions-token'), 'the token lane draws its table')
+  assert.ok(findByMarker(tree, 'marvis-actions-tools'), 'so does every other lane')
+  assert.equal(findByMarker(tree, 'marvis-foldbar'), null, 'and there is no fold bar at all')
+  assert.equal(findByMarker(tree, 'marvis-lane-folded-tools'), null, 'nothing is ever folded')
+
+  // The count moved out of the title text and into a badge of its own, so the lane name is a
+  // lane name again ("tools", not "tools · 1").
+  const count = findByMarker(tree, 'marvis-lane-count-tools')
+  assert.ok(count, 'the header carries a count badge')
+  assert.equal([].concat(count.children).join(''), '1')
+  const section = findByMarker(tree, 'marvis-lane-tools')
+  assert.ok(JSON.stringify(section).includes('"tools"'), 'the lane id is the title, untouched')
+  assert.equal(JSON.stringify(section).includes('tools · 1'), false, 'the count is not glued to the name')
+})
+test('C58 the pool selects through one tri-state checkbox in the header', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  const text = textOfFor(t)
+  const accounts = [{ id: 'a1', label: 'Main' }, { id: 'a2', label: 'Alt' }]
+
+  // Nothing picked: the header box is empty, and the two toolbar buttons it replaced are gone.
+  const empty = render(t.AccountsTab, { text, busy: false, result: null, onAction: () => {}, data: { summary: { accounts }, activity: { items: [] } } })
+  const box = findByMarker(empty, 'marvis-select-all')
+  assert.ok(box, 'the header owns the select-all control')
+  assert.equal(box.props.type, 'checkbox')
+  assert.equal(box.props.checked, false)
+  assert.equal(findByMarker(empty, 'marvis-select-none'), null, 'the second button is gone')
+
+  // Half picked: the box reports the indeterminate state, which is what draws the dash.
+  const partial = render(t.AccountTable, {
     text,
-    data,
+    accounts,
+    selected: { a1: true },
     busy: false,
-    result: null,
-    onAction: (kind, ref, payload) => calls.push({ kind, ref, payload }),
+    act: () => {},
+    toggle: () => {},
+    allSelected: false,
+    someSelected: true,
+    onToggleAll: () => {},
+    now: Date.now(),
   })
+  const node = { indeterminate: false }
+  findByMarker(partial, 'marvis-select-all').props.ref(node)
+  assert.equal(node.indeterminate, true, 'a partial selection draws the dash')
 
-  // The folded lane keeps its header + toggle, but drops the table and says why.
-  const toolToggle = findByMarker(tree, 'marvis-lane-toggle-tools')
-  assert.ok(toolToggle, 'the folded lane still renders its toggle')
-  assert.equal(toolToggle.props['aria-expanded'], 'false')
-  assert.equal(findByMarker(tree, 'marvis-actions-tools'), null, 'a folded lane draws no table')
-  assert.ok(findByMarker(tree, 'marvis-lane-folded-tools'), 'and it explains the fold instead')
-  assert.ok(findByMarker(tree, 'marvis-actions-token'), 'the expanded lane still draws its table')
+  // Clicking it picks everything; clicking again when everything is picked clears it.
+  const toggles = []
+  const all = render(t.AccountTable, {
+    text,
+    accounts,
+    selected: { a1: true, a2: true },
+    busy: false,
+    act: () => {},
+    toggle: () => {},
+    allSelected: true,
+    someSelected: false,
+    onToggleAll: (on) => toggles.push(on),
+    now: Date.now(),
+  })
+  assert.equal(findByMarker(all, 'marvis-select-all').props.checked, true)
+  findByMarker(all, 'marvis-select-all').props.onChange()
+  assert.equal(JSON.stringify(toggles), JSON.stringify([false]), 'a full box unchecks')
+})
 
-  // The bar only exists while something is folded, and one click clears the draft.
-  assert.ok(findByMarker(tree, 'marvis-foldbar'), 'the fold bar is there while a lane is hidden')
-  assert.ok(JSON.stringify(findByMarker(tree, 'marvis-fold-count')).includes(text.laneHiddenCount.replace('{n}', '1')), 'the bar counts the folds')
-  assert.equal(calls.length, 0, 'no click has written anything yet')
-  findByMarker(tree, 'marvis-fold-show-all').props.onClick()
-  assert.equal(calls.length, 0, 'clearing the folds is still a draft edit')
+test('C59 diagnostics can be copied as text, and the log can be exported', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  const text = textOfFor(t)
 
-  // Nothing folded => no bar at all, and the toggle offers "fold" rather than "expand".
-  const clean = render(t.CapabilitiesTab, { text, data: { capabilities: { ...data.capabilities, view: { lanes: 2, hidden: [], expanded: 2 } } }, onAction: () => {} })
-  assert.equal(findByMarker(clean, 'marvis-foldbar'), null, 'no fold bar when nothing is folded')
-  assert.equal(findByMarker(clean, 'marvis-lane-toggle-token').props['aria-expanded'], 'true')
+  // The serialiser is pure: no clipboard, no DOM. A report pasted into a message must name the
+  // build it came from, or the first question back is always "which version?".
+  const report = { gateway: { reachable: false }, errors: [] }
+  const body = t.diagnosticsText(report, '1.10.0')
+  assert.ok(body.startsWith('marvis diagnostics · v1.10.0\n'), 'the version is the first line')
+  assert.ok(body.includes('"reachable": false'), 'the payload is pretty-printed JSON')
+  assert.ok(t.diagnosticsText(report).startsWith('marvis diagnostics · vunknown\n'), 'a missing version says so')
+  assert.equal(t.diagnosticsText(undefined), 'marvis diagnostics · vunknown\n{}')
+
+  // The button exists and is labelled from copy.
+  const tree = render(t.DiagnosticsTab, {
+    text,
+    data: { diagnostics: { report: { gateway: { host: '127.0.0.1', port: 10123 }, version: '1.10.0', stateDir: '/x', errors: [] }, checks: [], summary: { ok: 0, warn: 0, fail: 0 } } },
+  })
+  const copy = findByMarker(tree, 'marvis-diag-copy')
+  assert.ok(copy, 'the diagnostics tab has a copy button')
+  assert.equal([].concat(copy.children).join(''), text.copyDiagnostics)
+
+  // The log export names the rows on screen, dated so two exports do not overwrite each other.
+  const rows = [{ kind: 'account-use', at: '2026-11-28T10:00:00.000Z', ref: 'a1' }]
+  assert.equal(t.downloadActivity(rows, new Date('2026-11-28T12:00:00Z')), 'marvis-activity-2026-11-28.json')
+  const activity = render(t.ActivitySection, {
+    text,
+    activity: { items: rows, total: 1, kinds: [{ kind: 'account-use', count: 1 }] },
+    page: null,
+    onPick: () => {},
+    onMore: () => {},
+  })
+  assert.ok(findByMarker(activity, 'marvis-actexport'), 'the activity section can export')
+})
+
+test('C60 the trend labels every day it can fit, and always the last one', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  // Two days both get a label; a sparse five-day window stays fully labelled.
+  assert.equal(JSON.stringify(t.trendTicks(2)), JSON.stringify([0, 1]))
+  assert.equal(JSON.stringify(t.trendTicks(5)), JSON.stringify([0, 1, 2, 3, 4]))
+  // Wider than the pane can print: the stride thins it out, but today always keeps its label.
+  const wide = t.trendTicks(30)
+  assert.equal(wide[wide.length - 1], 29, 'the last day is never dropped')
+  for (let i = 1; i < wide.length; i += 1) assert.ok(wide[i] > wide[i - 1], 'ticks stay in order')
+  assert.ok(wide.length <= 7, 'never more than a week of labels')
+  // A stride that would land one short of the end pops the neighbour so the last two do not collide.
+  const edge = t.trendTicks(13)
+  assert.equal(edge[edge.length - 1], 12)
+  assert.ok(edge[edge.length - 1] - edge[edge.length - 2] > 1, 'the final label has room')
+  assert.equal(JSON.stringify(t.trendTicks(0)), JSON.stringify([]))
+  assert.equal(JSON.stringify(t.trendTicks(1)), JSON.stringify([0]))
+
+  const text = textOfFor(t)
+  const usage = { items: [{ date: '2026-11-24', total: 500 }, { date: '2026-11-28', total: 900 }] }
+  const tree = render(t.UsageTrend, { text, usage })
+  const chart = findByMarker(tree, 'marvis-usage-chart')
+  const ticks = JSON.stringify(tree).match(/"data-tick":"[^"]+"/g) || []
+  assert.equal(ticks.length, 2, 'both days get a tick under the bars')
+  assert.ok(chart, 'the chart still renders')
 })
 
 test('C43 the cloud account list is a real table row, not a composer mail row', () => {
@@ -1372,52 +1475,10 @@ test('C45 the draft helpers keep a setting pending until it is saved', () => {
   const twice = t.toggleDraftField(saved, once, 'autoSwitch', true)
   assert.equal(JSON.stringify(twice), '{}', 'clicking a switch twice leaves nothing pending')
 
-  assert.equal(JSON.stringify(t.laneList(['tools', '', ' tools ', 'mcp'])), JSON.stringify(['tools', 'mcp']))
-  assert.equal(JSON.stringify(t.toggleLaneDraft(['token'], null, 'tools')), JSON.stringify(['token', 'tools']))
-  assert.equal(JSON.stringify(t.toggleLaneDraft(['token'], ['token', 'tools'], 'token')), JSON.stringify(['tools']))
-  assert.equal(t.lanesDirty(['a', 'b'], ['b', 'a']), false, 'the same lanes in another order are not a change')
-  assert.equal(t.lanesDirty(['a', 'b'], ['a']), true)
-  assert.equal(t.lanesDirty([], null), false)
-})
-
-test('C46 the fold bar saves the whole lane set, and only while the draft differs', () => {
-  const { module } = loadBundle()
-  const t = module.__test
-  const text = textOfFor(t, 'zh')
-  const calls = []
-  const base = {
-    text,
-    saved: ['tools'],
-    draft: ['tools', 'token'],
-    onSave: () => calls.push({ kind: 'save' }),
-    onDiscard: () => calls.push({ kind: 'discard' }),
-    onShowAll: () => calls.push({ kind: 'showAll' }),
-  }
-  const dirtyBar = render(t.foldBarRow, base)
-  assert.ok(findByMarker(dirtyBar, 'marvis-foldbar'), 'a folded lane draws the bar')
-  assert.ok(JSON.stringify(findByMarker(dirtyBar, 'marvis-fold-count')).includes(text.laneHiddenCount.replace('{n}', '2')), 'the bar counts the draft folds, not the saved ones')
-  assert.ok(findByMarker(dirtyBar, 'marvis-lane-dirty'), 'the bar says the fold set is unsaved')
-  assert.equal(findByMarker(dirtyBar, 'marvis-lane-save').props.disabled, false)
-  findByMarker(dirtyBar, 'marvis-lane-save').props.onClick()
-  assert.equal(JSON.stringify(calls.at(-1)), JSON.stringify({ kind: 'save' }))
-  findByMarker(dirtyBar, 'marvis-lane-discard').props.onClick()
-  assert.equal(JSON.stringify(calls.at(-1)), JSON.stringify({ kind: 'discard' }))
-  findByMarker(dirtyBar, 'marvis-fold-show-all').props.onClick()
-  assert.equal(JSON.stringify(calls.at(-1)), JSON.stringify({ kind: 'showAll' }))
-
-  // A clean draft still shows what is folded, but the commit buttons are dead.
-  const cleanBar = render(t.foldBarRow, { ...base, draft: null })
-  assert.equal(findByMarker(cleanBar, 'marvis-lane-dirty'), null)
-  assert.equal(findByMarker(cleanBar, 'marvis-lane-save').props.disabled, true, 'nothing to save with an untouched draft')
-  assert.equal(findByMarker(cleanBar, 'marvis-lane-discard').props.disabled, true)
-
-  // Nothing folded and nothing pending means no bar at all.
-  assert.equal(t.foldBarRow({ ...base, saved: [], draft: null }), null)
-  // A draft that clears every fold still has to render, or the operator could never save it.
-  const clearing = render(t.foldBarRow, { ...base, draft: [] })
-  assert.ok(findByMarker(clearing, 'marvis-foldbar'), 'the bar survives until the clear is saved')
-  assert.equal(findByMarker(clearing, 'marvis-fold-show-all'), null, 'no expand-all once the draft is empty')
-  assert.equal(findByMarker(clearing, 'marvis-lane-save').props.disabled, false)
+  // v1.10 deleted the lane-fold helpers with the feature; these three are the whole surface
+  // the draft layer still needs, and the round-trip rule is the one that matters.
+  assert.equal(JSON.stringify(t.dirtyKeys(saved, { autoSwitch: false, switchOnQuota: true })), JSON.stringify(['autoSwitch']))
+  assert.equal(JSON.stringify(t.mergeDraft(saved, {})), JSON.stringify(saved), 'an empty draft keeps every saved value')
 })
 
 /**

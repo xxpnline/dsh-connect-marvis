@@ -71,8 +71,6 @@ export const APPROVED_RUNTIME_MODULES = Object.freeze([
   'web-routes-cloud',
   // --- v1.1.0 in-console sign-in (1) ---
   'qr-login',
-  // --- v1.3.0 lane folding (1) ---
-  'capability-policy',
   // --- v1.5.0 shared guards (1) ---
   'util',
   // --- v1.6.0 route-module split (2) ---

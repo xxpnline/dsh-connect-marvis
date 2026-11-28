@@ -344,6 +344,12 @@ v1.2 把服务端算好的结论搬上屏之后，剩下的是三处「看得见
 `.dcm-health-ok|warn|fail`；体检卡的三色徽标故意不复用 `.dcm-check-ok|warn|fail`
 （那三个类在诊断列表里是**文字颜色**，复用会把字和底一起染）。
 
+> **v1.10 已把这一节的折叠删掉。** 上面第 1、2 条约束是对的，但结论反了：既然没有任何运行时模块读
+> `capability-policy.json`，那它连「视图偏好」都算不上值钱——它带来 7 个折叠按钮、一条保存条、两种写入形态、
+> 一个模块和一套独立测试，唯一收益是在 559px 里少滚两屏。v1.10 删掉 `POST /marvis/capability-lane`（路由回到 29 条、
+> 写动作 18 个）、整个 `src/capability-policy.ts`、`draft.ts` 的三个 lane 函数，七组能力表恒展开，
+> 计数改成标题右侧一个独立的灰色 badge（`marvis-lane-count-<lane>`）。详见 §21。
+
 ## 15. v1.4 设置要能保存：开关先改草稿，落盘只发生在「保存」
 
 v1.3 的折叠按钮与账号池的三个开关都是点一下立刻 POST。那读起来就是「没有保存按钮」，
@@ -645,3 +651,115 @@ chip 与「加载更多」因此用 `marvis-actfilter*` / `marvis-actmore` / `ma
 `A10`–`A13`（先过滤后切页、`kinds` 数整本、走到最后一页返回 `null`、日志不存在仍给出分页形状）、
 `T52b`（路由层 kind 过滤 + offset 翻页 + 负数回落）、`C56`（`activityQuery` 的四种形态与转义、
 整本计数优先、旧服务端退化、零计数不出 chip、选中态与失败页）。
+
+## §21 v1.10 减法：删掉两套「看起来像功能」的东西
+
+v1.9 之前，控制台每一版都在加法：新 tab、新卡片、新表格、新开关。v1.10 是第一次纯减法，
+删的全是「点得动但不改变任何东西」或「两个按钮做同一件事」的东西。
+
+### 21.1 删掉能力页的折叠（7 个按钮 + 一条保存条 + 一个模块）
+
+`POST /marvis/capability-lane` 从 v1.3 起就在，写 `<stateDir>/capability-policy.json`。
+它的问题不是实现，是**它解决的问题不存在**：
+
+- 网关那 33 个 action 里，插件真正调用的只有 4 个（`conversations.create` / `agent.run` / `token.wallet` /
+  `token.usage_logs`），其余 29 个折起来还是展开，对任何行为都没有影响——**`capability-policy.json` 没有任何运行时读者**。
+- 七组表在 559px 宽的面板里确实长，但「折叠」把「找一组表」变成了「先想它是不是被折了」。
+- 成本是实打实的：7 个 `marvis-lane-toggle-<lane>` 按钮、`foldBarRow()` 五个控件、`draft.ts` 的三个 lane 纯函数、
+  一个 125 行的模块、一个 8 条测试的文件、一条路由、一个写动作、两条 `ACTIVITY_KINDS` 白名单项。
+
+删完之后 lane 段仍然是一张 `Section`，只是 `title` 从「按钮」变成了 `laneTitle(lane, count)`：
+
+```tsx
+function laneTitle(lane: string, count: number): React.ReactElement {
+  return React.createElement('div', { className: 'dcm-lane-head' },
+    React.createElement('span', { className: 'dcm-lane-name' }, lane),
+    React.createElement('span', {
+      className: 'dcm-lane-count',
+      'data-dsh-ui': 'marvis-lane-count-' + laneMarker(lane),
+    }, String(count)))
+}
+```
+
+`dcm-lane-head` 是 `display:flex;align-items:baseline;gap:8px`，计数在右侧、颜色是 `label-tertiary`。
+**注意 `laneTitle` 返回的是元素而不是字符串**：`Section` 的 `title` 类型是 `React.ReactNode`，
+传字符串就只能得到一个纯文本标题，没法把计数单独染灰。
+
+### 21.2 表头复选框替掉「全选 / 全不选」两个按钮
+
+原来表头第一列是 `<th className='dcm-td-pick'><span className='dcm-sr'>选择</span></th>`——一个给读屏用的空壳，
+真正的全选在工具栏上，占掉半行。现在表头就是复选框：
+
+```tsx
+React.createElement('input', {
+  type: 'checkbox',
+  'data-dsh-ui': 'marvis-select-all',
+  checked: p.allSelected === true,
+  ref: function (node) { if (node) node.indeterminate = p.someSelected === true },
+  onChange: function () { if (p.onToggleAll) p.onToggleAll() },
+  'aria-label': p.text.poolPickAll || 'Select all',
+})
+```
+
+**`indeterminate` 只能通过 DOM 属性设**，React 没有对应的 prop，所以必须走 `ref` 回调；而且它不在
+`checked` 的三态里，测试沙箱的 `ref({...})` 会拿到一个假节点，C58 就是这么断言的
+（`ref({indeterminate:false})` 之后 `indeterminate === true`）。
+
+### 21.3 删「刷新额度」，保留路由
+
+`account-refresh` 与 `account-test` 在 UI 上产出几乎一样的结果行，但 `account-test` 是它的**超集**：
+多返回 `agentReady`、并且 `markOk` 会写回 wallet。所以只删客户端的 `marvis-refresh-account-<id>` 按钮。
+
+**服务端 `POST /marvis/account-refresh` 保留**：它在 `docs/CONTRACTS-V2.md` 里被标成 FROZEN
+（`:40` 的表格与 `:377` 的 `### C-A06`），删了会破坏契约版本号。这是「UI 冗余」不等于「接口冗余」的例子。
+
+### 21.4 三处「没有入口」的功能补上
+
+| 功能 | 之前 | 现在 |
+| --- | --- | --- |
+| 导入账号 | `<input type=file>` 直接渲染，没有 label，用户点不到 | 「选择文件…」按钮 `click()` 那个 input；input 保留但 `hidden:true`，`marvis-import-file` marker 不变（C29 仍断言它存在） |
+| 复制诊断 | 诊断页 0 个按钮，用户报障只能截图 | 「复制诊断信息」：`diagnosticsText()` 生成 `marvis diagnostics · v1.10.0\n{...}`，优先 clipboard API，退化 `textarea + execCommand` |
+| 导出日志 | 活动流只能滚，不能带走 | 「导出日志」：`downloadActivity(rows, now)` 产出 `marvis-activity-<YYYY-MM-DD>.json` |
+
+`diagnosticsText()` 放在 `src/client/format.ts` 而不是 `diagnostics.tsx`：它是纯函数（payload → 字符串），
+与 `formatText` 同类；测试可以直接调，不需要渲染。**`useState` 必须放在 `DiagnosticsTab` 的所有早返回之前**——
+我先写成 `if (!report) return EmptyState()` 之后再 `React.useState`，React 会报 hook 顺序不一致（沙箱里
+`useState` 恒 `null`，所以这条在测试里不炸，但真机会炸）。
+
+### 21.5 趋势图补中间刻度
+
+原来 X 轴只有首尾两个日期，两天有数据时中间是一大片空白。新增 `trendTicks(count)`：
+
+```ts
+export function trendTicks(count: number): number[] {
+  if (count <= 1) return count === 1 ? [0] : []
+  if (count <= 2) return [0, 1]
+  var stride = Math.ceil(count / 6)
+  var ticks: number[] = []
+  for (var i = 0; i < count; i += stride) ticks.push(i)
+  var last = count - 1
+  if (ticks[ticks.length - 1] !== last) {
+    if (ticks.length > 1 && last - ticks[ticks.length - 1] < stride / 2) ticks.pop()
+    ticks.push(last)
+  }
+  return ticks
+}
+```
+
+两条规则值得记住：**末日一定在里面**（否则 30 天的图最后一个刻度可能是第 28 天），
+**末两个刻度不能挨着**（否则最后两天会挤成两个重叠的标签）。刻度画在 SVG 里（`<text data-tick>`）而不是
+下面的 flex 轴行里——SVG 内部可以用 `x=barCenter` 精确对齐柱子，flex 行只能用 `space-between` 碰运气。
+
+### 21.6 样式新增
+
+- `.dcm-section-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 8px}` +
+  `.dcm-section-head>.dcm-section-title{margin:0}` —— 标题右侧放按钮（活动页的「导出日志」）。
+  **这个类是这次唯一的样式 bug**：我先加了 `dcm-section-head` 却忘了写样式，真机截图里「导出日志」掉到了标题下一行。
+- `.dcm-lane-count{color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;font-size:11px}`。
+- `.dcm-axis-tick{fill:var(--dsw-alias-label-tertiary);font-size:9px}`。
+
+### 21.7 验收
+
+`C42`（改成「每组恒画表 + 计数是独立 badge」）、`C58`（三态复选框的 `indeterminate`）、
+`C59`（`diagnosticsText` 的四种输入 + `downloadActivity` 的文件名 + 两个按钮存在）、
+`C60`（`trendTicks` 的六种输入 + 两天数据的 `data-tick` 数量）。

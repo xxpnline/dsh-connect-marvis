@@ -2,25 +2,25 @@
 // 三席交付后 cp 到 P/src/client/index.tsx。具名导出（spike GO，禁止 export default factory）。
 import { PACKAGE_ID, SECTION_SLOT, ICON_SLOT, SECTION_ORDER, PILL_SLOT, LABEL_SLOT, PILL_ORDER, DOCK_SLOT, DOCK_ORDER, OPTIONS_SLOT, OPTIONS_ORDER, REFRESH_MS, MODEL_LABEL_OFF, SUMMARY_PATH, MODELS_PATH, CAPABILITIES_PATH, DIAGNOSTICS_PATH } from './types.js'
 import { COPY, copy, copyKeys, copyValue, readLocaleService, setHostLocale } from './locale.js'
-import { formatText, formatBalance, formatPercent, formatDays, formatCompact, formatFull, connectionText, relativeTime, usageDays, shortDate } from './format.js'
+import { formatText, formatBalance, formatPercent, formatDays, formatCompact, formatFull, connectionText, diagnosticsText, relativeTime, usageDays, shortDate } from './format.js'
 import { createPoller, MarvisClientError, describeError, fetchJson, postJson, readAll, readFailures } from './data.js'
 import { recordModelSelection, activeSelection, liveSelection, shouldShowPill, providerIdOf, subscribeSelection, labelText, modelCardHint, modelLabelTitle, resetSelection, isMarvisProvider } from './selection.js'
 import { CSS, STYLE_ID, installStyles } from './styles.js'
 import { TabBar, Card, Row, Section, ActionResult, LoadError, PanelBoundary, Modal, EmptyState, PartialLoad } from './ui.js'
-import { UsageTrend, ProgressBar, Sparkline } from './charts.js'
+import { UsageTrend, ProgressBar, Sparkline, trendTicks } from './charts.js'
 import { TABS, SettingsPage, connectionState } from './shell.js'
 import { Pill, PillPanel, ModelLabel, SectionIcon, neighbourOrder, pillText, pillTitle } from './capsule.js'
 import { ComposerDock, ModelMenuAccounts, MailboxPanel, MailboxBody, readAccounts, readHealth, healthLine, badgeText, dateText, clockText, useCloudVault } from './composer.js'
 import { OverviewTab, healthView } from './panels/overview.js'
 import { AccountsTab } from './panels/accounts.js'
 import { AccountTable, AddAccountForm, addAccountPayload, draftReady, DEFAULT_GATEWAY_PORT } from './panels/accounts-parts.js'
-import { ActivityRows, ActivitySection, activityKindCounts, activityNextOffset, activityQuery } from './panels/activity.js'
+import { ActivityRows, ActivitySection, activityKindCounts, activityNextOffset, activityQuery, downloadActivity } from './panels/activity.js'
 import { ModelsTab } from './panels/models.js'
-import { CapabilitiesTab, foldBarRow } from './panels/capabilities.js'
+import { CapabilitiesTab } from './panels/capabilities.js'
 import { policySwitchRow } from './panels/policy-row.js'
 import { DiagnosticsTab } from './panels/diagnostics.js'
 import { accountLine } from './panels/cloud-parts.js'
-import { mergeDraft, dirtyKeys, toggleDraftField, laneList, toggleLaneDraft, lanesDirty } from './draft.js'
+import { mergeDraft, dirtyKeys, toggleDraftField } from './draft.js'
 
 export const inject = ['slots']
 
@@ -136,14 +136,16 @@ export const __test = {
   isMarvisProvider,
   // v1.2 panel upgrade seams (diagnostics checks, capability rows, account table + add form).
   addAccountPayload, draftReady, AccountTable, AddAccountForm, DEFAULT_GATEWAY_PORT,
-  // v1.3 seams (lane folding, cloud table rows, overview health card).
+  // v1.3 seams (cloud table rows, overview health card).
   healthView, accountLine,
-  // v1.4 save-step seams: the switch row, the fold bar, and the pure draft helpers behind both.
-  policySwitchRow, foldBarRow, mergeDraft, dirtyKeys, toggleDraftField, laneList, toggleLaneDraft, lanesDirty,
+  // v1.4 save-step seams: the switch row and the pure draft helpers behind it.
+  policySwitchRow, mergeDraft, dirtyKeys, toggleDraftField,
   // v1.6 seams: the per-read failure list and the banner that draws it.
   PartialLoad, readAll, readFailures,
   // v1.7 seam: the activity list, which now renders view-setting rows too.
   ActivityRows,
   // v1.9 seams: kind chips + paging for the activity log.
   ActivitySection, activityKindCounts, activityNextOffset, activityQuery,
+  // v1.10 seams: the copyable report, the exported log, and the axis tick policy.
+  diagnosticsText, downloadActivity, trendTicks,
 }

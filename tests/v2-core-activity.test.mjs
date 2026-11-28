@@ -24,8 +24,9 @@ test('V100 activity constants are stable', () => {
   assert.equal(Object.isFrozen(ACTIVITY_KINDS), true)
   assert.equal(ACTIVITY_KINDS.includes('switch'), true)
   // Every kind a route writes must be accepted here, or `appendActivity` drops the row.
-  for (const kind of ['pool-policy', 'capability-lane']) assert.equal(ACTIVITY_KINDS.includes(kind), true)
-  assert.equal(ACTIVITY_KINDS.length, 11)
+  for (const kind of ['pool-policy']) assert.equal(ACTIVITY_KINDS.includes(kind), true)
+  assert.equal(ACTIVITY_KINDS.includes('capability-lane'), false, 'the fold feature and its log kind are gone')
+  assert.equal(ACTIVITY_KINDS.length, 10)
 })
 test('V101 DENIED_KEYS covers the obvious credential carriers', () => {
   for (const key of ['env', 'home', 'deps', 'config', 'store', 'token', 'gateway', 'process']) assert.equal(DENIED_KEYS.has(key), true)

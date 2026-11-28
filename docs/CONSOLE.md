@@ -49,9 +49,9 @@ tab 列表是 `client.js` 的 `TABS`（当前 :1471），中文标题在 `COPY`�
 - **cloud**（`CloudPanel`，v0.8）：调用 `GET /marvis/cloud-accounts` 拿 vault 的**掩码投影**（`label`/`tail`/`loginType`/`expiresAt`/`active`/`expired`），从不把 token 放进 React state；三条入口依次是「导入桌面端登录态」(`POST /marvis/cloud-import`)、「QQ/微信扫码」(`GET /marvis/cloud-authorize?type=QC|WX` 拿到授权页 URL 后 `window.open`)、「粘贴回调 URL」(`POST /marvis/cloud-login` 带 `{callback,loginType,state}`）。每行三个动作：设为当前 / 重命名 / 移除。
 - **diagnostics**（`DiagnosticsTab`，:1403）：只读 `payload.report`：`gateway` 的 host/port/reachable/agentReady/authSource/maskedToken、`version`/`stateDir`/`models.length`、`limiter`、`budget`、`errors[]` 与 `checkedAt`。
 
-## 2. 三十条路由
+## 2. 二十九条路由
 
-前缀 `WEB_ROUTE_PREFIX = '/marvis'`（`web-routes.js:51`），路由表 `ROUTE_PATHS`（:60）。v0.4 收口时从 12 条扩到 16 条：新加的 4 个 `accounts-*` 与 `activity` 都是追加在表尾，表头注释说明"只能追加，T44 断言索引"。v0.5 追加 `pool` 与 `pool-policy`；v0.8 追加 7 条 `cloud-*`（2 GET + 5 POST）；v0.9 追加第 8 条 `cloud-check`（POST，登录体检 + 顺带续期）；v1.1 追加三条 `cloud-qr-*`（POST，控制台自己开一个一次性浏览器把二维码画出来并读回调）；v1.3 追加 `capability-lane`（POST，折叠一组能力表的显示），全部同样只追加、不改既有索引；v1.4 没加路由，只给 `capability-lane` 加了「整集写入」的请求形态。
+前缀 `WEB_ROUTE_PREFIX = '/marvis'`（`web-routes.js:51`），路由表 `ROUTE_PATHS`（:60）。v0.4 收口时从 12 条扩到 16 条：新加的 4 个 `accounts-*` 与 `activity` 都是追加在表尾，表头注释说明"只能追加，T44 断言索引"。v0.5 追加 `pool` 与 `pool-policy`；v0.8 追加 7 条 `cloud-*`（2 GET + 5 POST）；v0.9 追加第 8 条 `cloud-check`（POST，登录体检 + 顺带续期）；v1.1 追加三条 `cloud-qr-*`（POST，控制台自己开一个一次性浏览器把二维码画出来并读回调）；v1.3 追加 `capability-lane`（POST，折叠一组能力表的显示）；v1.4 没加路由，只给 `capability-lane` 加了「整集写入」的请求形态。**v1.10 删掉了这条路由**（见下「v1.10 变更摘要」），路由回到 29 条。
 
 | # | 方法 | 路径 | 用途 |
 | --- | --- | --- | --- |
@@ -84,9 +84,8 @@ tab 列表是 `client.js` 的 `TABS`（当前 :1471），中文标题在 `COPY`�
 | 27 | POST | `/marvis/cloud-qr-start` | 开一次扫码登录轮次，返回二维码（data URL）与 session id |
 | 28 | POST | `/marvis/cloud-qr-poll` | 轮询轮次状态：`pending` / `scanned` / `done` / `failed` / `expired` |
 | 29 | POST | `/marvis/cloud-qr-cancel` | 主动关掉轮次并回收临时浏览器目录 |
-| 30 | POST | `/marvis/capability-lane` | 折叠/展开能力表（只改控制台画什么）；v1.4 起也接受整集 `{lanes:[...]}` 保存 |
 
-第 31 个 handler 是前缀兜底 `notFoundEndpoint()`（`web-routes.js:520`，在 :535 追加）：`/marvis` 下其余路径统一 404，**只看 loopback、不看 method**——`POST /marvis/nope` 也是 404 而不是 405。
+第 30 个 handler 是前缀兜底 `notFoundEndpoint()`（`web-routes.js:520`，在 :535 追加）：`/marvis` 下其余路径统一 404，**只看 loopback、不看 method**——`POST /marvis/nope` 也是 404 而不是 405。
 
 只读路由都走 `readEndpoint`（:481），`?days` 统一经 `parseDays`（`web-routes-util.js:95`）校验为 1–90 的整数，默认 7，否则 400；`/summary` 的 `fresh=1` 绕过钱包 60 秒缓存，`fresh=0` 参与 single-flight（`walletOnce`，:102-113）：同一 token 的并发轮询只开一个网关连接。`/activity` 的 `limit` 默认 50、上限 200（`activityPayload`，:389）。`/routes` 只返回静态元数据，不读依赖、不碰网络。
 
@@ -105,7 +104,6 @@ tab 列表是 `client.js` 的 `TABS`（当前 :1471），中文标题在 `COPY`�
 | `accounts-import` | `{"payload": object, "mode"?: merge 或 replace}` | `{ok,action,mode,added,skipped,failed[],accounts[],activeId}` |
 | `accounts-redetect` | `{}` | `{...detected, ok, action, accounts[], activeId}` |
 | `pool-policy` | 任意 `PoolPolicy` 键（`autoSwitch`/`switchOnQuota`/…） | `{ok,action,policy,file}` |
-| `capability-lane` | `{"lane": string, "hidden": boolean}`，`lane:"*"` + `hidden:false` 一次全展开；或 v1.4 的整集形态 `{"lanes": string[]}`（空数组 = 全部展开） | `{ok,action,lane,hidden,hiddenLanes,file}` |
 
 细节：
 
@@ -116,12 +114,6 @@ tab 列表是 `client.js` 的 `TABS`（当前 :1471），中文标题在 `COPY`�
 - `accounts-import` 缺 `payload`，或 `payload.accounts` 为空，都是 400 `MARVIS_CONFIG`（`accounts.js` 的 `importAll` 会抛 CONFIG）；`mode` 非 merge/replace 也 400。
 - `accounts-redetect` 不接收字段，直接调用 `detectMachineAccount`，返回 `found`/`created`/`label`/`accountId`/`identity`，`ok` 等于 `found === true`。
 - `pool-policy` 只收 `normalizePolicy({})` 的键，body 里一个都没有是 400 `no policy field in body`；写入后账号轮换策略立即生效。
-- `capability-lane` **只影响控制台画什么**：`capability-policy.json` 里记的是「哪些能力表折起来了」，网关的 33 个 action 一个都没被禁用，插件调用链上也没有代码读这个文件。未知 lane、`hidden` 非布尔、缺 `lane` 都是 400 且不落盘。
-- `capability-lane` 的两种形态不是历史包袱，是两种并发模型的取舍：**逐组**形态（`{lane, hidden}`）用于任意一次单点切换，
-  它读整个文件、改一项、写回；**整集**形态（`{lanes}`）用于「保存」——控制台编辑的是草稿，按下保存时它只知道
-"现在应该折叠哪几组"，如果这时逐组发 N 个请求，它们会在同一个 read-modify-write 上互相覆盖。`writeLanePolicy` 校验
-  非数组、空串、未知 lane，三种都是 400 且不落盘。
-
 **状态码**（`web-routes-actions.js:322` 的 catch 与 `web-routes.js:403` 的 `sendFailure`）：
 
 | 状态 | 条件 | 例子 |
@@ -273,6 +265,33 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' -d '{}' $B/marvis/cloud
 - `src/web-routes-actions.ts` 490 → 405 行；`src/web-routes-console.ts` 516（已红）→ 466 行。
 
 
+## v1.10 变更摘要
+
+**接口是减法：删掉一条路由、一个写动作、一个模块，其余一律没动。**
+
+- 删 `POST /marvis/capability-lane`（原第 30 条）与其写动作（原第 19 个）——路由回到 **29 条**、写动作回到 **18 个**。
+- 删 `src/capability-policy.ts` 整个模块（`capability-policy.json` 不再是插件写的文件；旧文件留在盘上不影响读出，
+  因为已经没有代码读它）。运行时模块 47 → **46**，导出面 46×326。
+- 删 `ACTIVITY_KINDS` 里的 `capability-lane`（10 → **9** 项）。历史活动行里已有的 `capability-lane` 记录**不会消失**，
+  它们仍然渲染成徽标 + `key=value`（活动行按白名单渲染字段，kind 本身只当文本画）。
+- 为什么删：折叠只是控制台画什么，网关那 33 个 action 一个都没被禁用；`README` 从 v1.3 起就写着「这是视图偏好」。
+  它带来 7 个折叠按钮 + 一条保存条 + 两种写入形态 + 一整个模块 + 一套独立测试，而唯一的收益是在 559px 宽的面板里
+  少滚两屏。v1.10 让七组表恒展开。
+- 其余 28 条路由、17 个写动作、所有请求体与响应体字段**一字未改**。`account-refresh` 保留（`docs/CONTRACTS-V2.md` 标 FROZEN）。
+
+**客户端这一版加的东西全部走现成路由**（没有新增接口）：
+
+| 面板 | 之前 | 现在 |
+| --- | --- | --- |
+| 账号池 | 表头是空占位，工具栏有「全选」「全不选」两个按钮 | 表头是真复选框（`indeterminate` 半选态），点一下全选/全不选；两个按钮删掉 |
+| 账号池 | 每行 4 个按钮，其中「刷新额度」与「测试」产出几乎相同 | 删「刷新额度」（`account-test` 是它的超集：多返回 `agentReady` 并回写 wallet） |
+| 账号池 | 导入靠一个不可见的 `<input type=file>` | 加可见的「选择文件…」按钮，input 保留但 `hidden`（marker 不变） |
+| 诊断 | 一个按钮都没有 | 「复制诊断信息」：版本首行 + 完整 JSON，走 `navigator.clipboard` 并带 `execCommand` 兜底 |
+| 活动记录 | 只能看 | 「导出日志」：把当前行导出成 `marvis-activity-<YYYY-MM-DD>.json` |
+| 总览趋势 | 两天数据只有两根柱，X 轴只标首尾 | `trendTicks(n)` 在 SVG 里画中间刻度，永远包含末日 |
+
+**文案 258 → 254 键**（删 7 个 lane 键 + `selectAll`/`selectNone`/`refreshOne`，加 6 个新键）。
+
 ## v1.9 变更摘要
 
 **没有新增路由**，但 `GET /marvis/activity` 多了两个查询参数——这是本版唯一的对外形状变化：
@@ -314,7 +333,7 @@ console 仍然 re-export 它们作为唯一导入面。运行时模块 47 → **
   Handler 只返回 JSON payload，因此不可能自己把一个"账号不存在"回成 500。
 - 运行时模块 46 → **47**（`account-actions`），导出面 45/319 → **46/332**；
   `src/web-routes-actions.ts` 405 → **154** 行，新模块 342 行。
-- **真缺陷修复**：`ACTIVITY_KINDS` 白名单原来只有 9 项，缺 `pool-policy` 与 `capability-lane`，
+- **真缺陷修复**：`ACTIVITY_KINDS` 白名单原来只有 9 项，缺 `pool-policy` 与 `capability-lane`（`capability-lane` 已于 v1.10 删除），
   而 `appendActivity` 的第一行就是「不在白名单 → `return false`」。所以 v1.3 的分组折叠与 v0.5 的换号策略
   从上线起**从未写进活动流，且不报错**。现在补到 11 项；活动行还会把变动的值渲染成 `key=value`
   （`autoSwitch=false`、`lane=token hidden=true`、`lanes=2`），没有可显示字段时不画空 span。

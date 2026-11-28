@@ -193,11 +193,11 @@ node lib/bin.js version
 
 ## 状态
 
-当前版本 **`1.9.0`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1617 tests / 1616 pass / 0 fail / 1 skip**
+当前版本 **`1.10.0`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1609 tests / 1608 pass / 0 fail / 1 skip**
 （v0.7.1 首次落盘时为 1440/1439；随后修四个 Windows 文件锁缺陷与两处并发自伤新增 D122–D132 十一条、收紧 D130 与一批
 计时断言，两份通过数下限 1439→1441→1443→1447→1450→1452→1456→1461→1466→1467→1476→1481→1485（1456 是 R9 新增 B-CA09/B-CA10、T47 改写、密钥规则自测与两处临时文件权限测试后的值；1461 是 G5/G6 获得产品入口后的值；1466 是 R9e 补上 G5 成功路径与目录作用域三条测试后的值；1467 是 S25 把两个 HTTP 读取点钉到同一个 scope 后的值；1476 是修"字段存在但形状错误"五个测试并把三个把错误行为写成断言的旧测试改对之后的当前值；1481 是数组不算对象、快照日表损坏即拒绝之后的值；1485 是把锁的截止期从不跳变的单调时钟上量、并给"墙钟往前跳"和"墙钟冻结"各加一条测试之后的当前值。**注意：1444/1445/1448 只在早期草稿注释里出现过，1463 只是"新增了 R9-N2/R9-N3"的那个测试数，1470、1472、1483 是注释或工作区里写过而没有任何提交携带过的值，这些都从未作为常量提交**（`git log -S` 可查），历史数不追溯改写）；
-两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`SCANNED_NODE_FILES 47`）；
-`verify:entries --wave lib` → `RUNTIME_TOTAL 48/48`、`NODE_MODULES_OK 47/47`。
+两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`SCANNED_NODE_FILES 46`）；
+`verify:entries --wave lib` → `RUNTIME_TOTAL 47/47`、`NODE_MODULES_OK 46/46`。
 
 版本沿革：v0.1 M1–M6（unit 70）；v0.2 P1–P5（限流/预算/状态文件、多账号、用量/快照、6 场景仿真）；
 v0.3 U1–U4（只读路由、输入框胶囊、模型标签槽、额度快照与 SVG 趋势）；v0.4 五 tab 控制台 +
@@ -382,15 +382,37 @@ kind 列必须是定宽且无背景；外加一条通用规则：**任何设置�
 能命中它的规则声明了 `display:flex`**，否则报错。这条通用检查当场抓出 `.dcm-commit{margin-top:8px;align-items:center}`
 是一行无用的重复声明（它永远和 `.dcm-actions` 一起用，后者已经声明了 flex），顺手删掉。
 
-存储格式、写动作（19 个）、其余路由都没变。
+存储格式、写动作（18 个）、其余路由都没变。
+**v1.10.0 是这个仓库第一次做减法**：删掉的都是「点得动但不改变任何东西」或「两个按钮做同一件事」的东西。
 
-防假绿闸（v0.7.1 起，v0.8.0/v0.9.x/v1.0/v1.1/v1.2/v1.3/v1.5/v1.6/v1.7/v1.8/v1.9 抬下限）：`verify:map`（批准集合锚定在 `scripts/approved-modules.mjs` 代码里）、
+- **删掉能力页的分组折叠**（`POST /marvis/capability-lane`，v1.3 加的）。它写 `<stateDir>/capability-policy.json`，
+  而**没有任何运行时模块读这个文件**——网关的 33 个 action 里插件只调 4 个，其余折起来还是展开对行为毫无影响。
+  成本却是 7 个折叠按钮 + `foldBarRow()` 五个控件 + `draft.ts` 三个 lane 纯函数 + 一个 125 行模块 +
+  一个 8 条测试的文件 + 一条路由 + 一个写动作。删完后路由 **29 条**、写动作 **18 个**、运行时模块 **46**、
+  导出面 **46 × 326**、`ACTIVITY_KINDS` **9 项**，七组能力表恒展开，计数变成标题右侧一个灰色 badge
+  （`marvis-lane-count-<lane>`）。旧 `capability-policy.json` 留在盘上无害，只是不再有人读。
+- **账号池表头改成真复选框**：原来「全选 / 全不选」是两个按钮（占掉半行），而表头第一列本来就是个给读屏用的空壳。
+  现在 `marvis-select-all` 复选框带 `indeterminate` 半选态（React 没有这个 prop，只能走 `ref` 回调设 DOM 属性）。
+- **删掉行内「刷新额度」**：`account-test` 是它的超集（多返回 `agentReady`，并且 `markOk` 回写 wallet）。
+  **服务端 `POST /marvis/account-refresh` 保留**——它在 `docs/CONTRACTS-V2.md:40,377` 标着 FROZEN。
+- **补三处没有入口的功能**：导入账号原来靠一个不可见 `<input type=file>`（现在有「选择文件…」按钮触发它，
+  marker 不变）；诊断页原来 0 个按钮（现在有「复制诊断信息」，`diagnosticsText()` 生成带版本首行的 pretty JSON，
+  clipboard API 失败退到 `execCommand`）；活动记录只能看不能带走（现在有「导出日志」→ `marvis-activity-<date>.json`）。
+- **趋势图补中间刻度**：`trendTicks(n)` 保证**末日一定在内**、且**末两个刻度不相邻**（否则最后两天标签重叠），
+  刻度画在 SVG `<text data-tick>` 里而不是下面的 flex 轴行（SVG 能按柱心 `x` 精确对齐）。
+- 文案 **258 → 254 键**（删 7 个 lane 键 + `selectAll`/`selectNone`/`refreshOne`，加 6 个新键）；
+  测试 **1617 → 1609**（掉的多是 lane 的整套测试，新增 `C58`/`C59`/`C60` 三条）。
+- 唯一一个样式 bug 是我自己这次引入的：`ActivitySection` 用了 `dcm-section-head` 却忘了写样式，
+  真机截图里「导出日志」掉到了标题下一行——补上 `display:flex;justify-content:space-between` 才对。
+
+
+防假绿闸（v0.7.1 起，v0.8.0/v0.9.x/v1.0/v1.1/v1.2/v1.3/v1.5/v1.6/v1.7/v1.8/v1.9/v1.10 抬下限）：`verify:map`（批准集合锚定在 `scripts/approved-modules.mjs` 代码里）、
 `verify:coverage`（每个批准模块必须有直测或声明的可达间接测试）、`verify:surface`
-（47 模块 × 334 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1596、
-测试文件数 ≥68——删测试只会让套件变小而不会变红，下限才是让它变红的东西；测试文件另有一份
+（46 模块 × 326 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1588、
+测试文件数 ≥67——删测试只会让套件变小而不会变红，下限才是让它变红的东西；测试文件另有一份
 逐字节摘要锚在 `scripts/approved-tests.mjs`）、**`verify:env`**（三层：环境名白名单 + `process` 成员白名单 + 11 种禁用标识符；
 `src/*.ts` 的 AST 形状检查——环境名必须在读取点写字面量，禁计算键/枚举/运行时拼装；
-47 个模块在有/无测试运行器环境与 `--test-*` argv 下的行为差分）、`check:release`、`verify:fresh`（产物新鲜度：`lib/` 必须是一次全新 `src/` 构建的产物）、`verify:struct`（T-STRUCT 行数预算：`src/client/**` 与 `src/web-routes*.ts` 单文件 ≤500 行）、`verify:gates`（28 组攻击 × 9 道闸，全绿才算过）。
+46 个模块在有/无测试运行器环境与 `--test-*` argv 下的行为差分）、`check:release`、`verify:fresh`（产物新鲜度：`lib/` 必须是一次全新 `src/` 构建的产物）、`verify:struct`（T-STRUCT 行数预算：`src/client/**` 与 `src/web-routes*.ts` 单文件 ≤500 行）、`verify:gates`（28 组攻击 × 9 道闸，全绿才算过）。
 
 > 为什么四道闸不够：前四道全是元数据闸（读声明、比名字、比数量），能抓「声明不自洽」，
 > 抓不到「声明自洽而行为消失」。`verify:tests` 把「跑一遍测试」这件事本身变成闸门；测试内容的

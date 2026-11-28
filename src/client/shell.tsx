@@ -12,7 +12,6 @@ import {
   ACTION_IMPORT,
   ACTION_REDETECT,
   ACTION_POOL,
-  ACTION_LANE,
   isRecord,
 } from './types.js'
 import { TabBar, LoadError, PanelBoundary, PartialLoad } from './ui.js'
@@ -102,7 +101,6 @@ export function SettingsPage(_props: SettingsPageProps): React.ReactElement {
       : kind === 'import' ? ACTION_IMPORT
       : kind === 'redetect' ? ACTION_REDETECT
       : kind === 'pool' ? ACTION_POOL
-      : kind === 'lane' ? ACTION_LANE
       : ACTION_REFRESH
     const body = payload && typeof payload === 'object' ? payload : { ref: ref, force: kind === 'remove' }
     postJson(path, body)
@@ -123,10 +121,6 @@ export function SettingsPage(_props: SettingsPageProps): React.ReactElement {
           if (p && p.policy) line += ' · autoSwitch=' + String(p.policy.autoSwitch)
         } else if (kind === 'redetect') {
           line = formatText(text.redetectResult, { reason: (p && p.reason) || '' })
-        } else if (kind === 'lane') {
-          // Folding is a view change, not a failure: report how many lanes the save left folded.
-          const lanesSaved = p && Array.isArray(p.hiddenLanes) ? p.hiddenLanes.length : 0
-          line = formatText(text.laneSavedCount || text.laneSaved, { n: lanesSaved })
         } else {
           line = ok ? text.actionOk : text.actionFailed
           if (p && p.message) line += ' · ' + p.message
@@ -148,11 +142,11 @@ export function SettingsPage(_props: SettingsPageProps): React.ReactElement {
             /* download is best effort; the result line already said it exported */
           }
         }
-        setResult({ ok: ok || kind === 'batch' || kind === 'redetect' || kind === 'lane', text: line })
+        setResult({ ok: ok || kind === 'batch' || kind === 'redetect', text: line })
       })
       .catch(function (error: unknown) {
         const message = describeError(error)
-        if (kind === 'pool' || kind === 'lane') {
+        if (kind === 'pool') {
           // A settings write that failed must say so in its own words, not "action failed".
           setResult({ ok: false, text: formatText(text.saveFailed || '{message}', { message }) })
         } else setResult({ ok: false, text: formatText(text.actionFailed, { action: kind }) + ' · ' + message })

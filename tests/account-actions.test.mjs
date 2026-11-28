@@ -17,7 +17,6 @@ import {
   accountUseAction,
   accountsExportAction,
   accountsImportAction,
-  capabilityLaneAction,
   failure,
   maskAccount,
   poolPolicyAction,
@@ -92,29 +91,6 @@ test('A03 poolPolicyAction refuses an empty patch and logs a real one', async ()
   assert.equal(logged.at(-1).autoSwitch, false)
 })
 
-test('A04 capabilityLaneAction accepts one lane and a whole set', async () => {
-  const home = tempDir()
-  const context = contextAt(home)
-  const store = await seeded(home)
-
-  const one = await capabilityLaneAction(envFor(context, store, { lane: 'token', hidden: true }, 'capability-lane'))
-  assert.equal(one.lane, 'token')
-  assert.equal(one.hidden, true)
-  assert.equal(one.hiddenLanes[0], 'token')
-
-  const whole = await capabilityLaneAction(envFor(context, store, { lanes: ['mcp', 'token'] }, 'capability-lane'))
-  assert.equal(whole.lane, '*')
-  assert.equal(whole.hidden, true)
-  assert.equal(JSON.stringify(whole.hiddenLanes), JSON.stringify(['token', 'mcp']), 'saved in vocabulary order')
-
-  const cleared = await capabilityLaneAction(envFor(context, store, { lanes: [] }, 'capability-lane'))
-  assert.equal(cleared.hidden, false)
-  assert.equal(cleared.hiddenLanes.length, 0)
-
-  const logged = readFileSync(activityPath(home, {}), 'utf8').trim().split('\n').map((line) => JSON.parse(line))
-  assert.equal(logged.filter((row) => row.kind === 'capability-lane').length, 3, 'each save is logged')
-})
-
 test('A05 accountUse and accountRemove need a ref and report the pool afterwards', async () => {
   const home = tempDir()
   const context = contextAt(home)
@@ -171,7 +147,6 @@ test('A07 the dispatch table covers every account-pool action id', async () => {
     'accounts-import',
     'accounts-redetect',
     'pool-policy',
-    'capability-lane',
   ]
   const handlers = Object.keys(ACTION_HANDLERS).sort()
   assert.equal(JSON.stringify(handlers), JSON.stringify([...POOL_ACTIONS].sort()), 'dispatch has exactly the pool actions')

@@ -19,8 +19,6 @@
  * reach a payload are `maskToken` results and source names (`cache`/`env`/`config`/`cdp`);
  * `detail` strings are built from our own code table, never from gateway text.
  */
-import { basename } from 'node:path'
-
 import { DEFAULT_MAX_TOKENS, CONTEXT_WINDOW, DEFAULT_MODEL_ID, listModels } from './models.js'
 import { CLOUD_MODELS, CLOUD_DEFAULT_MODEL_ID } from './cloud-models.js'
 // Same value as `CLOUD_PROVIDER_ID` in cloud-adapter.js, spelled here so this read-only
@@ -35,7 +33,6 @@ import { safeMessage } from './web-routes-util.js'
 import { checkHintFor } from './check-hints.js'
 import { describeCandidates, policyPath, readPolicy } from './pool.js'
 import { canWrite, newestSnapshotAt } from './fs-probe.js'
-import { LANE_IDS, readLanePolicy } from './capability-policy.js'
 import type { MarvisConfig } from './config.js'
 
 /** Compile-time view of the shared request context; runtime logic is untouched. */
@@ -156,17 +153,9 @@ export const ABSENT_CAPABILITIES = Object.freeze([
 export function capabilitiesPayload(o: ConsoleContext) {
   // Cheap, and it turns a half-finished edit into a startup error instead of a blank row.
   assertCoverage()
-  // Folding a lane is a display preference; the action table above it is always complete.
-  const policy = readLanePolicy({ home: o.home, env: o.env })
   return {
     ok: true,
     gateway: { actions: LANE_ACTIONS.length, totalActions: ACTION_COUNT, lanes: lanes() },
-    view: {
-      lanes: LANE_IDS.length,
-      hidden: [...policy.hidden],
-      expanded: LANE_IDS.length - policy.hidden.length,
-      file: basename(policy.file),
-    },
     coverage: {
       verified: VERIFIED_ACTIONS.length,
       observed: OBSERVED_ACTIONS.length,

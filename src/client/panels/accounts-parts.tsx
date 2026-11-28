@@ -54,8 +54,10 @@ interface BodyParams {
   act: ActionFn
   picked: string[]
   total: number
-  selectAll: () => void
-  selectNone: () => void
+  /** Tri-state header control: true selects every account, false clears the selection. */
+  toggleAll: (on: boolean) => void
+  allSelected: boolean
+  someSelected: boolean
   table: React.ReactElement
   policy: Policy
   /** Unsaved edits layered over `policy`; null means nothing has been touched. */
@@ -78,6 +80,11 @@ interface AccountTableParams {
   busy: boolean | undefined
   act: ActionFn
   toggle: (id: string, on: boolean) => void
+  /** True when every visible account is picked. */
+  allSelected?: boolean
+  /** True when some but not all are picked (drives the indeterminate dash). */
+  someSelected?: boolean
+  onToggleAll: (on: boolean) => void
   now: number
 }
 interface AddFormParams {
@@ -140,14 +147,6 @@ function accountActions(account: Account, p: AccountTableParams): React.ReactEle
     onClick: function () { p.act('test', account.id) },
     'data-dsh-ui': 'marvis-test-' + account.id,
   }, p.text.test))
-  buttons.push(React.createElement('button', {
-    key: 'refresh',
-    type: 'button',
-    className: 'dcm-button dcm-small',
-    disabled: p.busy,
-    onClick: function () { p.act('refresh', account.id) },
-    'data-dsh-ui': 'marvis-refresh-account-' + account.id,
-  }, p.text.refreshOne))
   buttons.push(React.createElement('button', {
     key: 'remove',
     type: 'button',
@@ -245,7 +244,21 @@ export function AccountTable(p: AccountTableParams): React.ReactElement {
       React.createElement(
         'tr',
         null,
-        React.createElement('th', { className: 'dcm-td-pick' }, React.createElement('span', { className: 'dcm-sr' }, p.text.poolPick || 'select')),
+        React.createElement(
+          'th',
+          { className: 'dcm-td-pick' },
+          React.createElement('input', {
+            type: 'checkbox',
+            checked: p.allSelected === true,
+            // A half-picked pool reads as "some of this column is on"; the browser draws the
+            // dash itself and the click still means "select everything".
+            ref: function (node: HTMLInputElement | null) { if (node) node.indeterminate = p.someSelected === true },
+            disabled: p.busy || p.accounts.length === 0,
+            onChange: function () { p.onToggleAll(p.allSelected !== true) },
+            'aria-label': p.text.poolPickAll || p.text.poolPick || 'select all',
+            'data-dsh-ui': 'marvis-select-all',
+          }),
+        ),
         React.createElement('th', null, p.text.accountTableLabel || 'Account'),
         React.createElement('th', null, p.text.accountTableState || 'State'),
         React.createElement('th', null, p.text.accountTableEndpoint || 'Endpoint'),
@@ -320,17 +333,17 @@ export function renderAccountsBody(p: BodyParams): React.ReactElement {
       React.createElement(
         'div',
         { className: 'dcm-actions' },
-        React.createElement('span', { className: 'dcm-muted', 'data-dsh-ui': 'marvis-pool-count' },
-          formatText(p.text.poolSelected, { n: p.picked.length, total: p.total })),
-        React.createElement('button', { type: 'button', className: 'dcm-button dcm-small', disabled: p.busy, onClick: p.selectAll, 'data-dsh-ui': 'marvis-select-all' }, p.text.selectAll),
-        React.createElement('button', { type: 'button', className: 'dcm-button dcm-small', disabled: p.busy, onClick: p.selectNone, 'data-dsh-ui': 'marvis-select-none' }, p.text.selectNone),
         React.createElement('button', {
           type: 'button',
           className: 'dcm-button',
           disabled: p.busy || p.picked.length === 0,
           onClick: function () { p.act('batch', null, { refs: p.picked }) },
           'data-dsh-ui': 'marvis-batch-test',
-        }, p.text.batchTest),
+        }, p.picked.length
+          ? formatText(p.text.batchTestPicked, { n: p.picked.length })
+          : p.text.batchTest),
+        React.createElement('span', { className: 'dcm-muted', 'data-dsh-ui': 'marvis-pool-count' },
+          formatText(p.text.poolSelected, { n: p.picked.length, total: p.total })),
         React.createElement('button', {
           type: 'button',
           className: 'dcm-button',
@@ -387,9 +400,17 @@ export function renderAccountsBody(p: BodyParams): React.ReactElement {
           React.createElement('option', { value: 'merge' }, p.text.importMerge),
           React.createElement('option', { value: 'replace' }, p.text.importReplace),
         ),
+        React.createElement('button', {
+          type: 'button',
+          className: 'dcm-button',
+          disabled: p.busy,
+          onClick: function () { if (p.fileRef.current) p.fileRef.current.click() },
+          'data-dsh-ui': 'marvis-import-pick',
+        }, p.text.importPick || p.text.importAccounts),
         React.createElement('input', {
           ref: p.fileRef,
           type: 'file',
+          hidden: true,
           accept: 'application/json,.json',
           disabled: p.busy,
           'data-dsh-ui': 'marvis-import-file',

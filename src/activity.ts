@@ -44,7 +44,6 @@ export const ACTIVITY_KINDS = Object.freeze([
   'account-export',
   'redetect',
   'pool-policy',
-  'capability-lane',
   'snapshot',
 ])
 
