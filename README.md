@@ -193,7 +193,7 @@ node lib/bin.js version
 
 ## 状态
 
-当前版本 **`1.11.0`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1610 tests / 1609 pass / 0 fail / 1 skip**
+当前版本 **`1.12.0`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1610 tests / 1609 pass / 0 fail / 1 skip**
 （v0.7.1 首次落盘时为 1440/1439；随后修四个 Windows 文件锁缺陷与两处并发自伤新增 D122–D132 十一条、收紧 D130 与一批
 计时断言，两份通过数下限 1439→1441→1443→1447→1450→1452→1456→1461→1466→1467→1476→1481→1485（1456 是 R9 新增 B-CA09/B-CA10、T47 改写、密钥规则自测与两处临时文件权限测试后的值；1461 是 G5/G6 获得产品入口后的值；1466 是 R9e 补上 G5 成功路径与目录作用域三条测试后的值；1467 是 S25 把两个 HTTP 读取点钉到同一个 scope 后的值；1476 是修"字段存在但形状错误"五个测试并把三个把错误行为写成断言的旧测试改对之后的当前值；1481 是数组不算对象、快照日表损坏即拒绝之后的值；1485 是把锁的截止期从不跳变的单调时钟上量、并给"墙钟往前跳"和"墙钟冻结"各加一条测试之后的当前值。**注意：1444/1445/1448 只在早期草稿注释里出现过，1463 只是"新增了 R9-N2/R9-N3"的那个测试数，1470、1472、1483 是注释或工作区里写过而没有任何提交携带过的值，这些都从未作为常量提交**（`git log -S` 可查），历史数不追溯改写）；
 两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`SCANNED_NODE_FILES 46`）；
@@ -383,6 +383,38 @@ kind 列必须是定宽且无背景；外加一条通用规则：**任何设置�
 是一行无用的重复声明（它永远和 `.dcm-actions` 一起用，后者已经声明了 flex），顺手删掉。
 
 存储格式、写动作（18 个）、其余路由都没变。
+**v1.12.0 是把 workbuddy 的「行」搬过来**：控制台的页面不再是一堆带表头的表格和浮起来的卡片，而是
+workbuddy 那种一条边框里的行列表 —— 页头（徽标 + 标题 + 一行简介 + 右侧刷新）、六个区域卡 tab、
+账号池的三行栅格、模型页和云端页的行、能力页每个 action 的行、活动日志的整块列表。
+
+- **页头**：`.dcm-head` 是三列 grid（`auto minmax(0,1fr) auto`），标记块 `grid-column:1`、文字
+  `grid-column:2`、刷新按钮 `grid-column:3` 且跨两行。**三处 `grid-column` 必须显式写** —— 第一版没写，
+  Grid 自动放置把跨两行的按钮排到了第 2 列，截图里渲染成「M 方块 → 刷新 → 标题」。
+- **区域卡 tab**：六张卡排成 3×2（`grid-template-columns:repeat(3,minmax(0,1fr))`）。选中态只换
+  `border-color` 加一档更深的底色，**不加粗、不抬升** —— workbuddy 的原话是「LIGHTNESS carries the
+  state, not thickness」。用 `auto-fit` 会排成 4+2 的碎行，所以写死三列。
+- **账号池三行栅格**：`grid-template-columns:minmax(0,1fr) 148px` +
+  `grid-template-areas:"who credits" "state ops" "error error"`。两条硬规则来自 workbuddy 的注释：
+  第一轨必须 `minmax(0,1fr)`（裸 `1fr` 的最小内容宽度会把行撑宽而不是省略号），右侧轨必须**固定 px**
+  （行和表头是两个 grid 容器，`auto` 会各算一次而错位）。当前账号是 `inset 3px 0 0` 绿色左条 + 6% 洗底。
+- **列表合并成一个块**：`.dcm-list` 自己变成带边框和 `overflow:hidden` 的容器，行内的 `.dcm-item`
+  去掉边框/阴影/圆角，靠 `.dcm-item + .dcm-item{border-top}` 画发丝线。二十条日志从「二十张卡片」
+  变成「一张表」。行高从 41px 收到 32px（`padding:6px 12px`）。
+- **云端页复用同一个行**：到期日是 `dcm-pool-credits dcm-cloud-expiry`（右对齐、等宽数字），
+  账号名是按钮（`dcm-cloud-switch`）。**`已过期` 原来用 `dcm-badge-on`（绿色，那是「使用中」的色）**，
+  真机截图抓出来后改成 `dcm-badge-warn`；`使用中` 反过来补上 `dcm-badge-on`。
+- **能力页**：四列表格换成每个 action 两行的行列表（mono 名字 + tier 徽标 + 风险，下面一句说明），
+  marker 全部保留。
+- **诊断页**：「复制诊断信息」从独立一行挪进「体检结果」的标题行，用 `.dcm-section-head` 右对齐；
+  没有 checks 时标题行仍然存在，按钮不会孤零零占一行。
+- **活动页**：区块加了 `data-dsh-ui="marvis-actsection"` 供探针定位（**不能叫 `marvis-activity-section`**：
+  C26 数的是所有以 `marvis-activity-` 开头的 marker，会多数出一个）。
+- **云端行按钮**：三个动词（重新登录/改名/删除）挤在 148px 右列，默认按钮尺寸会把最后一个挤到第二行，
+  `.dcm-pool-row .dcm-pool-ops .dcm-button` 收到 22px 高、`padding:0 7px`、11.5px 字。
+
+九闸 `ALL_GATES_OK 23:44:34`；测试 1610/1609，floor 1598/67；模块 47、导出 46×326、路由 29、
+写动作 18、文案 254 键全部没变 —— **这一版只有 `src/client/**` 和 `tests/client.test.mjs` 动了**。
+
 **v1.11.0 修的是一个会让人误判的谎**：控制台把「插件自己的日预算用完了」报成了 DSH 的 `QUOTA`，
 DSH 又把 `QUOTA` 的文案整句换成「当前请求的额度已用尽」——于是真正的 Marvis 钱包还剩 99.27% 时，
 面板上写着额度用尽。

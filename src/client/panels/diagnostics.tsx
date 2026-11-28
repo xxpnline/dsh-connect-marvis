@@ -90,7 +90,20 @@ function checkCounts(checks: DiagCheck[], summary: CheckSummary | undefined): Ch
   return counts
 }
 
-function checksSection(payload: { checks?: DiagCheck[]; summary?: CheckSummary }, text: Text): React.ReactElement | null {
+/**
+ * A section title with one verb on its right. The activity log grew the same shape in v1.9; the
+ * class is shared so both heads line up with each other.
+ */
+function sectionHead(title: string | undefined, action: React.ReactElement): React.ReactElement {
+  return React.createElement(
+    'div',
+    { className: 'dcm-section-head' },
+    React.createElement('span', { className: 'dcm-section-title', style: { marginBottom: 0 } }, title),
+    action,
+  )
+}
+
+function checksSection(payload: { checks?: DiagCheck[]; summary?: CheckSummary }, text: Text, action?: React.ReactElement | null): React.ReactElement | null {
   var checks = payload.checks
   if (!Array.isArray(checks) || checks.length === 0) return null
   var counts = checkCounts(checks, payload.summary)
@@ -98,7 +111,7 @@ function checksSection(payload: { checks?: DiagCheck[]; summary?: CheckSummary }
   line = formatText(line, { ok: counts.ok, warn: counts.warn, fail: counts.fail })
   return React.createElement(
     Section,
-    { title: text.diagChecks, ui: 'marvis-diag-checks' },
+    { title: action ? sectionHead(text.diagChecks, action) : text.diagChecks, ui: 'marvis-diag-checks' },
     React.createElement(
       'div',
       { className: 'dcm-checks', 'data-dsh-ui': 'marvis-checks' },
@@ -172,24 +185,26 @@ export function DiagnosticsTab(props: DiagnosticsTabProps): React.ReactElement {
       setCopied(false)
     }
   }
+  const copyButton = React.createElement(
+    'button',
+    {
+      key: 'copy',
+      type: 'button',
+      className: 'dcm-button dcm-small' + (copied ? ' dcm-button-on' : ''),
+      onClick: onCopy,
+      'data-dsh-ui': 'marvis-diag-copy',
+    },
+    copyLabel,
+  )
+  // The verb belongs on the head of the block it copies (v1.12). When there are no checks the
+  // head still exists, so the button never floats on a line of its own.
+  const checksWithAction = checks
+    ? checksSection(payload, text, copyButton)
+    : sectionHead(text.diagChecks, copyButton)
   return React.createElement(
     'div',
     null,
-    React.createElement(
-      'div',
-      { className: 'dcm-actions' },
-      React.createElement(
-        'button',
-        {
-          type: 'button',
-          className: 'dcm-button dcm-small' + (copied ? ' dcm-button-on' : ''),
-          onClick: onCopy,
-          'data-dsh-ui': 'marvis-diag-copy',
-        },
-        copyLabel,
-      ),
-    ),
-    checks,
+    checksWithAction,
     React.createElement(
       Section,
       { title: text.diagConnection, ui: 'marvis-diag-connection' },

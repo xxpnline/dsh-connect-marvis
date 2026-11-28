@@ -309,28 +309,13 @@ export function CloudPanel(props: { text: Text }): React.ReactElement {
     })
     : null
 
+  // v1.12: rows in one bordered block, no header -- the same shape as the account pool, and
+  // the same reason: a header repeating four short labels costs a line every time and the
+  // columns still do not fit.
   const list =
     accounts.length === 0
       ? rows
-      : [
-          React.createElement(
-            'table',
-            { key: 'table', className: 'dcm-table dcm-cloud-table', 'data-dsh-ui': 'marvis-cloud-table' },
-            React.createElement(
-              'thead',
-              null,
-              React.createElement(
-                'tr',
-                null,
-                React.createElement('th', { scope: 'col' }, pick(text, 'dockAccount')),
-                React.createElement('th', { scope: 'col' }, pick(text, 'dockState')),
-                React.createElement('th', { scope: 'col' }, pick(text, 'cloudValidUntil')),
-                React.createElement('th', { scope: 'col', className: 'dcm-td-ops' }, pick(text, 'accountTableActions') || ''),
-              ),
-            ),
-            React.createElement('tbody', null, rows),
-          ),
-        ]
+      : [React.createElement('div', { key: 'rows', className: 'dcm-pool', 'data-dsh-ui': 'marvis-cloud-table' }, rows)]
 
   return React.createElement(
     'div',

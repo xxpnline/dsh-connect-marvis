@@ -106,45 +106,34 @@ function laneMarker(lane: string): string {
 }
 
 /**
- * Per-action detail table for one lane.
+ * One lane's actions, as rows rather than a table.
  *
- * The chip strip says a lane has five actions; this table says what each of them does and
- * how risky it is, which is the part an operator actually needs before enabling a flow. It
- * degrades to the chip strip when the payload carries no rows (older gateways do that).
+ * The panel column is ~560px wide. A four-column table inside it left the "what it does"
+ * sentence about 200px -- three or four words per line, several lines per row -- and every
+ * lane repeated its own header. A row carries the same facts in the space it actually needs:
+ * the wire name and how risky it is on the first line, the sentence on the second.
  */
 function laneTable(lane: CapabilityLane, text: Text): React.ReactElement | null {
   const rows = lane.rows ?? []
   if (rows.length === 0) return null
   return React.createElement(
-    'table',
-    { className: 'dcm-table dcm-action-table', 'data-dsh-ui': 'marvis-actions-' + lane.lane },
-    React.createElement(
-      'thead',
-      null,
-      React.createElement(
-        'tr',
-        null,
-        React.createElement('th', null, pick(text, 'capabilityAction', 'Action')),
-        React.createElement('th', null, pick(text, 'capabilityTier', 'Tier')),
-        React.createElement('th', null, pick(text, 'capabilityRisk', 'Risk')),
-        React.createElement('th', null, pick(text, 'capabilitySummary', 'What it does')),
-      ),
-    ),
-    React.createElement(
-      'tbody',
-      null,
-      rows.map(function (row, index) {
-        const action = row.action || 'action-' + index
-        return React.createElement(
-          'tr',
-          { key: action, 'data-dsh-ui': 'marvis-action-' + action },
-          React.createElement('td', null, React.createElement('code', { className: 'dcm-chip' }, action)),
-          React.createElement('td', null, React.createElement('span', { className: 'dcm-badge' }, rowTier(row, text))),
-          React.createElement('td', { className: 'dcm-risk dcm-risk-' + (row.risk || 'read') }, rowRisk(row, text)),
-          React.createElement('td', { className: 'dcm-caption' }, rowSummary(row)),
-        )
-      }),
-    ),
+    'div',
+    { className: 'dcm-caps', 'data-dsh-ui': 'marvis-actions-' + lane.lane },
+    rows.map(function (row, index) {
+      const action = row.action || 'action-' + index
+      return React.createElement(
+        'div',
+        { key: action, className: 'dcm-cap', 'data-dsh-ui': 'marvis-action-' + action },
+        React.createElement(
+          'div',
+          { className: 'dcm-cap-head' },
+          React.createElement('code', { className: 'dcm-cap-name' }, action),
+          React.createElement('span', { className: 'dcm-badge' }, rowTier(row, text)),
+          React.createElement('span', { className: 'dcm-risk dcm-risk-' + (row.risk || 'read') }, rowRisk(row, text)),
+        ),
+        React.createElement('p', { className: 'dcm-cap-what' }, rowSummary(row)),
+      )
+    }),
   )
 }
 
@@ -152,7 +141,7 @@ function laneTable(lane: CapabilityLane, text: Text): React.ReactElement | null 
  * The capability matrix: which gateway actions exist, how they are tiered, and what the
  * plugin deliberately does not support.
  *
- * Every lane is drawn in full: there is no fold state, because hiding a table never disabled
+ * Every lane is drawn in full: there is no fold state, because hiding a list never disabled
  * anything and the control cost more attention than the tables it saved.
  */
 export function CapabilitiesTab(props: CapabilitiesTabProps): React.ReactElement {
