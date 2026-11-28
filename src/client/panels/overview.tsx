@@ -121,12 +121,14 @@ export function OverviewTab(props: OverviewTabProps): React.ReactElement {
   var health = healthView(data.diagnostics && data.diagnostics.checks, data.diagnostics && data.diagnostics.summary)
   var healthValue: React.ReactNode = '—'
   if (health) {
+    // A bare count in a coloured pill says nothing to a screen reader, so each pill carries the
+    // word it stands for. The three colours are the visual shorthand; the title is the long form.
     healthValue = React.createElement(
       'span',
       { className: 'dcm-health', 'data-dsh-ui': 'marvis-health-summary' },
-      React.createElement('span', { className: 'dcm-badge dcm-health-ok', key: 'ok' }, String(health.ok)),
-      React.createElement('span', { className: 'dcm-badge dcm-health-warn', key: 'warn' }, String(health.warn)),
-      React.createElement('span', { className: 'dcm-badge dcm-health-fail', key: 'fail' }, String(health.fail)),
+      React.createElement('span', { className: 'dcm-badge dcm-health-ok', key: 'ok', title: text.diagLevelOk || 'ok' }, String(health.ok)),
+      React.createElement('span', { className: 'dcm-badge dcm-health-warn', key: 'warn', title: text.diagLevelWarn || 'watch' }, String(health.warn)),
+      React.createElement('span', { className: 'dcm-badge dcm-health-fail', key: 'fail', title: text.diagLevelFail || 'failing' }, String(health.fail)),
     )
   }
   var healthHint = text.healthCardUnknown
@@ -207,6 +209,9 @@ export function OverviewTab(props: OverviewTabProps): React.ReactElement {
         title: text.healthCardTitle || text.diagChecks,
         value: healthValue,
         hint: healthHint,
+        // The card carried a red sentence on a neutral surface; the tone now says the same
+        // thing with the border and the dot, and the sentence stays legible prose.
+        tone: health ? (health.fail > 0 ? 'fail' : health.warn > 0 ? 'warn' : 'ok') : null,
       }),
       React.createElement(Card, {
         id: 'model',

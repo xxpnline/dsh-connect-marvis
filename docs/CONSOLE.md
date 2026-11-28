@@ -272,6 +272,14 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' -d '{}' $B/marvis/cloud
   `check-hints`：检查建议表），导出面 43/316 → **45/319**。
 - `src/web-routes-actions.ts` 490 → 405 行；`src/web-routes-console.ts` 516（已红）→ 466 行。
 
+
+## v1.8 变更摘要
+
+无接口变更。路由仍 30 条、写动作仍 19 个、运行时模块 47 个、文案 255 键、存储格式一字未改。
+本版只改客户端样式与两个呈现组件（`src/client/styles.ts` 的变量与形状、`src/client/panels/policy-row.tsx` 的 Toggle 行），
+外加 `shell.tsx` 导出的纯函数 `connectionState()`（把连接态映射成三色，供 C55 直接断言）。
+详见 `docs/UI.md` §19。
+
 ## v1.7 变更摘要
 
 - 路由仍 **30 条**、写动作仍 **19 个**、请求体与响应体**一个字段都没改**：这一版是纯结构重构。

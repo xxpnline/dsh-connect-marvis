@@ -535,3 +535,59 @@ append pool-policy -> false   capability-lane -> false
 
 路由仍 **30** 条、写动作仍 **19** 个、存储格式没变——v1.7 没有一个新对外接口，动的全是代码结构。
 
+
+## 19. v1.8 视觉系统：把「一堆 class」换成一套变量
+
+这一版没有新接口、没有新路由、没有新文案键，只动外观与手感。目标是让设置页看起来像一台设备的系统设置，
+而不是一张网页表单：**层级靠留白和 hairline 说话，颜色只在表达状态时出现**。
+
+### 一、变量声明在七个根节点上
+
+样式表的前 12 条是设计变量，但**不能只写在 `.dcm-settings` 上**：设置树之外的 slot（输入框胶囊、模型标签、
+composer dock、结果行、二维码面板）读不到祖先变量，圆角与阴影会静默变成 `unset`。所以同一组变量在
+`.dcm-settings`、`.dcm-panel`、`.dcm-mail`、`.dcm-opt`、`.dcm-pill-wrap`、`.dcm-dock`、`.dcm-result`、`.dcm-qr`
+上各声明一次（同一份文本，改一处要改八处——这是这一版唯一"必须同步"的地方）。
+
+| 变量 | 值 | 用在哪 |
+| --- | --- | --- |
+| `--dcm-font` | `-apple-system, BlinkMacSystemFont, "SF Pro Text", …, "PingFang SC", …` | 所有文本；等宽单独一条 `--dcm-mono` |
+| `--dcm-r-sm/md/lg` | `6px / 10px / 14px` | 按钮与输入框 / 条目与分组 / 卡片 |
+| `--dcm-shadow-1/2/3` | 三层由浅到深 | 卡片平时 / 卡片 hover / 弹窗 |
+| `--dcm-ease` | `cubic-bezier(.32,.72,0,1)` | 所有 180–240ms 过渡 |
+| `--dcm-hairline` | `var(--dsw-alias-border-l1)` | 表格、条目、分组的 1px 边框 |
+
+### 二、四处形状变化
+
+1. **Tab strip → 分段控件**：三层结构（容器 border + radius 9px + 3px padding；按钮 26px 高、radius 7px；
+   选中态 `settings-card-fill` + `shadow-1` 当滑块）。`role=tab`、roving tabIndex、Arrow/Home/End 一字未改。
+2. **三个策略开关 → Toggle 行**：`div.dcm-switch-rows` 里每行左边标签（+ 可选 hint、右边 38×22 轨道）。
+   `role="switch"` + `aria-checked`，`aria-pressed` 保留给旧测试；关闭**不再加 `dcm-danger`**——
+   这是个语义修正：关闭自动换号不会丢东西，红色应该只属于删除。
+3. **连接状态点三态**：`connectionState(summary)` 是纯函数（`shell.tsx` 导出、`__test` 暴露给 C55），
+   `ready` → 绿、`no-token`/未知 → 黄、其它 → 红。以前只有「绿/红」两色，全新安装看起来像故障。
+4. **卡片按状态染边框**：`Card` 多了 `tone?: 'ok'|'warn'|'fail'|null`，渲染成 `data-tone`，
+   CSS 用 `color-mix(in srgb, <state> 45%/55%/60%, var(--dcm-hairline))` 只染边框。总览体检卡是第一个用户。
+
+### 三、三条实现约束（都会在真机上翻车）
+
+- **`useState` 在测试沙箱里恒为 `null`**：视觉组件不能用状态表达"展开/折叠"。诊断页「建议」用原生 `<details>`，
+  靠 CSS `[open]` 改布局；`foldBarRow`/`policySwitchRow` 全部从 props 推导。
+- **`prefers-reduced-motion` 必须真的关掉动效**：末尾那条媒体查询把 `transition-duration`/`animation-duration`
+  归零，并取消卡片 hover 的 `translateY`。动效是装饰，不该在用户要求减少时还动。
+- **不要给「关闭」染红**：`.dcm-danger` 现在只改文字色 + 40% 混合边框，整块红底留给真正不可逆的按钮；
+  Toggle 关闭态是中性轨道，不是警告。
+
+### 四、新增/修正的样式钩子
+
+`.dcm-switch-rows`、`.dcm-switch-row`、`.dcm-switch-text`、`.dcm-switch-label`、`.dcm-switch-hint`、
+`.dcm-switch`、`.dcm-switch-on`、`.dcm-switch-knob`、`.dcm-conn-ok`、`.dcm-conn-bad`、`.dcm-conn-idle`、
+`.dcm-card[data-tone]`、`.dcm-check-hint`（胶囊 + chevron）、`.dcm-action-table td.dcm-caption`（12px）。
+另外补齐了此前「用了但没定义」的 `.dcm-result-clearable`、`.dcm-cloud-state`、`.dcm-cloud-expiry`、
+`.dcm-cloud-row-on`、`.dcm-tab-body`、`.dcm-axis-x`——它们一直是靠浏览器默认值在跑。
+
+### 五、验收
+
+`C55` 覆盖三件事：开关的 `role`/`aria-checked`/`aria-pressed` 三者一致、关闭态不带 `dcm-switch-on`、
+`connectionState` 的三种映射与 `null`/缺字段兜底。真机六屏（1572×999）+ 520px 窄屏各看一遍：
+分段控件滑块、Toggle 绿钮、体检卡红边框、「建议」胶囊独占一行、趋势柱不再成砖。
+测试 1580 → **1581**；路由 30 条、写动作 19 个、运行时模块 47 个、文案 255 键**全都没变**。

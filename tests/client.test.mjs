@@ -1771,6 +1771,67 @@ test('C54 the activity list renders the values a view setting changed', () => {
   assert.match(JSON.stringify(rows[0]), /pool-policy/)
 })
 
+test('C55 a setting reads as a switch, and the connection says which state it is in', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  const text = textOfFor(t, 'zh')
+  const row = render(t.policySwitchRow, {
+    text,
+    policy: { autoSwitch: true, switchOnQuota: false, switchOnRateLimit: true },
+    policyDraft: null,
+    usable: 1,
+    benched: 0,
+    onDraft: () => {},
+    onSave: () => {},
+    onDiscard: () => {},
+  })
+  const master = findByMarker(row, 'marvis-auto-switch')
+  // A switch, not a button that happens to be blue: role + aria-checked are what a screen
+  // reader announces, and aria-pressed stays for the older draft tests.
+  assert.equal(master.type, 'button')
+  assert.equal(master.props.role, 'switch')
+  assert.equal(master.props['aria-checked'], 'true')
+  assert.equal(master.props['aria-pressed'], 'true')
+  assert.equal(typeof master.props['aria-label'], 'string')
+  assert.ok(master.props['aria-label'].length > 0)
+  assert.ok(master.props.className.includes('dcm-switch'))
+  assert.ok(master.props.className.includes('dcm-switch-on'))
+  // The knob is the visual state; its absence would make the toggle a coloured bar.
+  assert.ok(findByMarker(row, 'marvis-switch-quota').children, 'the off switch still renders its knob')
+
+  const off = render(t.policySwitchRow, {
+    text,
+    policy: { autoSwitch: false, switchOnQuota: false, switchOnRateLimit: false },
+    policyDraft: null,
+    usable: 1,
+    benched: 0,
+    onDraft: () => {},
+    onSave: () => {},
+    onDiscard: () => {},
+  })
+  const offMaster = findByMarker(off, 'marvis-auto-switch')
+  assert.equal(offMaster.props['aria-checked'], 'false')
+  assert.equal(offMaster.props['aria-pressed'], 'false')
+  assert.equal(offMaster.props.className.includes('dcm-switch-on'), false)
+
+  // The status dot is three states, never a boolean: unknown and no-token are idle, not bad.
+  // Pure helper, because SettingsPage itself needs a live poller (the sandbox's useState
+  // returns null, so the container never reaches its tree).
+  const c = t.connectionState
+  const ready = c({ connection: { state: 'ready' } })
+  assert.equal(ready.state, 'ready')
+  assert.equal(ready.className, 'dcm-conn-ok')
+  const dead = c({ connection: { state: 'unreachable' } })
+  assert.equal(dead.state, 'unreachable')
+  assert.equal(dead.className, 'dcm-conn-bad')
+  // A missing token means "not logged in yet", not "the gateway is down".
+  assert.equal(c({ connection: { state: 'no-token' } }).className, 'dcm-conn-idle')
+  assert.equal(c({}).state, 'unknown')
+  assert.equal(c({}).className, 'dcm-conn-idle')
+  assert.equal(c(null).state, 'unknown')
+  assert.equal(c({ connection: {} }).state, 'unknown')
+})
+
 function shouldShow(module) {
   return module.__test.shouldShowPill()
 }

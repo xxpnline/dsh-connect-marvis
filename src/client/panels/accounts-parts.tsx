@@ -344,7 +344,8 @@ export function renderAccountsBody(p: BodyParams): React.ReactElement {
       'section',
       { className: 'dcm-section' },
       React.createElement('h3', { className: 'dcm-section-title' }, p.text.poolPolicyTitle),
-      React.createElement('p', { className: 'dcm-muted' }, p.text.poolPolicyHint),
+      // The explanation lives inside the first switch row (v1.8), next to the toggle it
+      // describes; rendering it here as well printed the same sentence twice.
       policySwitchRow({
         text: p.text,
         policy: p.policy,
