@@ -1744,6 +1744,33 @@ function formatOf(template, vars) {
   return String(template || '').replace(/\{(\w+)\}/g, (whole, name) => (Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : whole))
 }
 
+test('C54 the activity list renders the values a view setting changed', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  // A pool-policy row logs no label, only the fields that moved; without the field span the row
+  // would be a badge and a timestamp with nothing to say.
+  const rows = t.ActivityRows({
+    activity: [
+      { at: '2026-11-28T07:00:00.000Z', kind: 'pool-policy', autoSwitch: false, switchOnQuota: true },
+      { at: '2026-11-28T06:59:00.000Z', kind: 'capability-lane', lane: 'token', hidden: true },
+      { at: '2026-11-28T06:58:00.000Z', kind: 'pool-policy', lanes: 2 },
+      { at: '2026-11-28T06:57:00.000Z', kind: 'account-test', label: 'primary', tested: 2, passed: 1, ok: true },
+    ],
+  })
+  assert.equal(rows.length, 4)
+  const first = JSON.stringify(rows[0])
+  assert.match(first, /autoSwitch=false/, 'the value that moved is spelled out')
+  assert.match(first, /switchOnQuota=true/)
+  assert.match(first, /dcm-activity-fields/)
+  assert.match(JSON.stringify(rows[1]), /lane=token/)
+  assert.match(JSON.stringify(rows[1]), /hidden=true/)
+  assert.match(JSON.stringify(rows[2]), /lanes=2/)
+  // Rows with nothing in the field list do not get an empty span.
+  assert.equal(findByMarker([rows[3]], 'marvis-activity-fields-3'), null)
+  // The badge still carries the raw kind, so a new kind needs no copy key.
+  assert.match(JSON.stringify(rows[0]), /pool-policy/)
+})
+
 function shouldShow(module) {
   return module.__test.shouldShowPill()
 }

@@ -78,6 +78,8 @@ export const APPROVED_RUNTIME_MODULES = Object.freeze([
   // --- v1.6.0 route-module split (2) ---
   'account-detect',
   'check-hints',
+  // --- v1.7.0 action handlers (1) ---
+  'account-actions',
 ])
 
 /**

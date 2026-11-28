@@ -14,6 +14,7 @@ import { ComposerDock, ModelMenuAccounts, MailboxPanel, MailboxBody, readAccount
 import { OverviewTab, healthView } from './panels/overview.js'
 import { AccountsTab } from './panels/accounts.js'
 import { AccountTable, AddAccountForm, addAccountPayload, draftReady, DEFAULT_GATEWAY_PORT } from './panels/accounts-parts.js'
+import { ActivityRows } from './panels/activity.js'
 import { ModelsTab } from './panels/models.js'
 import { CapabilitiesTab, foldBarRow } from './panels/capabilities.js'
 import { policySwitchRow } from './panels/policy-row.js'
@@ -141,4 +142,6 @@ export const __test = {
   policySwitchRow, foldBarRow, mergeDraft, dirtyKeys, toggleDraftField, laneList, toggleLaneDraft, lanesDirty,
   // v1.6 seams: the per-read failure list and the banner that draws it.
   PartialLoad, readAll, readFailures,
+  // v1.7 seam: the activity list, which now renders view-setting rows too.
+  ActivityRows,
 }

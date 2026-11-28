@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { ActionResult } from '../ui.js'
-import { ActivityRows, AccountTable, AddAccountForm, renderAccountsBody, type AccountDraft } from './accounts-parts.js'
+import { ActivityRows, AccountTable, AddAccountForm, renderAccountsBody, type AccountDraft, type ActivityItem } from './accounts-parts.js'
 import { dirtyKeys, mergeDraft, toggleDraftField } from '../draft.js'
 
 type Text = Record<string, string>
@@ -20,16 +20,6 @@ interface Account {
   tokenMasked?: string
   lastError?: { code?: string; message?: string }
   wallet?: { avail?: unknown; total?: unknown }
-}
-interface ActivityItem {
-  at?: unknown
-  kind?: string
-  label?: string
-  tested?: number
-  passed?: number | string
-  added?: number
-  code?: string
-  reason?: string
 }
 interface Policy {
   autoSwitch?: boolean
