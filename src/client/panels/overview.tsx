@@ -48,14 +48,51 @@ interface SnapshotPoint {
   date?: unknown
   avail?: unknown
 }
+interface HealthCheck {
+  id?: string
+  label?: string
+  labelEn?: string
+  level?: string
+  detail?: string
+}
 interface OverviewData {
   summary?: Summary
   usage?: unknown
   snapshots?: { points?: SnapshotPoint[] }
+  /** `/marvis/diagnostics` already answers "is anything wrong" — the overview just echoes it. */
+  diagnostics?: { summary?: { ok?: number; warn?: number; fail?: number }; checks?: HealthCheck[] }
 }
 interface OverviewTabProps {
   text: unknown
   data: unknown
+}
+
+/** The verdict of a diagnostics run, collapsed to the one number a user acts on. */
+export function healthView(checks: HealthCheck[] | undefined, summary: { ok?: number; warn?: number; fail?: number } | undefined) {
+  if (Array.isArray(checks) && checks.length) {
+    let ok = 0
+    let warn = 0
+    let fail = 0
+    for (let index = 0; index < checks.length; index += 1) {
+      const level = checks[index]!.level
+      if (level === 'fail') fail += 1
+      else if (level === 'warn') warn += 1
+      else ok += 1
+    }
+    const worst = checks.filter(function (item) {
+      return item.level === 'fail'
+    })[0] || checks.filter(function (item) {
+      return item.level === 'warn'
+    })[0] || null
+    return { total: checks.length, ok: ok, warn: warn, fail: fail, worst: worst }
+  }
+  if (summary) {
+    const ok = Number(summary.ok)
+    const warn = Number(summary.warn) || 0
+    const fail = Number(summary.fail) || 0
+    if (Number.isFinite(ok)) return { total: ok + warn + fail, ok: ok, warn: warn, fail: fail, worst: null as HealthCheck | null }
+  }
+  return null
 }
 
 /** Overview: the six cards, exactly the numbers the capsule summarises. */
@@ -81,6 +118,25 @@ export function OverviewTab(props: OverviewTabProps): React.ReactElement {
   var snapshots = data.snapshots && data.snapshots.points ? data.snapshots.points : []
   var active: SummaryAccount | null = null
   for (var index = 0; index < accounts.length; index += 1) if (accounts[index]!.active) active = accounts[index]!
+  var health = healthView(data.diagnostics && data.diagnostics.checks, data.diagnostics && data.diagnostics.summary)
+  var healthValue: React.ReactNode = '—'
+  if (health) {
+    healthValue = React.createElement(
+      'span',
+      { className: 'dcm-health', 'data-dsh-ui': 'marvis-health-summary' },
+      React.createElement('span', { className: 'dcm-badge dcm-health-ok', key: 'ok' }, String(health.ok)),
+      React.createElement('span', { className: 'dcm-badge dcm-health-warn', key: 'warn' }, String(health.warn)),
+      React.createElement('span', { className: 'dcm-badge dcm-health-fail', key: 'fail' }, String(health.fail)),
+    )
+  }
+  var healthHint = text.healthCardUnknown
+  if (health) {
+    if (health.worst) {
+      const label = localeId() === 'zh' ? health.worst.label || health.worst.id : health.worst.labelEn || health.worst.label || health.worst.id
+      healthHint = String(label || '') + (health.worst.detail ? ' · ' + health.worst.detail : '')
+    } else if (health.fail === 0 && health.warn === 0) healthHint = text.healthCardOk
+    else healthHint = (text.healthCardHint || '').replace('{warn}', String(health.warn)).replace('{fail}', String(health.fail))
+  }
   return React.createElement(
     'div',
     null,
@@ -145,6 +201,12 @@ export function OverviewTab(props: OverviewTabProps): React.ReactElement {
         title: text.rateLimit,
         value: limiter && limiter.active ? String(limiter.today429 || 0) : text.normal,
         hint: limiter ? '429: ' + (dash(limiter.today429) as React.ReactNode) : text.noData,
+      }),
+      React.createElement(Card, {
+        id: 'health',
+        title: text.healthCardTitle || text.diagChecks,
+        value: healthValue,
+        hint: healthHint,
       }),
       React.createElement(Card, {
         id: 'model',

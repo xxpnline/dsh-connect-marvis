@@ -85,6 +85,7 @@ const EXPECTED_IDS = [
   'activity', 'pool', 'pool-policy', 'routes',
   'cloud-accounts', 'cloud-authorize', 'cloud-import', 'cloud-select', 'cloud-remove', 'cloud-rename', 'cloud-login', 'cloud-check',
   'cloud-qr-start', 'cloud-qr-poll', 'cloud-qr-cancel',
+  'capability-lane',
 ]
 
 const ACTION_IDS = [
@@ -93,12 +94,13 @@ const ACTION_IDS = [
   'pool-policy',
   'cloud-import', 'cloud-select', 'cloud-remove', 'cloud-rename', 'cloud-login', 'cloud-check',
   'cloud-qr-start', 'cloud-qr-poll', 'cloud-qr-cancel',
+  'capability-lane',
 ]
 
-test('O01 ROUTE_PATHS is 29 frozen specs with frozen path/method contract fields', () => {
+test('O01 ROUTE_PATHS is 30 frozen specs with frozen path/method contract fields', () => {
   assert.equal(WEB_ROUTE_PREFIX, '/marvis')
   assert.equal(Object.isFrozen(ROUTE_PATHS), true)
-  assert.equal(ROUTE_PATHS.length, 29)
+  assert.equal(ROUTE_PATHS.length, 30)
   assert.deepEqual(ROUTE_PATHS.map((spec) => spec.id), EXPECTED_IDS)
   for (const spec of ROUTE_PATHS) {
     assert.equal(Object.isFrozen(spec), true, `spec ${spec.id} must be frozen`)
@@ -108,7 +110,7 @@ test('O01 ROUTE_PATHS is 29 frozen specs with frozen path/method contract fields
     assert.equal(spec.methods.length, 1, `spec ${spec.id} must declare a single method`)
     assert.deepEqual(spec.methods, ACTION_IDS.includes(spec.id) ? ['POST'] : ['GET'], `spec ${spec.id} method`)
   }
-  assert.equal(ROUTE_PATHS.filter((spec) => ACTION_IDS.includes(spec.id)).length, 18)
+  assert.equal(ROUTE_PATHS.filter((spec) => ACTION_IDS.includes(spec.id)).length, 19)
   assert.throws(() => { ROUTE_PATHS[0].id = 'changed' }, TypeError)
   assert.throws(() => { ROUTE_PATHS[0].methods.push('POST') }, TypeError)
   assert.throws(() => { ROUTE_PATHS.push({}) }, TypeError)
@@ -125,19 +127,19 @@ test('O02 action spec paths are exactly the ACTION_PATHS contract (no drift)', (
   assert.deepEqual(byId.get('accounts-import').path, ACTION_PATHS.accountsImport)
   assert.deepEqual(byId.get('accounts-redetect').path, ACTION_PATHS.accountsRedetect)
   assert.deepEqual(byId.get('pool-policy').path, ACTION_PATHS.poolPolicy)
-  assert.equal(new Set(ROUTE_PATHS.map((spec) => spec.path)).size, 29, 'all 29 paths must be distinct')
+  assert.equal(new Set(ROUTE_PATHS.map((spec) => spec.path)).size, 30, 'all 30 paths must be distinct')
   assert.equal(byId.get('routes').path, `${WEB_ROUTE_PREFIX}/routes`)
 })
 
-test('O03 createWebRoutes appends exactly one prefix catch-all after 29 exact routes', () => {
+test('O03 createWebRoutes appends exactly one prefix catch-all after 30 exact routes', () => {
   const routes = makeRoutes()
-  assert.equal(routes.length, 30)
-  assert.deepEqual(routes.slice(0, 29).map((r) => [r.kind, r.path]), ROUTE_PATHS.map((s) => [s.kind, s.path]))
-  assert.deepEqual(routes[29], { kind: 'prefix', path: WEB_ROUTE_PREFIX, handler: routes[29].handler })
-  assert.equal(typeof routes[29].handler, 'function')
+  assert.equal(routes.length, 31)
+  assert.deepEqual(routes.slice(0, 30).map((r) => [r.kind, r.path]), ROUTE_PATHS.map((s) => [s.kind, s.path]))
+  assert.deepEqual(routes[30], { kind: 'prefix', path: WEB_ROUTE_PREFIX, handler: routes[30].handler })
+  assert.equal(typeof routes[30].handler, 'function')
   for (const route of routes) assert.equal(typeof route.handler, 'function', `${route.path} handler`)
   // The catch-all must be last so earlier exact routes always win.
-  assert.equal(routes[29].path.length < routes[28].path.length, true)
+  assert.equal(routes[30].path.length < routes[29].path.length, true)
 })
 
 test('O04 /routes meta payload publishes every spec path in table order', async () => {
@@ -194,11 +196,11 @@ test('O07 403 is decided by remote address, Host header and Origin header indepe
 
 test('O08 prefix catch-all returns 403 without Allow off-loopback and 404 with no Allow on-loopback', async () => {
   const routes = makeRoutes()
-  const bad = await call(routes[29], { url: '/marvis/does-not-exist', method: 'DELETE', remote: '198.51.100.7' })
+  const bad = await call(routes[30], { url: '/marvis/does-not-exist', method: 'DELETE', remote: '198.51.100.7' })
   assert.equal(bad.status, 403)
   assert.equal(bad.json.error.code, 'MARVIS_FORBIDDEN')
   assert.equal(bad.headers.Allow, undefined, 'prefix 403 must not claim a method allow-list')
-  const good = await call(routes[29], { url: '/marvis/does-not-exist' })
+  const good = await call(routes[30], { url: '/marvis/does-not-exist' })
   assert.equal(good.status, 404)
   assert.equal(good.json.error.code, 'MARVIS_NOT_FOUND')
   assert.equal(good.json.error.message, 'Unknown /marvis route.')
@@ -257,15 +259,20 @@ test('O12 successful registration disposes all 27 routes in strict LIFO order', 
     },
   }
   const dispose = registerWebRoutes(webCtx, { config: makeConfig(), deps: makeDeps() })
-  assert.equal(registered.length, 30)
+  assert.equal(registered.length, 31)
   assert.deepEqual(registered.map((r) => r.path), [...ROUTE_PATHS.map((s) => s.path), WEB_ROUTE_PREFIX])
   assert.deepEqual(events, [])
   dispose()
-  assert.equal(events.length, 30)
-  assert.deepEqual(events.slice(0, 3), ['dispose:29:/marvis', 'dispose:28:/marvis/cloud-qr-cancel', 'dispose:27:/marvis/cloud-qr-poll'])
+  assert.equal(events.length, 31)
+  assert.deepEqual(events.slice(0, 4), [
+    'dispose:30:/marvis',
+    'dispose:29:/marvis/capability-lane',
+    'dispose:28:/marvis/cloud-qr-cancel',
+    'dispose:27:/marvis/cloud-qr-poll',
+  ])
   assert.equal(events.at(-1), 'dispose:0:/marvis/summary')
   dispose()
-  assert.equal(events.length, 30, 'combined disposer is one-shot')
+  assert.equal(events.length, 31, 'combined disposer is one-shot')
 })
 
 test('O13 partial registration rolls back only installed routes, in LIFO order', () => {

@@ -247,7 +247,7 @@ export function CloudPanel(props: { text: Text }): React.ReactElement {
       : [
           React.createElement(
             'table',
-            { key: 'table', className: 'dcm-mail-table dcm-cloud-table', 'data-dsh-ui': 'marvis-cloud-table' },
+            { key: 'table', className: 'dcm-table dcm-cloud-table', 'data-dsh-ui': 'marvis-cloud-table' },
             React.createElement(
               'thead',
               null,
@@ -257,7 +257,7 @@ export function CloudPanel(props: { text: Text }): React.ReactElement {
                 React.createElement('th', { scope: 'col' }, pick(text, 'dockAccount')),
                 React.createElement('th', { scope: 'col' }, pick(text, 'dockState')),
                 React.createElement('th', { scope: 'col' }, pick(text, 'cloudValidUntil')),
-                React.createElement('th', { scope: 'col' }, ''),
+                React.createElement('th', { scope: 'col', className: 'dcm-td-ops' }, pick(text, 'accountTableActions') || ''),
               ),
             ),
             React.createElement('tbody', null, rows),
@@ -274,7 +274,11 @@ export function CloudPanel(props: { text: Text }): React.ReactElement {
       React.createElement(
         'p',
         { key: 'check' },
-        React.createElement('button', { type: 'button', disabled: busy, onClick: checkAll }, pick(text, 'cloudCheck')),
+        React.createElement(
+          'button',
+          { type: 'button', className: 'dcm-button dcm-small', disabled: busy, onClick: checkAll, 'data-dsh-ui': 'marvis-cloud-check' },
+          pick(text, 'cloudCheck'),
+        ),
         ' ',
         healthNote ? React.createElement('span', { key: 'note', className: 'dcm-muted' }, healthNote) : null,
       ),
@@ -285,14 +289,24 @@ export function CloudPanel(props: { text: Text }): React.ReactElement {
       { title: pick(text, 'cloudAddTitle'), ui: 'cloud-add' },
       React.createElement('p', { key: 'hint', className: 'dcm-muted' }, pick(text, 'cloudImportHint')),
       React.createElement(
-        'button',
-        { key: 'import', type: 'button', disabled: busy, onClick: () => run(pick(text, 'cloudImport'), () => postJson('/marvis/cloud-import', {})) },
-        pick(text, 'cloudImport'),
+        'div',
+        { key: 'actions', className: 'dcm-actions' },
+        React.createElement(
+          'button',
+          { type: 'button', className: 'dcm-button dcm-small', disabled: busy, onClick: () => run(pick(text, 'cloudImport'), () => postJson('/marvis/cloud-import', {})), 'data-dsh-ui': 'marvis-cloud-import' },
+          pick(text, 'cloudImport'),
+        ),
+        React.createElement(
+          'button',
+          { type: 'button', className: 'dcm-button dcm-small', disabled: busy, onClick: () => startLogin('QC'), 'data-dsh-ui': 'marvis-cloud-login-qq' },
+          pick(text, 'cloudLoginQq'),
+        ),
+        React.createElement(
+          'button',
+          { type: 'button', className: 'dcm-button dcm-small', disabled: busy, onClick: () => startLogin('WX'), 'data-dsh-ui': 'marvis-cloud-login-wx' },
+          pick(text, 'cloudLoginWx'),
+        ),
       ),
-      ' ',
-      React.createElement('button', { key: 'qq', type: 'button', disabled: busy, onClick: () => startLogin('QC') }, pick(text, 'cloudLoginQq')),
-      ' ',
-      React.createElement('button', { key: 'wx', type: 'button', disabled: busy, onClick: () => startLogin('WX') }, pick(text, 'cloudLoginWx')),
     ),
     React.createElement(
       Section,
@@ -309,10 +323,10 @@ export function CloudPanel(props: { text: Text }): React.ReactElement {
       }),
       React.createElement(
         'div',
-        { key: 'submit' },
+        { key: 'submit', className: 'dcm-actions' },
         React.createElement(
           'button',
-          { type: 'button', disabled: busy || !callback.trim(), onClick: submitLogin },
+          { type: 'button', className: 'dcm-button dcm-small', disabled: busy || !callback.trim(), onClick: submitLogin, 'data-dsh-ui': 'marvis-cloud-login-submit' },
           pick(text, 'cloudLoginSubmit'),
         ),
       ),

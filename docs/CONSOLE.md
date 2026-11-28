@@ -1,6 +1,6 @@
 # CONSOLE · Marvis 设置页控制台（v0.4，v0.8 加云端账号，v0.9 加登录体检，v1.1 加扫码登录）
 
-这份文档回答三件事：六个 tab 各展示什么、数据来自哪条路由；十七个写动作（账号池 8 + 云端账号 9）的语义、请求体与状态码；以及为什么这里没有签到和积分。
+这份文档回答三件事：六个 tab 各展示什么、数据来自哪条路由；十九个写动作（账号池 8 + 池策略 1 + 能力分组 1 + 云端账号 9）的语义、请求体与状态码；以及为什么这里没有签到和积分。
 
 > **v1.0.0 起还有两个对话侧座位**（不在设置页）：`conversation.composer.dock` 的 `Marvis · N 个账号` 一行，
 > 以及 `conversation.input.model.options` 的模型菜单账号入口。两者都只在 `marvis` / `marvis-cloud` provider
@@ -12,7 +12,7 @@
 | 事实来源 | 本文引用的部分 |
 | --- | --- |
 | `lib/web-routes.js` | `ROUTE_PATHS`、`guard()`、信封与状态码政策 |
-| `lib/web-routes-actions.js` | 账号池的八个写动作、`readBody()`、`maskAccount()` |
+| `lib/web-routes-actions.js` | 账号池的八个写动作、池策略、能力分组折叠、`readBody()`、`maskAccount()` |
 | `lib/web-routes-cloud.js` | 云端账号的九个写动作（含 `cloud-check` 与三条 `cloud-qr-*`）、`readJsonBody()`（16 KiB 上限） |
 | `lib/web-routes-console.js` | models / capabilities / diagnostics payload、`ABSENT_CAPABILITIES` |
 | `lib/capabilities.js` | 7 条 lane、31 + 2 条 action 的 tier 与 risk |
@@ -48,9 +48,9 @@ tab 列表是 `client.js` 的 `TABS`（当前 :1471），中文标题在 `COPY`�
 - **cloud**（`CloudPanel`，v0.8）：调用 `GET /marvis/cloud-accounts` 拿 vault 的**掩码投影**（`label`/`tail`/`loginType`/`expiresAt`/`active`/`expired`），从不把 token 放进 React state；三条入口依次是「导入桌面端登录态」(`POST /marvis/cloud-import`)、「QQ/微信扫码」(`GET /marvis/cloud-authorize?type=QC|WX` 拿到授权页 URL 后 `window.open`)、「粘贴回调 URL」(`POST /marvis/cloud-login` 带 `{callback,loginType,state}`）。每行三个动作：设为当前 / 重命名 / 移除。
 - **diagnostics**（`DiagnosticsTab`，:1403）：只读 `payload.report`：`gateway` 的 host/port/reachable/agentReady/authSource/maskedToken、`version`/`stateDir`/`models.length`、`limiter`、`budget`、`errors[]` 与 `checkedAt`。
 
-## 2. 二十九条路由
+## 2. 三十条路由
 
-前缀 `WEB_ROUTE_PREFIX = '/marvis'`（`web-routes.js:51`），路由表 `ROUTE_PATHS`（:60）。v0.4 收口时从 12 条扩到 16 条：新加的 4 个 `accounts-*` 与 `activity` 都是追加在表尾，表头注释说明"只能追加，T44 断言索引"。v0.5 追加 `pool` 与 `pool-policy`；v0.8 追加 7 条 `cloud-*`（2 GET + 5 POST）；v0.9 追加第 8 条 `cloud-check`（POST，登录体检 + 顺带续期）；v1.1 追加三条 `cloud-qr-*`（POST，控制台自己开一个一次性浏览器把二维码画出来并读回调），全部同样只追加、不改既有索引。
+前缀 `WEB_ROUTE_PREFIX = '/marvis'`（`web-routes.js:51`），路由表 `ROUTE_PATHS`（:60）。v0.4 收口时从 12 条扩到 16 条：新加的 4 个 `accounts-*` 与 `activity` 都是追加在表尾，表头注释说明"只能追加，T44 断言索引"。v0.5 追加 `pool` 与 `pool-policy`；v0.8 追加 7 条 `cloud-*`（2 GET + 5 POST）；v0.9 追加第 8 条 `cloud-check`（POST，登录体检 + 顺带续期）；v1.1 追加三条 `cloud-qr-*`（POST，控制台自己开一个一次性浏览器把二维码画出来并读回调）；v1.3 追加 `capability-lane`（POST，折叠一组能力表的显示），全部同样只追加、不改既有索引。
 
 | # | 方法 | 路径 | 用途 |
 | --- | --- | --- | --- |
@@ -83,12 +83,13 @@ tab 列表是 `client.js` 的 `TABS`（当前 :1471），中文标题在 `COPY`�
 | 27 | POST | `/marvis/cloud-qr-start` | 开一次扫码登录轮次，返回二维码（data URL）与 session id |
 | 28 | POST | `/marvis/cloud-qr-poll` | 轮询轮次状态：`pending` / `scanned` / `done` / `failed` / `expired` |
 | 29 | POST | `/marvis/cloud-qr-cancel` | 主动关掉轮次并回收临时浏览器目录 |
+| 30 | POST | `/marvis/capability-lane` | 折叠/展开一组能力表（只改控制台画什么） |
 
-第 30 个 handler 是前缀兜底 `notFoundEndpoint()`（`web-routes.js:520`，在 :535 追加）：`/marvis` 下其余路径统一 404，**只看 loopback、不看 method**——`POST /marvis/nope` 也是 404 而不是 405。
+第 31 个 handler 是前缀兜底 `notFoundEndpoint()`（`web-routes.js:520`，在 :535 追加）：`/marvis` 下其余路径统一 404，**只看 loopback、不看 method**——`POST /marvis/nope` 也是 404 而不是 405。
 
 只读路由都走 `readEndpoint`（:481），`?days` 统一经 `parseDays`（`web-routes-util.js:95`）校验为 1–90 的整数，默认 7，否则 400；`/summary` 的 `fresh=1` 绕过钱包 60 秒缓存，`fresh=0` 参与 single-flight（`walletOnce`，:102-113）：同一 token 的并发轮询只开一个网关连接。`/activity` 的 `limit` 默认 50、上限 200（`activityPayload`，:389）。`/routes` 只返回静态元数据，不读依赖、不碰网络。
 
-## 3. 账号池的八个写动作
+## 3. 账号池的八个写动作与两个视图写动作
 
 共同点（`runAction`，`web-routes-actions.js:148`）：body 必须是 JSON 对象，上限 `MAX_BODY = 256 * 1024`（:79）；`ref`/`refs` 经 `sanitizeParam` 只留 `[A-Za-z0-9._:-]` 且 ≤64 字符；成功一律 200 并带 `action`。所有返回的账号都过 `maskAccount()`。除 `account-refresh` 外，每个动作都会向 `<stateDir>/activity.jsonl` 追加一条活动（`appendActivity`）。
 
@@ -102,6 +103,8 @@ tab 列表是 `client.js` 的 `TABS`（当前 :1471），中文标题在 `COPY`�
 | `accounts-export` | `{"includeTokens"?: boolean}` | `{ok,action,includeTokens,payload}` |
 | `accounts-import` | `{"payload": object, "mode"?: merge 或 replace}` | `{ok,action,mode,added,skipped,failed[],accounts[],activeId}` |
 | `accounts-redetect` | `{}` | `{...detected, ok, action, accounts[], activeId}` |
+| `pool-policy` | 任意 `PoolPolicy` 键（`autoSwitch`/`switchOnQuota`/…） | `{ok,action,policy,file}` |
+| `capability-lane` | `{"lane": string, "hidden": boolean}`，`lane:"*"` + `hidden:false` 一次全展开 | `{ok,action,lane,hidden,hiddenLanes,file}` |
 
 细节：
 
@@ -111,6 +114,8 @@ tab 列表是 `client.js` 的 `TABS`（当前 :1471），中文标题在 `COPY`�
 - `accounts-export` 的 `payload` 形如 `{format:"dsh-connect-marvis/accounts", version:1, exportedAt, activeLabel, accounts:[{label,host,port,tokenSource,lastOkAt,lastError,wallet, tokenMasked}]}`。**HTTP 上 `includeTokens:true` 一律 400 `MARVIS_CONFIG`**（C-A09）：明文 token 只经 CLI 的 `--out` 落到用户指定的文件。
 - `accounts-import` 缺 `payload`，或 `payload.accounts` 为空，都是 400 `MARVIS_CONFIG`（`accounts.js` 的 `importAll` 会抛 CONFIG）；`mode` 非 merge/replace 也 400。
 - `accounts-redetect` 不接收字段，直接调用 `detectMachineAccount`，返回 `found`/`created`/`label`/`accountId`/`identity`，`ok` 等于 `found === true`。
+- `pool-policy` 只收 `normalizePolicy({})` 的键，body 里一个都没有是 400 `no policy field in body`；写入后账号轮换策略立即生效。
+- `capability-lane` **只影响控制台画什么**：`capability-policy.json` 里记的是「哪些能力表折起来了」，网关的 33 个 action 一个都没被禁用，插件调用链上也没有代码读这个文件。未知 lane、`hidden` 非布尔、缺 `lane` 都是 400 且不落盘。
 
 **状态码**（`web-routes-actions.js:322` 的 catch 与 `web-routes.js:403` 的 `sendFailure`）：
 
