@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 
-import { LANE_IDS, LANE_POLICY_FILE, lanePolicyPath, normalizeLanePolicy, readLanePolicy, updateLaneVisibility } from '../.v2-test/targets/capability-policy.js'
+import { LANE_IDS, LANE_POLICY_FILE, lanePolicyPath, normalizeLanePolicy, readLanePolicy, updateLaneVisibility, writeLanePolicy } from '../.v2-test/targets/capability-policy.js'
 import { LANE_ACTIONS } from '../.v2-test/targets/capabilities.js'
 
 function tempDir() {
@@ -76,6 +76,27 @@ test('L06 a corrupt file degrades to "nothing folded" instead of failing the tab
   writeFileSync(lanePolicyPath(dir, {}), '{ this is not json')
   const policy = readLanePolicy({ home: dir, env: {} })
   assert.deepEqual(policy.hidden, [])
+})
+
+test('L08 writeLanePolicy replaces the whole set in one write, so a save cannot fight itself', async () => {
+  const dir = tempDir()
+  await updateLaneVisibility({ home: dir, env: {} }, { lane: 'tools', hidden: true })
+  const saved = await writeLanePolicy({ home: dir, env: {} }, ['mcp', 'token', 'mcp'])
+  assert.deepEqual(saved.hiddenLanes, ['token', 'mcp'], 'normalised to table order, duplicates dropped')
+  assert.deepEqual(readLanePolicy({ home: dir, env: {} }).hidden, ['token', 'mcp'])
+  assert.match(readFileSync(lanePolicyPath(dir, {}), 'utf8'), /updatedAt/, 'the write is stamped')
+  assert.equal(saved.file, 'capability-policy.json', 'the payload only names the file, never the home dir')
+  const cleared = await writeLanePolicy({ home: dir, env: {} }, [])
+  assert.deepEqual(cleared.hiddenLanes, [], 'an empty list is a legal save: expand everything')
+  assert.deepEqual(readLanePolicy({ home: dir, env: {} }).hidden, [])
+})
+
+test('L09 writeLanePolicy rejects junk with a 400-class error before touching the file', async () => {
+  const dir = tempDir()
+  await assert.rejects(() => writeLanePolicy({ home: dir, env: {} }, 'tools'), /lanes must be an array/)
+  await assert.rejects(() => writeLanePolicy({ home: dir, env: {} }, ['tools', '  ']), /lanes must not contain blank entries/)
+  await assert.rejects(() => writeLanePolicy({ home: dir, env: {} }, ['nope']), /unknown lane: nope/)
+  assert.equal(existsSync(lanePolicyPath(dir, {})), false, 'a rejected save writes nothing')
 })
 
 test('L07 normalizeLanePolicy drops unknown lanes and duplicates a hand-edited file may hold', () => {

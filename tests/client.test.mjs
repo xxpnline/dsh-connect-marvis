@@ -819,13 +819,52 @@ test('C30 the switching policy section renders live stats and posts patches', ()
   const stats = findByMarker(tree, 'marvis-pool-stats')
   assert.match([].concat(stats.children).join(''), /1/)
   assert.match([].concat(stats.children).join(''), /2/)
+  // Clicking a switch is now a draft edit: nothing reaches the server until 保存.
+  assert.equal(findByMarker(tree, 'marvis-policy-save').props.disabled, true, 'save stays disabled with a clean draft')
+  assert.equal(findByMarker(tree, 'marvis-policy-dirty'), null, 'and no dirty marker is drawn')
   const master = findByMarker(tree, 'marvis-auto-switch')
   master.props.onClick()
-  assert.equal(JSON.stringify(calls.at(-1)), JSON.stringify({ kind: 'pool', ref: null, payload: { autoSwitch: false } }))
-  findByMarker(tree, 'marvis-switch-quota').props.onClick()
-  assert.equal(JSON.stringify(calls.at(-1)), JSON.stringify({ kind: 'pool', ref: null, payload: { switchOnQuota: false } }))
+  assert.equal(calls.length, 0, 'a switch click posts nothing')
   const file = findByMarker(tree, 'marvis-pool-file')
   assert.match([].concat(file.children).join(''), /pool-policy\.json/)
+})
+
+test('C30b the draft switch state layers over the saved policy and saves only what moved', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  const text = textOfFor(t)
+  const calls = []
+  const saved = { autoSwitch: true, switchOnQuota: true, switchOnRateLimit: false }
+  const draft = t.toggleDraftField(saved, null, 'autoSwitch', false)
+  assert.equal(JSON.stringify(draft), JSON.stringify({ autoSwitch: false }))
+  const row = render(t.policySwitchRow, {
+    text,
+    policy: saved,
+    policyDraft: draft,
+    usable: 1,
+    benched: 2,
+    onDraft: (field, value) => calls.push({ field, value }),
+    onSave: () => calls.push({ kind: 'save' }),
+    onDiscard: () => calls.push({ kind: 'discard' }),
+  })
+  // The master switch now reads its draft value, not the saved one.
+  const master = findByMarker(row, 'marvis-auto-switch')
+  assert.equal(master.props['aria-pressed'], 'false')
+  assert.ok(findByMarker(row, 'marvis-policy-dirty'), 'the row says it is unsaved')
+  assert.equal(findByMarker(row, 'marvis-policy-save').props.disabled, false, 'save is live once dirty')
+  assert.equal(findByMarker(row, 'marvis-policy-discard').props.disabled, false, 'discard is live once dirty')
+  findByMarker(row, 'marvis-policy-save').props.onClick()
+  assert.equal(JSON.stringify(calls.at(-1)), JSON.stringify({ kind: 'save' }))
+  findByMarker(row, 'marvis-policy-discard').props.onClick()
+  assert.equal(JSON.stringify(calls.at(-1)), JSON.stringify({ kind: 'discard' }))
+  // The secondary switches follow the *effective* master switch.
+  assert.equal(findByMarker(row, 'marvis-switch-quota').props.disabled, true, 'quota switch is dimmed while the draft disables failover')
+  const cleanRow = render(t.policySwitchRow, {
+    text, policy: saved, policyDraft: null, usable: 1, benched: 2,
+    onDraft: () => {}, onSave: () => {}, onDiscard: () => {},
+  })
+  assert.equal(findByMarker(cleanRow, 'marvis-policy-dirty'), null)
+  assert.equal(findByMarker(cleanRow, 'marvis-switch-quota').props.disabled, false)
 })
 
 test('C31 the per-reason switches are disabled while auto-switch is off', () => {
@@ -1177,15 +1216,12 @@ test('C42 a folded lane collapses to one line and the fold bar can undo every fo
   assert.ok(findByMarker(tree, 'marvis-lane-folded-tools'), 'and it explains the fold instead')
   assert.ok(findByMarker(tree, 'marvis-actions-token'), 'the expanded lane still draws its table')
 
-  // The bar only exists while something is folded, and one click clears all of it.
+  // The bar only exists while something is folded, and one click clears the draft.
   assert.ok(findByMarker(tree, 'marvis-foldbar'), 'the fold bar is there while a lane is hidden')
   assert.ok(JSON.stringify(findByMarker(tree, 'marvis-fold-count')).includes(text.laneHiddenCount.replace('{n}', '1')), 'the bar counts the folds')
+  assert.equal(calls.length, 0, 'no click has written anything yet')
   findByMarker(tree, 'marvis-fold-show-all').props.onClick()
-  assert.equal(JSON.stringify(calls.at(-1)), JSON.stringify({ kind: 'lane', ref: null, payload: { lane: '*', hidden: false } }))
-
-  // Toggling the folded lane asks to expand that one lane (not the wildcard).
-  toolToggle.props.onClick()
-  assert.equal(JSON.stringify(calls.at(-1).payload), JSON.stringify({ lane: 'tools', hidden: false }))
+  assert.equal(calls.length, 0, 'clearing the folds is still a draft edit')
 
   // Nothing folded => no bar at all, and the toggle offers "fold" rather than "expand".
   const clean = render(t.CapabilitiesTab, { text, data: { capabilities: { ...data.capabilities, view: { lanes: 2, hidden: [], expanded: 2 } } }, onAction: () => {} })
@@ -1290,6 +1326,70 @@ test('C44 the overview answers one question: is anything wrong right now', () =>
   // Without diagnostics the card still renders, showing the honest blank.
   const bare = render(t.OverviewTab, { text, data: { summary: {} } })
   assert.ok(findByMarker(bare, 'marvis-card-health'), 'no diagnostics does not remove the card')
+})
+
+test('C45 the draft helpers keep a setting pending until it is saved', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  const saved = { autoSwitch: true, switchOnQuota: true, switchOnRateLimit: false }
+
+  assert.equal(JSON.stringify(t.mergeDraft(saved, null)), JSON.stringify(saved), 'no draft means the saved values')
+  assert.equal(JSON.stringify(t.mergeDraft(saved, { autoSwitch: false })), JSON.stringify({ autoSwitch: false, switchOnQuota: true, switchOnRateLimit: false }))
+  assert.equal(JSON.stringify(t.dirtyKeys(saved, null)), '[]')
+  assert.equal(JSON.stringify(t.dirtyKeys(saved, { autoSwitch: true })), '[]', 'writing the saved value is not a change')
+  assert.equal(JSON.stringify(t.dirtyKeys(saved, { autoSwitch: false })), JSON.stringify(['autoSwitch']))
+
+  const once = t.toggleDraftField(saved, null, 'autoSwitch', false)
+  assert.equal(JSON.stringify(once), JSON.stringify({ autoSwitch: false }))
+  const twice = t.toggleDraftField(saved, once, 'autoSwitch', true)
+  assert.equal(JSON.stringify(twice), '{}', 'clicking a switch twice leaves nothing pending')
+
+  assert.equal(JSON.stringify(t.laneList(['tools', '', ' tools ', 'mcp'])), JSON.stringify(['tools', 'mcp']))
+  assert.equal(JSON.stringify(t.toggleLaneDraft(['token'], null, 'tools')), JSON.stringify(['token', 'tools']))
+  assert.equal(JSON.stringify(t.toggleLaneDraft(['token'], ['token', 'tools'], 'token')), JSON.stringify(['tools']))
+  assert.equal(t.lanesDirty(['a', 'b'], ['b', 'a']), false, 'the same lanes in another order are not a change')
+  assert.equal(t.lanesDirty(['a', 'b'], ['a']), true)
+  assert.equal(t.lanesDirty([], null), false)
+})
+
+test('C46 the fold bar saves the whole lane set, and only while the draft differs', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  const text = textOfFor(t, 'zh')
+  const calls = []
+  const base = {
+    text,
+    saved: ['tools'],
+    draft: ['tools', 'token'],
+    onSave: () => calls.push({ kind: 'save' }),
+    onDiscard: () => calls.push({ kind: 'discard' }),
+    onShowAll: () => calls.push({ kind: 'showAll' }),
+  }
+  const dirtyBar = render(t.foldBarRow, base)
+  assert.ok(findByMarker(dirtyBar, 'marvis-foldbar'), 'a folded lane draws the bar')
+  assert.ok(JSON.stringify(findByMarker(dirtyBar, 'marvis-fold-count')).includes(text.laneHiddenCount.replace('{n}', '2')), 'the bar counts the draft folds, not the saved ones')
+  assert.ok(findByMarker(dirtyBar, 'marvis-lane-dirty'), 'the bar says the fold set is unsaved')
+  assert.equal(findByMarker(dirtyBar, 'marvis-lane-save').props.disabled, false)
+  findByMarker(dirtyBar, 'marvis-lane-save').props.onClick()
+  assert.equal(JSON.stringify(calls.at(-1)), JSON.stringify({ kind: 'save' }))
+  findByMarker(dirtyBar, 'marvis-lane-discard').props.onClick()
+  assert.equal(JSON.stringify(calls.at(-1)), JSON.stringify({ kind: 'discard' }))
+  findByMarker(dirtyBar, 'marvis-fold-show-all').props.onClick()
+  assert.equal(JSON.stringify(calls.at(-1)), JSON.stringify({ kind: 'showAll' }))
+
+  // A clean draft still shows what is folded, but the commit buttons are dead.
+  const cleanBar = render(t.foldBarRow, { ...base, draft: null })
+  assert.equal(findByMarker(cleanBar, 'marvis-lane-dirty'), null)
+  assert.equal(findByMarker(cleanBar, 'marvis-lane-save').props.disabled, true, 'nothing to save with an untouched draft')
+  assert.equal(findByMarker(cleanBar, 'marvis-lane-discard').props.disabled, true)
+
+  // Nothing folded and nothing pending means no bar at all.
+  assert.equal(t.foldBarRow({ ...base, saved: [], draft: null }), null)
+  // A draft that clears every fold still has to render, or the operator could never save it.
+  const clearing = render(t.foldBarRow, { ...base, draft: [] })
+  assert.ok(findByMarker(clearing, 'marvis-foldbar'), 'the bar survives until the clear is saved')
+  assert.equal(findByMarker(clearing, 'marvis-fold-show-all'), null, 'no expand-all once the draft is empty')
+  assert.equal(findByMarker(clearing, 'marvis-lane-save').props.disabled, false)
 })
 
 function shouldShow(module) {

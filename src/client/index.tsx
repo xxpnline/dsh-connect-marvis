@@ -15,9 +15,11 @@ import { OverviewTab, healthView } from './panels/overview.js'
 import { AccountsTab } from './panels/accounts.js'
 import { AccountTable, AddAccountForm, addAccountPayload, draftReady, DEFAULT_GATEWAY_PORT } from './panels/accounts-parts.js'
 import { ModelsTab } from './panels/models.js'
-import { CapabilitiesTab } from './panels/capabilities.js'
+import { CapabilitiesTab, foldBarRow } from './panels/capabilities.js'
+import { policySwitchRow } from './panels/policy-row.js'
 import { DiagnosticsTab } from './panels/diagnostics.js'
 import { accountLine } from './panels/cloud-parts.js'
+import { mergeDraft, dirtyKeys, toggleDraftField, laneList, toggleLaneDraft, lanesDirty } from './draft.js'
 
 export const inject = ['slots']
 
@@ -134,4 +136,6 @@ export const __test = {
   addAccountPayload, draftReady, AccountTable, AddAccountForm, DEFAULT_GATEWAY_PORT,
   // v1.3 seams (lane folding, cloud table rows, overview health card).
   healthView, accountLine,
+  // v1.4 save-step seams: the switch row, the fold bar, and the pure draft helpers behind both.
+  policySwitchRow, foldBarRow, mergeDraft, dirtyKeys, toggleDraftField, laneList, toggleLaneDraft, lanesDirty,
 }

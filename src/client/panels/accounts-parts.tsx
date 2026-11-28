@@ -2,6 +2,7 @@ import * as React from 'react'
 import { ActionResult } from '../ui.js'
 import { ProgressBar } from '../charts.js'
 import { relativeTime } from '../format.js'
+import { policySwitchRow } from './policy-row.js'
 
 type Text = Record<string, string>
 type ActionFn = (kind: string, ref: string | null, payload?: Record<string, unknown>) => void
@@ -66,6 +67,11 @@ interface BodyParams {
   selectNone: () => void
   table: React.ReactElement
   policy: Policy
+  /** Unsaved edits layered over `policy`; null means nothing has been touched. */
+  policyDraft?: Partial<Policy> | null
+  onPolicyDraft?: (field: string, value: boolean) => void
+  savePolicy?: () => void
+  discardPolicy?: () => void
   pool: PoolLike
   importMode: string
   setImportMode: (value: string) => void
@@ -366,37 +372,17 @@ export function renderAccountsBody(p: BodyParams): React.ReactElement {
       { className: 'dcm-section' },
       React.createElement('h3', { className: 'dcm-section-title' }, p.text.poolPolicyTitle),
       React.createElement('p', { className: 'dcm-muted' }, p.text.poolPolicyHint),
-      React.createElement(
-        'div',
-        { className: 'dcm-actions' },
-        React.createElement('span', {
-          className: 'dcm-muted',
-          'data-dsh-ui': 'marvis-pool-stats',
-        }, p.text.poolStats!
-          .replace('{usable}', String(p.pool.usable || 0))
-          .replace('{benched}', String(p.pool.benched || 0))),
-        React.createElement('button', {
-          type: 'button',
-          className: p.policy.autoSwitch ? 'dcm-button' : 'dcm-button dcm-danger',
-          disabled: p.busy,
-          onClick: function () { p.act('pool', null, { autoSwitch: !p.policy.autoSwitch }) },
-          'data-dsh-ui': 'marvis-auto-switch',
-        }, p.policy.autoSwitch ? p.text.autoSwitchOn : p.text.autoSwitchOff),
-        React.createElement('button', {
-          type: 'button',
-          className: 'dcm-button dcm-small',
-          disabled: p.busy || !p.policy.autoSwitch,
-          onClick: function () { p.act('pool', null, { switchOnQuota: !p.policy.switchOnQuota }) },
-          'data-dsh-ui': 'marvis-switch-quota',
-        }, p.text.switchQuota + ': ' + (p.policy.switchOnQuota ? p.text.on : p.text.off)),
-        React.createElement('button', {
-          type: 'button',
-          className: 'dcm-button dcm-small',
-          disabled: p.busy || !p.policy.autoSwitch,
-          onClick: function () { p.act('pool', null, { switchOnRateLimit: !p.policy.switchOnRateLimit }) },
-          'data-dsh-ui': 'marvis-switch-ratelimit',
-        }, p.text.switchRateLimit + ': ' + (p.policy.switchOnRateLimit ? p.text.on : p.text.off)),
-      ),
+      policySwitchRow({
+        text: p.text,
+        policy: p.policy,
+        policyDraft: p.policyDraft,
+        busy: p.busy,
+        usable: p.pool.usable,
+        benched: p.pool.benched,
+        onDraft: function (field, value) { if (p.onPolicyDraft) p.onPolicyDraft(field, value) },
+        onSave: function () { if (p.savePolicy) p.savePolicy() },
+        onDiscard: function () { if (p.discardPolicy) p.discardPolicy() },
+      }),
       React.createElement('p', { className: 'dcm-muted', 'data-dsh-ui': 'marvis-pool-file' },
         p.text.poolPolicyFile + ': ' + String(p.pool.file || '—')),
     ),

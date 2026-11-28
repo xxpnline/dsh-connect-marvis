@@ -233,4 +233,11 @@ export const COPY_EN = {
   healthCardHint: "{warn} watch · {fail} failing",
   healthCardOk: "All clear",
   healthCardUnknown: "No health data yet",
+  save: "Save",
+  saving: "Saving…",
+  discard: "Discard changes",
+  dirtyHint: "● Unsaved changes",
+  savedHint: "Saved",
+  saveFailed: "Could not save: {message}",
+  laneSavedCount: "Lane view saved: {n} folded",
 }

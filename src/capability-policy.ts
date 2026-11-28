@@ -72,6 +72,31 @@ export function readLanePolicy({ home, env = process.env }: LanePolicyOptions = 
 }
 
 /**
+ * Replace the whole folded set in one write.
+ *
+ * The console edits a draft and saves it, so what it sends is "these lanes are folded", not
+ * "flip this one". Sending a set rather than a diff also means a save cannot half-apply: the
+ * file either holds the new set or the old one.
+ */
+export async function writeLanePolicy(
+  { home, env = process.env }: LanePolicyOptions = {},
+  lanes: unknown,
+): Promise<{ hiddenLanes: string[]; file: string }> {
+  if (!Array.isArray(lanes)) throw new MarvisError(CODES.CONFIG, { detail: 'lanes must be an array' })
+  for (const item of lanes) {
+    const lane = String(item ?? '').trim()
+    if (!lane) throw new MarvisError(CODES.CONFIG, { detail: 'lanes must not contain blank entries' })
+    if (!LANE_IDS.includes(lane)) throw new MarvisError(CODES.CONFIG, { detail: `unknown lane: ${lane}` })
+  }
+  const before = readLanePolicy({ home, env })
+  const merged = normalizeLanePolicy({ hidden: lanes })
+  mkdirSync(dirname(before.file), { recursive: true })
+  await writeState(before.file, { hidden: merged.hidden, updatedAt: new Date().toISOString() })
+  const after = readLanePolicy({ home, env })
+  return { hiddenLanes: [...after.hidden], file: basename(after.file) }
+}
+
+/**
  * Fold or unfold one lane and return the new state. Validation lives here rather than in the
  * route so the CLI and the HTTP action cannot disagree about what a legal lane is.
  */
