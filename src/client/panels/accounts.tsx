@@ -6,6 +6,9 @@ import { dirtyKeys, mergeDraft, toggleDraftField } from '../draft.js'
 type Text = Record<string, string>
 type ActionFn = (kind: string, ref: string | null, payload?: Record<string, unknown>) => void
 
+/** Clear the action-result line; supplied by the shell, which owns that state. */
+type DismissFn = (() => void) | undefined
+
 interface Account {
   id: string
   label?: string
@@ -51,6 +54,7 @@ interface AccountsTabProps {
   busy?: boolean
   result: ResultLike | null
   onAction: ActionFn
+  onDismissResult?: DismissFn
   now?: number
 }
 
@@ -119,7 +123,7 @@ export function AccountsTab(props: AccountsTabProps): React.ReactElement {
     return React.createElement(
       'div',
       { 'data-dsh-ui': 'marvis-accounts' },
-      React.createElement(ActionResult, { result: result }),
+          React.createElement(ActionResult, { result: result, dismissLabel: text.dismiss, onDismiss: props.onDismissResult }),
       React.createElement('p', { className: 'dcm-muted', 'data-dsh-ui': 'marvis-accounts-empty' }, text.notConfigured),
       React.createElement(
         'div',

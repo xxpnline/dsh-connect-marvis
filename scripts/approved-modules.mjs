@@ -73,6 +73,8 @@ export const APPROVED_RUNTIME_MODULES = Object.freeze([
   'qr-login',
   // --- v1.3.0 lane folding (1) ---
   'capability-policy',
+  // --- v1.5.0 shared guards (1) ---
+  'util',
 ])
 
 /**

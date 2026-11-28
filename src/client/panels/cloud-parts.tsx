@@ -3,6 +3,8 @@
  * row renderer. Split out of `cloud.tsx` so both files stay inside the structure budget — the
  * panel keeps the state machine, this file keeps the shapes.
  */
+import { describeError } from '../data.js'
+import { isRecord } from '../types.js'
 import * as React from 'react'
 
 export type Text = Record<string, string>
@@ -68,10 +70,6 @@ export function readHealth(payload: unknown): Record<string, CloudHealth> {
   return seen
 }
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
-}
-
 export function readState(payload: unknown): CloudState | null {
   if (!isRecord(payload) || !Array.isArray(payload.accounts)) return null
   const accounts: CloudAccount[] = []
@@ -104,8 +102,9 @@ export function pick(text: Text, key: string): string {
   return text[key] ?? key
 }
 
+/** Kept as the panel-local name; the parsing now lives in data.ts so every caller agrees. */
 export function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
+  return describeError(err)
 }
 
 /**

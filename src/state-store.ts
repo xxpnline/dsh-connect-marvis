@@ -25,6 +25,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { CODES, MarvisError } from './errors.js'
+import { isRecord } from './util.js'
 
 const fsDefault = {
   chmodSync,
@@ -106,10 +107,6 @@ const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => set
 interface StateDirOptions {
   home?: string
   env?: Record<string, string | undefined>
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object'
 }
 
 /**

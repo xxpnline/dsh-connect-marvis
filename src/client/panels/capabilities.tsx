@@ -1,7 +1,8 @@
 import * as React from 'react'
-import { ActionResult, Row, Section } from '../ui.js'
+import { ActionResult, EmptyState, Row, Section } from '../ui.js'
 import { localeId } from '../locale.js'
 import { lanesDirty, laneList, toggleLaneDraft } from '../draft.js'
+import { formatText } from '../format.js'
 
 type Text = Record<string, string>
 
@@ -53,6 +54,7 @@ interface CapabilitiesTabProps {
   busy?: boolean
   result?: LaneResult | null
   onAction?: (kind: string, ref: string | null, payload?: Record<string, unknown>) => void
+  onDismissResult?: () => void
 }
 
 function riskLine(byRisk: { read?: number; write?: number; control?: number } | undefined, text: Text): string {
@@ -206,7 +208,7 @@ export function foldBarRow(p: FoldBarParams): React.ReactElement | null {
     React.createElement(
       'span',
       { className: 'dcm-muted', 'data-dsh-ui': 'marvis-fold-count' },
-      (p.text.laneHiddenCount ?? '{n} lanes folded').replace('{n}', String(pending.length)),
+      formatText(p.text.laneHiddenCount ?? '{n} lanes folded', { n: pending.length }),
     ),
     dirty
       ? React.createElement('span', {
@@ -265,7 +267,9 @@ export function foldBarRow(p: FoldBarParams): React.ReactElement | null {
 export function CapabilitiesTab(props: CapabilitiesTabProps): React.ReactElement {
   const text = props.text as Text
   const payload = (props.data as CapabilitiesData).capabilities
-  if (!payload || !payload.gateway) return React.createElement('p', { className: 'dcm-muted' }, text.noData)
+  if (!payload || !payload.gateway) {
+    return React.createElement(EmptyState, { ui: 'marvis-capabilities-empty', title: text.noData, hint: text.capabilitiesEmptyHint })
+  }
   const lanes = payload.gateway.lanes ?? []
   const coverage = payload.coverage
   const busy = props.busy === true
@@ -321,10 +325,10 @@ export function CapabilitiesTab(props: CapabilitiesTabProps): React.ReactElement
       { className: 'dcm-muted' },
       // `gateway.actions` is the number of LANES; `totalActions` is the number of gate actions.
       // The sentence says "N actions", so it must read the total or it under-reports 33 as 7.
-      (text.capabilitiesIntro ?? '').replace('{n}', String(payload.gateway.totalActions ?? payload.gateway.actions)),
+      formatText(text.capabilitiesIntro, { n: payload.gateway.totalActions ?? payload.gateway.actions }),
     ),
     coverageSection,
-    React.createElement(ActionResult, { result: props.result || null }),
+    React.createElement(ActionResult, { result: props.result || null, dismissLabel: text.dismiss, onDismiss: props.onDismissResult }),
     foldBar,
     lanes.map(function (lane) {
       const name = String(lane.lane ?? '')
@@ -339,7 +343,7 @@ export function CapabilitiesTab(props: CapabilitiesTabProps): React.ReactElement
         ? React.createElement(
             'p',
             { className: 'dcm-muted', 'data-dsh-ui': 'marvis-lane-folded-' + laneMarker(name) },
-            (text.laneFoldedNote ?? '').replace('{n}', String(count)),
+            formatText(text.laneFoldedNote, { n: count }),
           )
         : React.createElement(
             React.Fragment,

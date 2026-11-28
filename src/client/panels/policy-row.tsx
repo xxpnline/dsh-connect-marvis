@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { dirtyKeys, mergeDraft } from '../draft.js'
+import { formatText } from '../format.js'
 
 type Text = Record<string, string>
 
@@ -63,9 +64,7 @@ export function policySwitchRow(p: PolicySwitchParams): React.ReactElement {
       key: 'stats',
       className: 'dcm-muted',
       'data-dsh-ui': 'marvis-pool-stats',
-    }, String(p.text.poolStats || '')
-      .replace('{usable}', String(p.usable || 0))
-      .replace('{benched}', String(p.benched || 0))),
+    }, formatText(p.text.poolStats, { usable: p.usable || 0, benched: p.benched || 0 })),
     switchButton('marvis-auto-switch', 'autoSwitch',
       effective.autoSwitch ? (p.text.autoSwitchOn || 'on') : (p.text.autoSwitchOff || 'off'), false),
     switchButton('marvis-switch-quota', 'switchOnQuota',

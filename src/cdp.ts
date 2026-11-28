@@ -5,13 +5,10 @@
  * mutation, no cookie access, no history. CDP is loopback-only (`127.0.0.1:<cdpPort>`).
  */
 import { CODES, MarvisError } from './errors.js'
+import { isRecord } from './util.js'
 
 const DEFAULT_CDP_PORT = 9222
 const DEFAULT_TIMEOUT = 5000
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object'
-}
 
 /** A target entry as returned by `/json/list`; fields beyond the known ones stay unknown. */
 interface CdpTarget {

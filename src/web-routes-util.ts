@@ -5,6 +5,7 @@
  * PLAN-UI §0.4 line budget.
  */
 import { CODES, MarvisError } from './errors.js'
+import { isRecord } from './util.js'
 
 const JSON_HEADERS = Object.freeze({
   'Content-Type': 'application/json; charset=utf-8',
@@ -131,10 +132,6 @@ interface LoopbackRequest {
   socket?: { remoteAddress?: string | null }
   headers?: Record<string, string | string[] | undefined>
   [key: string]: unknown
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object'
 }
 
 export function isLoopback(req: unknown): boolean {

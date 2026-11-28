@@ -1,6 +1,6 @@
 import * as React from 'react'
-import { Row, Section } from '../ui.js'
-import { connectionText, formatBalance } from '../format.js'
+import { EmptyState, Row, Section } from '../ui.js'
+import { connectionText, formatBalance, formatText } from '../format.js'
 import { localeId } from '../locale.js'
 
 type Text = Record<string, string>
@@ -87,7 +87,7 @@ function checksSection(payload: { checks?: DiagCheck[]; summary?: CheckSummary }
   if (!Array.isArray(checks) || checks.length === 0) return null
   var counts = checkCounts(checks, payload.summary)
   var line = String(text.diagChecksSummary || '{ok}/{warn}/{fail}')
-  line = line.replace('{ok}', String(counts.ok)).replace('{warn}', String(counts.warn)).replace('{fail}', String(counts.fail))
+  line = formatText(line, { ok: counts.ok, warn: counts.warn, fail: counts.fail })
   return React.createElement(
     Section,
     { title: text.diagChecks, ui: 'marvis-diag-checks' },
@@ -121,7 +121,9 @@ export function DiagnosticsTab(props: DiagnosticsTabProps): React.ReactElement {
   var text = props.text as Text
   var data = props.data as DiagnosticsData
   var payload = data.diagnostics
-  if (!payload || !payload.report) return React.createElement('p', { className: 'dcm-muted' }, text.noData)
+  if (!payload || !payload.report) {
+    return React.createElement(EmptyState, { ui: 'marvis-diagnostics-empty', title: text.noData, hint: text.diagnosticsEmptyHint })
+  }
   var report = payload.report
   var gateway = report.gateway || {}
   var checks = checksSection(payload, text)

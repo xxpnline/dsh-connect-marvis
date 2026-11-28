@@ -14,6 +14,7 @@
 import { CODES, MarvisError } from './errors.js'
 import { isEvent, textDelta, toTokenUsage } from './protocol.js'
 import type { DshTokenUsage, Frame, MarvisTokenUsage } from './protocol.js'
+import { isRecord } from './util.js'
 
 interface StreamMapperOptions {
   showReasoning?: boolean
@@ -62,10 +63,6 @@ interface FinishError {
 type StreamChunk = BlockStart | BlockEnd | TextDelta | ReasoningDelta | UsageChunk | FinishStop | FinishError
 
 /** Local guard for the dynamic ag_ui frame data (raw JSON from the gateway). */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object'
-}
-
 /**
  * A narrow view of `frame.data` for the fields the mapper consumes. Every read stays
  * guarded so unknown frames (null, unrelated events, torn data) are ignored exactly as

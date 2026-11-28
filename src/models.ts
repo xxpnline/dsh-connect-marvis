@@ -22,6 +22,7 @@ import { join } from 'node:path'
 import { readState, writeState, stateDir } from './state-store.js'
 import { listTargets, pickPageTarget, evaluate } from './cdp.js'
 import type { CustomModel } from './config.js'
+import { isRecord } from './util.js'
 
 export const DEFAULT_MODEL_ID = 'default'
 // 48 KiB guard above the largest observed prompt (~47.7k tokens). NOT a measured
@@ -124,10 +125,6 @@ export interface RefreshOptions {
 const DEFAULT_BASE_URL = 'https://yybadaccess.3g.qq.com'
 const CATALOG_FILE = 'models.json'
 const CDP_DEFAULT_PORT = 9222
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object'
-}
 
 /** Absolute path of the persisted catalog file. */
 export function catalogPath(options: { home?: string; env?: Record<string, string | undefined> } = {}): string {

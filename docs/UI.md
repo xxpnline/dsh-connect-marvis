@@ -377,3 +377,34 @@ v1.4 把**设置**和**动作**分开：账号的测试 / 删除 / 导入仍然�
 
 样式新增 `.dcm-dirty`（未保存标记）与 `.dcm-button.dcm-primary`（保存是主操作，不是又一个开关）。
 
+## 16. v1.5 错误、空态与代码质量：让「出错了」也是一句话
+
+这一版没有新功能，补的是「点了之后看不出来发生了什么」的那几处。四处都能用手验。
+
+| 缺口 | 以前 | 现在 |
+| --- | --- | --- |
+| 失败原因 | `throw new Error('HTTP ' + status)`，页面上只有 HTTP 400 | 解析服务端 `{ok:false,error,message}`，`describeError()` 给 `unknown_action: that is not a route`；非 JSON 的 5xx 截成 160 字原文 |
+| 数据加载失败 | `view.error` 从来没被渲染 | 设置页顶部一条 `dcm-banner` + 重试按钮；面板保留上一次好数据 |
+| 面板崩溃 | 整页白屏 | `PanelBoundary` 只换掉当前 tab，其余五个照常 |
+| 云端改名/删除 | `window.prompt` / `window.confirm` | 自绘 `Modal`（`role=dialog`、`aria-modal`、危险按钮 `dcm-danger`） |
+
+四条约束，改这几处时别绕过去：
+
+1. **错误文本要保真**。`postJson` 只在 `response.ok` 时信 `json()`；失败体先 `text()` 再尝试 `JSON.parse`，
+   解析不出来就把原文截断当 message——否则网关返回 502 HTML 时会变成 `Unexpected token <`。
+2. **空态要能被区分**。「还没加载」（`dcm-loading` + 转圈）和「真的空」（`EmptyState`）是两种状态，
+   云端账号页以前两者都画空表格。
+3. **文案插值只剩一个入口**。`formatText(template, vars)` 未知 slot 保留原文、非字符串模板返回空串；
+   `src/client` 里任何非注释行都不许再出现 `.replace('{`（`C49` 会扫源码断言）。
+4. **文案键必须存在**。`C51` 扫每个面板里的 `text.foo` 并和 `copy-zh.ts` 的键集合比对，同时要求两种语言键集合一致。
+   `text.active` 那种「渲染了但键不存在」的缺口在 v1.1–v1.2 之间一直存在，靠截图才看见。
+
+新增原语：`LoadError`（`marvis-load-error` + `marvis-load-retry`）、`Modal`（`marvis-modal-<id>`）、
+`EmptyState`（`dcm-empty`）、`PanelBoundary`（`marvis-panel-error`）；`ActionResult` 在宿主传 `onDismiss` 时才渲染
+`marvis-result-dismiss`，没传就保持纯文本（不画死按钮）。
+
+样式新增 `.dcm-banner` / `.dcm-loading` / `.dcm-spinner` / `.dcm-empty` / `.dcm-scrim` / `.dcm-modal*`，转圈在
+`prefers-reduced-motion` 下停掉；另外补了 520px / 600px 两档响应式（卡片单列、表格行转块、操作列左对齐）。
+
+代码质量：`isRecord` 的 16 份副本合并成 1 份（服务端 `src/util.ts`、客户端 `types.ts`，统一拒绝数组）——
+合并时发现只有 `cloud-accounts.ts` 那一份拒绝数组，其余 15 份不拒绝，所以这是修掉一个潜在的形状误判而不是纯搬迁。

@@ -4,16 +4,34 @@
  * so a broken factory shape fails here before anything is installed.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import fs, { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import vm from 'node:vm'
 
 const CLIENT_PATH = join(import.meta.dirname, '..', '.v2-test', 'client.js')
+const CLIENT_SRC_DIR = join(import.meta.dirname, '..', 'src', 'client')
+
+/**
+ * Minimal class base so the one real class in the bundle (the panel error boundary) can load.
+ * Only what that boundary touches: props, state, setState, and the static error hook.
+ */
+class StubComponent {
+  constructor(props) {
+    this.props = props || {}
+    this.state = {}
+  }
+
+  setState(patch) {
+    const next = typeof patch === 'function' ? patch(this.state, this.props) : patch
+    this.state = { ...this.state, ...(next || {}) }
+  }
+}
 
 const ReactStub = {
   createElement: (type, props, ...children) => ({ type, props, children }),
   Fragment: 'fragment',
+  Component: StubComponent,
   useState: () => [null, () => {}],
   useEffect: () => {},
   useRef: () => ({ current: null }),
@@ -62,7 +80,7 @@ function loadBundle() {
     if (id === 'react') return ReactStub
     throw new Error(`unexpected require(${id})`)
   })
-  return { definition: captured, module, styleNodes }
+  return { definition: captured, module, styleNodes, sandbox }
 }
 
 function fakeCtx() {
@@ -278,11 +296,20 @@ function expand(node, depth = 0) {
   if (node === null || node === undefined || typeof node !== 'object') return node
   if (Array.isArray(node)) return Array.from(node, (child) => expand(child, depth + 1))
   if (typeof node.type === 'function') {
-    // Class-free components only: calling one with its props is exactly what React does.
     // The stub keeps children on the element, not in props, so splice them back in —
     // otherwise every component that renders `props.children` (Card, Section) is empty.
     const merged = { ...node.props }
     if (merged.children === undefined && node.children !== undefined) merged.children = node.children
+    // The error boundary is the only class in the bundle: instantiate it the way React would and
+    // render what it returns, so the rest of the tree is walked the same either way.
+    if (node.type.prototype && node.type.prototype.render) {
+      const instance = new node.type(merged)
+      if (node.type.getDerivedStateFromError && instance.state.failed) {
+        instance.state = node.type.getDerivedStateFromError(instance.state.failed)
+      }
+      return expand(instance.render(), depth + 1)
+    }
+    // Class-free components: calling one with its props is exactly what React does.
     return expand(node.type(merged), depth + 1)
   }
   return { ...node, children: expand(node.children, depth + 1) }
@@ -500,7 +527,8 @@ test('C17 AccountsTab result {ok:true}/{ok:false} render in different colours', 
   const okTree = render(t.AccountsTab, { text, data: base, busy: false, result: { ok: true, text: 'Done: test' }, onAction: () => {} })
   const okNode = findByMarker(okTree, 'marvis-action-result')
   assert.ok(okNode, 'result marker is kept')
-  assert.equal([].concat(okNode.children).join(''), 'Done: test')
+  // Since v1.5 the line wraps its text in a span so a dismiss button can sit beside it.
+  assert.match(JSON.stringify(okNode), /Done: test/)
   assert.match(okNode.props.style.color, /state-success-primary/)
   assert.equal(okNode.props['data-ok'], 'true')
 
@@ -1390,6 +1418,242 @@ test('C46 the fold bar saves the whole lane set, and only while the draft differ
   assert.ok(findByMarker(clearing, 'marvis-foldbar'), 'the bar survives until the clear is saved')
   assert.equal(findByMarker(clearing, 'marvis-fold-show-all'), null, 'no expand-all once the draft is empty')
   assert.equal(findByMarker(clearing, 'marvis-lane-save').props.disabled, false)
+})
+
+/**
+ * C47 — a failed request has to keep the words the server used.
+ *
+ * Before v1.5 every failure surfaced as "HTTP 400": the route answered
+ * {ok:false,error,message} and the fetch wrapper threw the status instead of the body, so the
+ * panel could not tell "unknown_action" from "no policy field in body". These checks pin the
+ * three shapes a real route can produce — a JSON refusal, a plain-text proxy error, and a 200
+ * with a body — because the wrapper reads the text once and JSON-parses it separately.
+ */
+test('C47 the fetch wrapper keeps the server sentence instead of the status code', async () => {
+  const { module, sandbox } = loadBundle()
+  const { MarvisClientError, describeError, postJson, fetchJson } = module.__test || module
+
+  assert.equal(describeError(new MarvisClientError('no policy field in body', 'MARVIS_CONFIG', 400)), 'MARVIS_CONFIG: no policy field in body')
+  assert.equal(describeError(new MarvisClientError('HTTP 500', 'HTTP_500', 500)), 'HTTP 500')
+  assert.equal(describeError(new Error('boom')), 'boom')
+  assert.equal(describeError('nope'), 'nope')
+
+  const answer = (status, body, contentType) => ({
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => JSON.parse(body),
+    text: async () => body,
+    headers: { get: () => contentType || 'application/json' },
+  })
+
+  sandbox.fetch = async () => answer(400, JSON.stringify({ ok: false, error: 'unknown_action', message: 'that is not a route' }))
+  await assert.rejects(() => postJson('/marvis/nope', {}), (error) => {
+    // cross-realm: the class comes from the vm sandbox, so assert the shape not the identity
+    assert.equal(typeof error.message, 'string')
+    assert.equal(error.code, 'unknown_action')
+    assert.equal(error.message, 'that is not a route')
+    assert.equal(describeError(error), 'unknown_action: that is not a route')
+    return true
+  })
+
+  sandbox.fetch = async () => answer(502, '<html>bad gateway</html>', 'text/html')
+  await assert.rejects(() => fetchJson('/marvis/summary'), (error) => {
+    assert.equal(error.code, 'HTTP_502')
+    assert.match(describeError(error), /bad gateway/)
+    return true
+  })
+
+  sandbox.fetch = async () => answer(200, JSON.stringify({ ok: true, value: 1 }))
+  const good = await fetchJson('/marvis/summary')
+  assert.equal(good.value, 1)
+})
+
+/**
+ * C48 — the states that used to be missing.
+ *
+ * Three gaps: a failed refresh was computed but never drawn (so stale numbers looked live), a
+ * panel that threw took the whole drawer with it, and the cloud vault asked its two questions
+ * with `window.prompt`/`window.confirm` — the browser's chrome, not the host's.
+ */
+test('C48 the load banner, the panel boundary, the empty state and the modal all render', () => {
+  const { module } = loadBundle()
+  const t = module.__test || module
+  const text = textOf(module)
+
+  // 1. The retry banner carries the sentence and a working button.
+  const retried = []
+  const banner = t.LoadError({ message: (text.loadFailed || '').replace('{message}', 'boom'), retryLabel: text.retry, onRetry: () => retried.push(1) })
+  assert.equal(banner.props['data-dsh-ui'], 'marvis-load-error')
+  assert.equal(banner.props.role, 'status')
+  assert.match(JSON.stringify(banner), /boom/)
+  const retryButton = collect(banner, (node) => node.type === 'button')[0]
+  assert.equal(retryButton.props['data-dsh-ui'], 'marvis-load-retry')
+  retryButton.props.onClick()
+  assert.equal(retried.length, 1)
+
+  // 2. The boundary is a real class with both React error hooks, and it draws the sentence
+  //    instead of children once it has failed.
+  const Boundary = t.PanelBoundary
+  assert.equal(typeof Boundary.getDerivedStateFromError, 'function')
+  assert.equal(typeof Boundary.prototype.componentDidCatch, 'function')
+  const caught = Boundary.getDerivedStateFromError(new Error('payload was not what the panel expected'))
+  assert.match(String(caught.failed && caught.failed.message), /payload was not what the panel expected/)
+
+  // 3. The empty state is a titled block, never a bare paragraph.
+  const empty = t.EmptyState({ ui: 'marvis-cloud-empty', title: text.cloudEmptyTitle, hint: text.cloudEmptyHint })
+  assert.equal(empty.props['data-dsh-ui'], 'marvis-cloud-empty')
+  assert.match(JSON.stringify(empty), /dcm-empty-title/)
+  assert.match(JSON.stringify(empty), /dcm-empty-hint/)
+
+  // 4. The modal: dialog semantics, a danger variant, and two labelled buttons.
+  const asked = []
+  const modal = t.Modal({
+    id: 'remove',
+    title: text.modalRemoveTitle,
+    body: (text.modalRemoveBody || '').replace('{label}', '微云').replace('{tail}', 'E617'),
+    confirmLabel: text.modalConfirm,
+    cancelLabel: text.modalCancel,
+    danger: true,
+    onConfirm: () => asked.push('yes'),
+    onCancel: () => asked.push('no'),
+  })
+  assert.equal(modal.props['data-dsh-ui'], 'marvis-modal-remove')
+  assert.equal(modal.props.role, 'dialog')
+  assert.equal(modal.props['aria-modal'], 'true')
+  const buttons = collect(modal, (node) => node.type === 'button')
+  assert.equal(buttons.length, 2)
+  assert.deepEqual(buttons.map((b) => b.props['data-dsh-ui']), ['marvis-modal-cancel', 'marvis-modal-confirm'])
+  assert.match(String(buttons[1].props.className), /dcm-danger/)
+  buttons[1].props.onClick()
+  buttons[0].props.onClick()
+  assert.deepEqual(asked, ['yes', 'no'])
+
+  // 5. No panel reaches for the browser's own dialogs any more.
+  const source = readFileSync(CLIENT_PATH, 'utf8')
+  assert.equal(source.includes('window.prompt'), false, 'no native prompt')
+  assert.equal(source.includes('window.confirm'), false, 'no native confirm')
+})
+
+/**
+ * C49 — one interpolation helper, and every slot in the shipped copy is reachable.
+ *
+ * There were 23 hand-written `.replace('{x}', …)` chains. Each one could drop a slot and ship
+ * "已选 3/{total}" to the operator without any test noticing. `formatText` is now the only path,
+ * and this pins its two rules: a supplied slot is filled, an unsupplied one is left visible.
+ */
+test('C49 formatText fills known slots and leaves unknown ones visible', () => {
+  const { module } = loadBundle()
+  const t = module.__test || module
+  assert.equal(typeof t.formatText, 'function')
+
+  assert.equal(t.formatText('已选 {n}/{total}', { n: 2, total: 5 }), '已选 2/5')
+  assert.equal(t.formatText('{a}-{b}-{a}', { a: 'x', b: 'y' }), 'x-y-x')
+  // A slot nobody supplied must stay readable as a slot, not become "undefined".
+  assert.equal(t.formatText('folded {n} of {total}', { n: 1 }), 'folded 1 of {total}')
+  // Missing template is empty, never the string "null".
+  assert.equal(t.formatText(undefined, {}), '')
+  assert.equal(t.formatText(null, { n: 1 }), '')
+  assert.equal(t.formatText(42, { n: 1 }), '')
+  // Values coerce, including zero and false, which a truthiness check would drop.
+  assert.equal(t.formatText('{a}|{b}', { a: 0, b: false }), '0|false')
+
+  // No source file under src/client still hand-rolls a slot chain. Comment lines are skipped
+  // so the note explaining the old pattern does not count as the pattern.
+  const offenders = []
+  const visit = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = dir + '/' + entry.name
+      if (entry.isDirectory()) { visit(full); continue }
+      if (!/\.(ts|tsx)$/.test(entry.name)) continue
+      for (const line of fs.readFileSync(full, 'utf8').split('\n')) {
+        const trimmed = line.trimStart()
+        if (trimmed.startsWith('*') || trimmed.startsWith('//')) continue
+        if (line.includes(".replace('{")) offenders.push(full + ': ' + trimmed)
+      }
+    }
+  }
+  visit(CLIENT_SRC_DIR)
+  assert.deepEqual(offenders, [], 'no hand-rolled slot interpolation left')
+})
+
+/**
+ * C50 — an action result can be cleared.
+ *
+ * The line lived for the rest of the session: a failed save was still on screen after the next
+ * save succeeded. The dismiss button makes clearing it explicit and keeps the wording intact.
+ */
+test('C50 the action result can be dismissed when the host supplies a callback', () => {
+  const { module } = loadBundle()
+  const t = module.__test || module
+  const text = textOf(module)
+
+  let cleared = 0
+  const clearable = t.ActionResult({
+    result: { ok: false, text: '保存失败：boom' },
+    dismissLabel: text.dismiss,
+    onDismiss: () => { cleared += 1 },
+  })
+  assert.equal(clearable.props['data-ok'], 'false')
+  assert.match(String(clearable.props.className), /dcm-result-clearable/)
+  const button = collect(clearable, (node) => node.type === 'button')[0]
+  assert.equal(button.props['data-dsh-ui'], 'marvis-result-dismiss')
+  assert.equal(button.props['aria-label'], text.dismiss)
+  button.props.onClick()
+  assert.equal(cleared, 1)
+
+  // Without a callback the line stays plain: no dead button that does nothing.
+  const plain = t.ActionResult({ result: { ok: true, text: 'ok' } })
+  assert.doesNotMatch(String(plain.props.className), /clearable/)
+  assert.equal(collect(plain, (node) => node.type === 'button').length, 0)
+
+  // Null result still renders nothing at all.
+  assert.equal(t.ActionResult({ result: null }), null)
+})
+
+/**
+ * C51 — every key a panel reads exists in both copies.
+ *
+ * `text.active` shipped in v1.1 and was missing from the copy tables until a screenshot showed
+ * an empty badge. A missing key is invisible in tests that only look for markers, so this test
+ * reads the source instead: every `text.foo` / `text['foo']` a client file mentions must be a
+ * key in copy-zh, and the two languages must carry the same set.
+ */
+test('C51 every copy key the panels read exists in both languages', () => {
+  const root = CLIENT_SRC_DIR
+
+  const keysOf = (file) => {
+    const text = fs.readFileSync(join(root, file), 'utf8')
+    return new Set(Array.from(text.matchAll(/^\s{2}([a-zA-Z][A-Za-z0-9]*):/gm), (m) => m[1]))
+  }
+  const zh = keysOf('copy-zh.ts')
+  const en = keysOf('copy-en.ts')
+  assert.equal(zh.size, en.size, 'the two languages carry the same number of keys')
+  const onlyZh = [...zh].filter((key) => !en.has(key))
+  const onlyEn = [...en].filter((key) => !zh.has(key))
+  assert.equal(JSON.stringify(onlyZh), '[]', 'no key exists only in zh')
+  assert.equal(JSON.stringify(onlyEn), '[]', 'no key exists only in en')
+
+  const files = []
+  const walk = (dir) => {
+    for (const name of fs.readdirSync(dir)) {
+      const full = join(dir, name)
+      if (fs.statSync(full).isDirectory()) walk(full)
+      else if (/\.tsx?$/.test(name) && !/copy-(zh|en)\.ts$/.test(name)) files.push(full)
+    }
+  }
+  walk(root)
+
+  const missing = []
+  for (const file of files) {
+    const source = fs.readFileSync(file, 'utf8')
+    for (const m of source.matchAll(/\btext\.([a-zA-Z][A-Za-z0-9]*)/g)) {
+      if (!zh.has(m[1])) missing.push(full + ' -> ' + m[1])
+    }
+    for (const m of source.matchAll(/\btext\[['"]([a-zA-Z][A-Za-z0-9]*)['"]\]/g)) {
+      if (!zh.has(m[1])) missing.push(full + " -> text['" + m[1] + "']")
+    }
+  }
+  assert.equal(JSON.stringify(missing), '[]', 'every referenced key is defined')
 })
 
 function shouldShow(module) {

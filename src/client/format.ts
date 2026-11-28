@@ -6,6 +6,20 @@ interface TextLike {
 }
 
 /** `—` for anything we do not know. Never render a fabricated 0. */
+/**
+ * Fill `{name}` slots in a copy string.
+ *
+ * Every panel used to chain `.replace('{x}', …)` by hand — 23 sites, each one a chance to drop
+ * a slot and ship "已选 3/{total}" to the operator. Unknown slots are left alone on purpose: a
+ * missing key should look wrong in a screenshot, not silently read "undefined".
+ */
+export function formatText(template: unknown, vars: Record<string, unknown> = {}): string {
+  if (typeof template !== 'string') return ''
+  return template.replace(/\{([a-zA-Z][a-zA-Z0-9_]*)\}/g, (whole, name: string) =>
+    Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name] ?? '') : whole,
+  )
+}
+
 export function dash(value: unknown): unknown {
   return value === null || value === undefined || value === '' ? '—' : value
 }
@@ -121,8 +135,8 @@ export function relativeTime(value: unknown, text: TextLike, now: unknown): stri
   if (diff < 0) diff = 0
   const minutes = Math.floor(diff / 60000)
   if (minutes < 1) return text.justNow || null
-  if (minutes < 60) return String(text.minutesAgo || '{n} min ago').replace('{n}', String(minutes))
+  if (minutes < 60) return formatText(text.minutesAgo || '{n} min ago', { n: minutes })
   const hours = Math.floor(minutes / 60)
-  if (hours < 24) return String(text.hoursAgo || '{n} h ago').replace('{n}', String(hours))
-  return String(text.daysAgo || '{n} d ago').replace('{n}', String(Math.floor(hours / 24)))
+  if (hours < 24) return formatText(text.hoursAgo || '{n} h ago', { n: hours })
+  return formatText(text.daysAgo || '{n} d ago', { n: Math.floor(hours / 24) })
 }

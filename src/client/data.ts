@@ -21,11 +21,70 @@ export interface Poller<T> {
   stop: () => void
 }
 
+/**
+ * A failed request, carrying the words the server used.
+ *
+ * The routes already answer `{ ok: false, error, message }` for every failure they can name
+ * (400 for a bad body, 403 off loopback, 500 for an unexpected throw). Reporting only
+ * "HTTP 400" threw that away and left the panel saying nothing actionable, so the body is
+ * parsed first and the status is the fallback.
+ */
+export class MarvisClientError extends Error {
+  /** Short machine code from the route payload, e.g. `unknown_action` or `MARVIS_CONFIG`. */
+  code: string
+  status: number
+
+  constructor(message: string, code: string, status: number) {
+    super(message)
+    this.name = 'MarvisClientError'
+    this.code = code
+    this.status = status
+  }
+}
+
+function readFailure(status: number, body: unknown): MarvisClientError {
+  const record = body && typeof body === 'object' ? (body as Record<string, unknown>) : null
+  const code = record && typeof record.error === 'string' && record.error ? record.error : 'HTTP_' + String(status)
+  const message = record && typeof record.message === 'string' && record.message
+    ? record.message
+    : 'HTTP ' + String(status)
+  return new MarvisClientError(message, code, status)
+}
+
+/**
+ * Turns a response into a body or a sentence.
+ *
+ * `response.json()` itself throws on an empty or non-JSON body (a 405 from a proxy, a 502 page),
+ * which would surface as "Unexpected token <" — so the text is read once and JSON attempted
+ * separately, keeping the raw text as the last resort.
+ */
+function settle(response: Response | null | undefined): Promise<unknown> {
+  const status = response ? response.status : 0
+  if (response && response.ok) {
+    if (typeof response.json !== 'function') return Promise.resolve({})
+    return Promise.resolve()
+      .then(() => response.json())
+      .catch(() => ({}))
+  }
+  if (!response || typeof response.text !== 'function') return Promise.reject(readFailure(status, null))
+  return Promise.resolve()
+    .then(() => response.text())
+    .then((text) => {
+      let parsed: unknown = null
+      try {
+        parsed = text ? JSON.parse(text) : null
+      } catch {
+        parsed = null
+      }
+      if (parsed) throw readFailure(status, parsed)
+      const trimmed = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 160)
+      throw new MarvisClientError(trimmed || 'HTTP ' + String(status), 'HTTP_' + String(status), status)
+    })
+}
+
 export function fetchJson(path: string): Promise<unknown> {
-  return fetch(path, { cache: 'no-store', credentials: 'omit', headers: { accept: 'application/json' } }).then((response) => {
-    if (!response || !response.ok) throw new Error('HTTP ' + (response ? response.status : '?'))
-    return response.json()
-  })
+  return fetch(path, { cache: 'no-store', credentials: 'omit', headers: { accept: 'application/json' } })
+    .then((response) => settle(response))
 }
 
 /** POST a JSON body; the routes answer 400/403 for shape/permission errors. */
@@ -36,11 +95,18 @@ export function postJson(path: string, body: unknown): Promise<Record<string, un
     credentials: 'omit',
     headers: { accept: 'application/json', 'content-type': 'application/json' },
     body: JSON.stringify(body || {}),
-  }).then((response) => {
-    const status = response ? response.status : 0
-    if (!response || !response.ok) throw new Error('HTTP ' + status)
-    return response.json() as Promise<Record<string, unknown>>
-  })
+  }).then((response) => settle(response) as Promise<Record<string, unknown>>)
+}
+
+/** The sentence to show for any thrown value, preferring the server's own wording. */
+export function describeError(error: unknown): string {
+  if (error instanceof MarvisClientError) {
+    return error.code && error.code !== 'HTTP_' + String(error.status) && error.message !== 'HTTP ' + String(error.status)
+      ? error.code + ': ' + error.message
+      : error.message
+  }
+  if (error && typeof error === 'object' && 'message' in error) return String((error as { message: unknown }).message)
+  return String(error)
 }
 
 export interface AllData {

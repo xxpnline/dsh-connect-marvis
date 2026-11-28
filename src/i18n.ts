@@ -11,6 +11,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { isRecord } from './util.js'
 
 export const LOCALES = Object.freeze(['zh-CN', 'en'])
 
@@ -19,10 +20,6 @@ type Locale = 'zh-CN' | 'en'
 /** Narrow an arbitrary string to the two supported locales, without changing the membership test. */
 function isLocale(value: string): value is Locale {
   return (LOCALES as readonly string[]).includes(value)
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object'
 }
 
 const DICT = {

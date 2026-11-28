@@ -32,6 +32,7 @@ import { readCredentials, type CloudCredentials } from './cloud-credentials.js'
 import { decodeNickname } from './identity.js'
 import { CODES, MarvisError } from './errors.js'
 import { stateDir } from './state-store.js'
+import { isRecord } from './util.js'
 
 export const CLOUD_ACCOUNTS_FILE = 'cloud-accounts.json'
 export const CLOUD_LOGIN_AUTHORIZE_QQ = 'https://graph.qq.com/oauth2.0/authorize'
@@ -80,10 +81,6 @@ export interface CloudAccountsOptions {
 
 export function cloudAccountsPath(options: CloudAccountsOptions = {}): string {
   return join(stateDir({ home: options.home, env: options.env }), CLOUD_ACCOUNTS_FILE)
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function str(value: unknown): string {
