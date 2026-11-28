@@ -186,9 +186,19 @@ export function SettingsPage(_props: SettingsPageProps): React.ReactElement {
     { className: 'dcm-settings', 'data-dsh-ui': 'marvis-settings', 'data-tab': tab },
     React.createElement(
       'header',
-      { className: 'dcm-header' },
-      React.createElement('h2', null, text.title),
-      React.createElement('p', { className: 'dcm-muted' }, text.subtitle),
+      { className: 'dcm-head', 'data-dsh-ui': 'marvis-head' },
+      React.createElement('span', { className: 'dcm-head-mark', 'aria-hidden': 'true' }, 'M'),
+      React.createElement(
+        'div',
+        { className: 'dcm-head-text' },
+        React.createElement('h2', { className: 'dcm-head-title' }, text.title),
+        React.createElement('p', { className: 'dcm-head-desc' }, text.subtitle),
+      ),
+      React.createElement(
+        'button',
+        { type: 'button', className: 'dcm-button dcm-small dcm-head-refresh', onClick: view.refresh, 'data-dsh-ui': 'marvis-refresh' },
+        view.loading ? text.refreshing : text.refresh,
+      ),
     ),
     React.createElement(
       'div',
@@ -197,11 +207,6 @@ export function SettingsPage(_props: SettingsPageProps): React.ReactElement {
         'span',
         { className: 'dcm-connection ' + connection.className, 'data-dsh-ui': 'marvis-connection', 'data-state': connection.state },
         text.connection + ': ' + connectionText(summaryData.summary, text),
-      ),
-      React.createElement(
-        'button',
-        { type: 'button', className: 'dcm-button dcm-small', onClick: view.refresh, 'data-dsh-ui': 'marvis-refresh' },
-        view.loading ? text.refreshing : text.refresh,
       ),
     ),
     React.createElement(TabBar, { tabs: tabs, active: tab, onSelect: setTab }),

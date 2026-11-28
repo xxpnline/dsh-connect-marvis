@@ -1360,7 +1360,7 @@ test('C60 the trend labels every day it can fit, and always the last one', () =>
   assert.ok(chart, 'the chart still renders')
 })
 
-test('C43 the cloud account list is a real table row, not a composer mail row', () => {
+test('C43 the cloud account is one row of the shared block, not a composer mail row', () => {
   const { module } = loadBundle()
   const t = module.__test
   const text = textOfFor(t, 'zh')
@@ -1383,13 +1383,22 @@ test('C43 the cloud account list is a real table row, not a composer mail row', 
     onRemove: () => calls.push('remove'),
   })
 
-  assert.equal(row.type, 'tr')
+  // v1.12: the cloud list stopped being a <table> and became the same three-line block the
+  // account pool uses -- four columns in a 560px panel squeezed the name to ~90px.
+  assert.equal(row.type, 'div')
   assert.equal(row.props['data-dsh-ui'], 'marvis-cloud-row-E617')
   assert.equal(row.props['data-active'], '1')
-  // The composer's mail classes stay with the composer; the console table uses the shared ones.
+  assert.equal(row.props.className, 'dcm-pool-row dcm-cloud-row-on')
+  // The composer's mail classes stay with the composer; the console list uses the shared ones.
   assert.equal(JSON.stringify(row).includes('dcm-mail'), false, 'no composer mail classes leak in')
+  assert.equal(JSON.stringify(row).includes('dcm-table'), false, 'and it is not a table any more')
   const cells = row.children
-  assert.equal(cells.length, 4, 'four cells: who, state, expiry, actions')
+  assert.equal(cells.length, 4, 'four cells: who, expiry, state, actions')
+  assert.equal(cells[0].props.className, 'dcm-pool-who')
+  assert.equal(cells[1].props.className, 'dcm-pool-credits dcm-cloud-expiry')
+  assert.equal(cells[2].props.className, 'dcm-pool-state')
+  assert.equal(cells[3].props.className, 'dcm-pool-ops')
+  assert.equal(findByMarker(row, 'marvis-cloud-expiry-E617').type, 'div', 'the expiry date is its own cell')
 
   const pick = findByMarker(row, 'marvis-cloud-pick-E617')
   assert.equal(pick.props.disabled, true, 'the active account cannot be re-selected')

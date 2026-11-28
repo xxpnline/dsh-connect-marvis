@@ -763,3 +763,70 @@ export function trendTicks(count: number): number[] {
 `C42`（改成「每组恒画表 + 计数是独立 badge」）、`C58`（三态复选框的 `indeterminate`）、
 `C59`（`diagnosticsText` 的四种输入 + `downloadActivity` 的文件名 + 两个按钮存在）、
 `C60`（`trendTicks` 的六种输入 + 两天数据的 `data-tick` 数量）。
+
+## §22 v1.12：把 workbuddy 的「行」搬过来
+
+这一节记的是 13 张实拍图 + 反解出来的 129808 字节 CSS 里真正可复用的部分。原图在
+`H:/AI-Work/dsh-home/attachments/v1/objects/<sha 前两位>/<sha256>`（m11647–m11671 十三个 ref），
+反解出的样式表在 `H:/DeepSeek Harness/.dsh-tmp/r34/workbuddy.css`。
+
+### 22.1 一句话结论
+
+workbuddy 的控制台**没有表格**。所有列表都是一条 `1px` 边框的块，行与行之间只有一条 `border-top`
+发丝线；页头是一个图标 + 标题 + 一行 12px 灰字；tab 是六张能按的卡片，不是一条分段控件。
+v1.12 把这四件事照搬了过来。
+
+### 22.2 四条必须照抄的硬规则
+
+1. **`minmax(0,1fr)` 不是可选项**。裸 `1fr` 的「最小内容宽度」会把整行撑宽，`text-overflow:ellipsis`
+   永远不触发。workbuddy 的注释逐字写了这一点，我是先在 marvis 上踩过才信的。
+2. **同一行的右侧轨必须给固定 px**。行和表头是**两个** grid 容器，`auto` 会各算一次固有宽度；
+   workbuddy 实测在 820px 宽时错位 76px。
+3. **选中态只换颜色，不加粗不抬升**。`LIGHTNESS carries the state, not thickness`。边框永远是 1px。
+4. **不要给列表用自己的卡片样式**。一张表 = 一个边框块；二十个带阴影的卡片连在一起读起来像噪声。
+
+### 22.3 页头栅格的坑
+
+```
+.dcm-head{grid-template-columns:auto minmax(0,1fr) auto}
+.dcm-head-mark{grid-column:1;grid-row:1 / span 2}
+.dcm-head-text{grid-column:2}
+.dcm-head-refresh{grid-column:3;grid-row:1 / span 2}
+```
+
+三处 `grid-column` **必须全写**。第一版只写了 `grid-row`，Grid 的自动放置算法先安置跨两行的元素，
+于是刷新按钮占了第 2 列、标题被挤到第 3 列，截图里是「M 方块 → 刷新 → 标题」。
+探针 `probe-head.mjs` 打印 `cols: "30px 454px 43px"` 与每个子元素的 `gc`，一眼能看出来。
+
+### 22.4 tab 卡片的列数
+
+`repeat(auto-fit,minmax(116px,1fr))` 在 552px 宽里排成 4+2，两行宽度不齐。
+写成 `repeat(3,minmax(0,1fr))` 才是 3×2 的整齐网格。**六个 tab 是固定的**，所以写死三列没有代价；
+如果以后 tab 数会变，要改成按 `ceil(n/2)` 算列数。
+
+### 22.5 列表合并成一个块
+
+```css
+.dcm-list{display:flex;flex-direction:column;gap:0;border:1px solid var(--dcm-hairline);
+          border-radius:var(--dcm-r-md);background:var(--dsw-alias-bg-layer-2);overflow:hidden}
+.dcm-list>.dcm-item{margin-bottom:0;border:0;border-radius:0;background:transparent;box-shadow:none}
+.dcm-list>.dcm-item+.dcm-item{border-top:1px solid var(--dcm-hairline)}
+```
+
+`gap:0` 是故意的：分隔线由 `border-top` 提供，`gap` 会和它叠出一条空隙。
+行高从 41px（`padding:8px 12px` + 卡片）收到 32px（`padding:6px 12px`），一屏多出三条。
+
+### 22.6 颜色语义
+
+- `dcm-badge-on` 是**绿色实心**，等于「正在用」。云端页的 `已过期` 原来也用了它，截图里是绿油油的，
+  已改成 `dcm-badge-warn`。
+- `dcm-danger` 是红字 + 40% 红边框，只给「删除」这种不可逆动作。
+- 风险等级用 `dcm-risk-read/write/control`，跟徽标分开：徽标说「这是哪一档」，文字说「能干什么」。
+
+### 22.7 验收
+
+- `node --test tests/client.test.mjs` → 56/56（C43 已改成断言行列表结构）。
+- 九闸 `ALL_GATES_OK 23:44:34`。
+- 真机：`H:/DeepSeek Harness/.dsh-tmp/r35/shots/` 下的 `tabs2-crop.png`（3×2 卡片）、
+  `acc2-crop.png`（三行账号）、`cloud-rows3.png`（云端两行 + 琥珀色过期徽标）、
+  `activity6.png`（整块日志）、`diag2-crop.png`（标题行右对齐的复制按钮）、`models-crop.png`。

@@ -242,7 +242,9 @@ export function ActivitySection(p: ActivitySectionParams): React.ReactElement {
 
   return React.createElement(
     'section',
-    { className: 'dcm-section' },
+    // Not `marvis-activity-section`: C26 counts every marker that starts with `marvis-activity-`
+    // to check the row count, so the container needs a name outside that prefix.
+    { className: 'dcm-section', 'data-dsh-ui': 'marvis-actsection' },
     React.createElement(
       'div',
       { className: 'dcm-section-head' },

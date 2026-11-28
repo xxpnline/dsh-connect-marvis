@@ -32,9 +32,13 @@ export const CSS = [
   // The panel is injected into a column the host owns; own the box sizing for our subtree only.
   '.dcm-settings{padding:10px 6px 20px;color:var(--dsw-alias-label-primary);font-family:var(--dcm-font);font-size:13px;',
   'font-feature-settings:"tnum" 0;line-height:1.5;-webkit-font-smoothing:antialiased}',
-  // --- header ---------------------------------------------------------------
-  '.dcm-header{margin:0 0 10px}',
-  '.dcm-header h2{margin:0 0 3px;font-size:17px;line-height:22px;font-weight:650;letter-spacing:-.012em}',
+  // --- header: a mark, two lines, and the one button that acts on everything ---
+  '.dcm-head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;column-gap:10px;row-gap:2px;align-items:center;margin:0 0 10px;padding:10px 12px;border-radius:var(--dcm-r-lg);background:var(--dsw-alias-bg-layer-2)}',
+  '.dcm-head-mark{grid-column:1;grid-row:1 / span 2;display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:8px;background:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-bg-layer-2);font-size:13px;font-weight:650;letter-spacing:-.01em}',
+  '.dcm-head-text{grid-column:2;min-width:0}',
+  '.dcm-head-title{margin:0;font-size:16px;line-height:21px;font-weight:650;letter-spacing:-.012em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '.dcm-head-desc{margin:0;font-size:12px;line-height:17px;color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '.dcm-head-refresh{grid-column:3;grid-row:1 / span 2;align-self:center}',
   '.dcm-statusline{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 12px}',
   '.dcm-connection{display:inline-flex;align-items:center;gap:6px;margin:0;font-size:12px;color:var(--dsw-alias-label-secondary)}',
   '.dcm-connection::before{content:"";flex:0 0 auto;width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-label-tertiary)}',
@@ -42,10 +46,14 @@ export const CSS = [
   '.dcm-conn-bad::before{background:var(--dsw-alias-state-error-primary)}',
   '.dcm-conn-idle::before{background:var(--dsw-alias-state-warn-primary)}',
   // --- tab strip: one segmented control, not six loose buttons ---------------
-  '.dcm-tabs{display:flex;flex-wrap:wrap;gap:2px;margin:0 0 14px;padding:3px;border:1px solid var(--dcm-hairline);border-radius:9px;background:var(--dsw-alias-bg-layer-2)}',
-  '.dcm-tab{height:26px;padding:0 11px;border:0;border-radius:7px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;font-weight:500;cursor:pointer;white-space:nowrap;transition:background-color .18s var(--dcm-ease),color .18s var(--dcm-ease),box-shadow .18s var(--dcm-ease)}',
-  '.dcm-tab-on{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-settings-card-fill);box-shadow:var(--dcm-shadow-1)}',
-  '@media (hover:hover){.dcm-tab:not(.dcm-tab-on):hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-interactive-bg-hover)}}',
+  // v1.12: area cards, not a segmented pill. Each tab is its own bordered cell and the selected
+  // one swaps border colour plus one step of lightness -- the workbuddy rule that LIGHTNESS
+  // carries the state, never thickness. A pill strip reads as a form control; cards read as
+  // places you can go.
+  '.dcm-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0 0 14px;padding:0;border:0;background:transparent}',
+  '.dcm-tab{display:block;min-width:0;padding:8px 11px;border:1px solid var(--dcm-hairline);border-radius:10px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-tertiary);font:inherit;font-size:13px;font-weight:600;line-height:19px;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:border-color .15s var(--dcm-ease),background-color .15s var(--dcm-ease),color .15s var(--dcm-ease)}',
+  '.dcm-tab-on{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-2);border-color:var(--dsw-alias-state-business-primary)}',
+  '@media (hover:hover){.dcm-tab:not(.dcm-tab-on):hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-2);border-color:var(--dsw-alias-border-l2)}}',
   // --- sections and rows ----------------------------------------------------
   '.dcm-section{margin:0 0 18px}',
   '.dcm-section+.dcm-section{margin-top:22px}',
@@ -74,6 +82,23 @@ export const CSS = [
   '.dcm-card[data-tone="warn"]{border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 55%,var(--dcm-hairline))}',
   '.dcm-card[data-tone="fail"]{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 60%,var(--dcm-hairline))}',
   '.dcm-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:0 0 18px}',
+  // --- models: one bordered list, each row a name, its wire id and a meta line ----
+  '.dcm-models{border:1px solid var(--dcm-hairline);border-radius:var(--dcm-r-md);background:var(--dsw-alias-bg-layer-2);overflow:hidden}',
+  '.dcm-model{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;padding:10px 12px;border-top:1px solid var(--dcm-hairline)}',
+  '.dcm-model:first-of-type{border-top:0}',
+  '.dcm-model-head{display:flex;align-items:baseline;gap:7px;min-width:0}',
+  '.dcm-model-name{min-width:0;font-size:13px;line-height:19px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '.dcm-model-id{color:var(--dsw-alias-label-tertiary);font-family:var(--dcm-mono);font-size:11px;line-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '.dcm-model-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums}',
+  '.dcm-model-route{color:var(--dsw-alias-label-secondary)}',
+  '.dcm-model-desc{margin:0;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:17px}',
+  // --- capability rows: name + tier + risk, then the sentence -------------------
+  '.dcm-caps{border:1px solid var(--dcm-hairline);border-radius:var(--dcm-r-md);background:var(--dsw-alias-bg-layer-2);overflow:hidden}',
+  '.dcm-cap{display:grid;grid-template-columns:minmax(0,1fr);gap:3px;padding:8px 12px;border-top:1px solid var(--dcm-hairline)}',
+  '.dcm-cap:first-of-type{border-top:0}',
+  '.dcm-cap-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;min-width:0}',
+  '.dcm-cap-name{min-width:0;font-family:var(--dcm-mono);font-size:11.5px;line-height:17px;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '.dcm-cap-what{margin:0;font-size:12px;line-height:17px;color:var(--dsw-alias-label-tertiary)}',
   // --- badges ---------------------------------------------------------------
   '.dcm-badge{display:inline-flex;align-items:center;height:18px;padding:0 7px;border-radius:999px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:1;font-weight:500;white-space:nowrap}',
   '.dcm-badge-warn{color:var(--dsw-alias-state-warn-primary)}',
@@ -115,14 +140,17 @@ export const CSS = [
   // Always used together with .dcm-actions, which already lays it out.
   '.dcm-commit{margin-top:8px}',
   // --- lists, activity ------------------------------------------------------
-  '.dcm-list{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:8px}',
+  '.dcm-list{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:0;border:1px solid var(--dcm-hairline);border-radius:var(--dcm-r-md);background:var(--dsw-alias-bg-layer-2);overflow:hidden}',
   // `gap` and `align-items` only bite on a flex container: without the display the badge,
   // the timestamp and the detail run together as inline text ("10:23:49L1").
   '.dcm-activity{display:flex;gap:8px;align-items:center;font-size:12px}',
   // The list already spaces its rows; a bottom margin on every card doubles that gap.
   // Log rows also drop the card shadow and padding: twenty elevated cards read as noise.
-  '.dcm-list>.dcm-item{margin-bottom:0}',
-  '.dcm-list>.dcm-activity{padding:8px 12px;box-shadow:none}',
+  '.dcm-list>.dcm-item{margin-bottom:0;border:0;border-radius:0;background:transparent;box-shadow:none}',
+  '.dcm-list>.dcm-item+.dcm-item{border-top:1px solid var(--dcm-hairline)}',
+  // A log line is 32px: eight per screen at this panel width. The old card was 41px, which made
+  // twenty entries look like a wall.
+  '.dcm-list>.dcm-activity{padding:6px 12px;box-shadow:none}',
   // A fixed kind column: badges are as wide as their text, so without this every row's
   // timestamp starts somewhere else and the log reads as eight ragged lines. In a dense
   // list the pill is dropped too — a 112px capsule holding a 9-character word is a box,
@@ -148,6 +176,47 @@ export const CSS = [
   '.dcm-cmd{margin:8px 0 0;padding:9px 11px;border:1px solid var(--dcm-hairline);border-radius:var(--dcm-r-sm);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font-family:var(--dcm-mono);font-size:11px;line-height:16px;overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}',
   '.dcm-muted{margin:3px 0;color:var(--dsw-alias-label-secondary);font-size:12px}',
   '.dcm-caption{font-size:11px;line-height:16px;margin:2px 0 0}',
+  // --- account pool: three lines per row, no column header ------------------
+  // Straight from workbuddy 5.31.8 (docs/UI.md §22). Two rules matter more than the rest:
+  //
+  // 1. The first track is `minmax(0,1fr)`, never a bare `1fr`. A bare 1fr carries the item's
+  //    min-content floor, so one long account label pushes the row wider than its container
+  //    instead of ellipsizing -- the exact failure the 559px settings column would show.
+  // 2. The credits track is a fixed 148px. A grid row and its header are separate containers,
+  //    so an `auto` track is measured twice against different content and the two disagree by
+  //    tens of pixels. Fixed here means the same right edge on every row.
+  //
+  // The row is two lines of cells (who/credits, state/ops) plus a full-width error line; the
+  // error line only renders when the account has one, so `grid-area` names keep the other
+  // cells in place instead of pulling them left.
+  '.dcm-pool{display:flex;flex-direction:column;margin:10px 0 0;border:1px solid var(--dcm-hairline);border-radius:var(--dcm-r-md);background:var(--dsw-alias-settings-card-fill);overflow:hidden}',
+  '.dcm-pool-head{display:flex;align-items:center;gap:10px;padding:7px 12px;border-bottom:1px solid var(--dcm-hairline);background:var(--dsw-alias-bg-layer-2)}',
+  '.dcm-pool-pick{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--dsw-alias-label-secondary);cursor:pointer}',
+  '.dcm-pool-pick input{flex:none;margin:0;cursor:pointer;accent-color:var(--dsw-alias-state-business-primary,#5686fe)}',
+  '.dcm-pool-pick input:disabled{cursor:default;opacity:.5}',
+  '.dcm-pool-row{display:grid;grid-template-columns:minmax(0,1fr) 148px;grid-template-areas:"who credits" "state ops" "error error";column-gap:12px;row-gap:4px;align-items:center;padding:10px 12px;border-top:1px solid var(--dcm-hairline);font-size:12px;transition:background-color .16s var(--dcm-ease)}',
+  '.dcm-pool-row:first-of-type{border-top:0}',
+  // The serving row is findable at a glance: a left accent bar plus a 6% wash. A wash alone
+  // reads as an alternating-row stripe in a table this short.
+  '.dcm-pool-row[data-active="1"]{background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 6%,transparent);box-shadow:inset 3px 0 0 var(--dsw-alias-state-success-primary)}',
+  '.dcm-pool-who{grid-area:who;display:flex;align-items:center;gap:8px;min-width:0}',
+  '.dcm-pool-who strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;color:var(--dsw-alias-label-primary)}',
+  '.dcm-pool-who>.dcm-caption{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+  '.dcm-pool-credits{grid-area:credits;justify-self:end;width:100%;max-width:148px}',
+  '.dcm-pool-credits .dcm-bar{margin:0}',
+  '.dcm-pool-state{grid-area:state;display:flex;align-items:center;gap:8px;min-width:0;font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
+  '.dcm-pool-ops{grid-area:ops;display:flex;justify-content:flex-end;gap:4px;flex-wrap:wrap}',
+  '.dcm-pool-ops .dcm-button{padding:0 8px}',
+  // The cloud list reuses the pool row; its right-hand cell is a date, not a meter.
+  '.dcm-cloud-expiry{justify-self:end;align-self:start;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;white-space:nowrap}',
+  '.dcm-cloud-switch{appearance:none;border:0;background:transparent;padding:0;font:inherit;font-size:13px;font-weight:550;color:var(--dsw-alias-label-primary);cursor:pointer;text-align:left;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '.dcm-cloud-switch:disabled{cursor:default}',
+  '.dcm-cloud-switch:not(:disabled):hover{color:var(--dsw-alias-state-business-primary)}',
+  '.dcm-cloud-row-on .dcm-cloud-switch{color:var(--dsw-alias-state-business-primary)}',
+  // Three verbs (re-login / rename / remove) share the 148px right column; at the pool's default
+  // button size the widest one -- 重新登录 -- pushes the last button onto a second line.
+  '.dcm-pool-row .dcm-pool-ops .dcm-button{height:22px;padding:0 7px;font-size:11.5px}',
+  '.dcm-pool-error{grid-area:error;font-size:11px;line-height:16px;color:var(--dsw-alias-state-error-primary);overflow-wrap:anywhere}',
   // --- tables ---------------------------------------------------------------
   '.dcm-table{width:100%;border-collapse:separate;border-spacing:0;font-size:12px;margin:10px 0 0}',
   '.dcm-table th{padding:0 8px 7px 0;border-bottom:1px solid var(--dcm-hairline);text-align:left;font-size:11px;font-weight:600;letter-spacing:.02em;color:var(--dsw-alias-label-tertiary);white-space:nowrap}',
@@ -252,7 +321,7 @@ export const CSS = [
   '.dcm-loading{display:flex;align-items:center;gap:8px;margin:14px 0;color:var(--dsw-alias-label-tertiary);font-size:12px}',
   '.dcm-spinner{flex:0 0 auto;width:12px;height:12px;border:2px solid var(--dcm-hairline);border-top-color:var(--dsw-alias-state-business-primary);border-radius:50%;animation:dcm-spin .8s linear infinite}',
   '@keyframes dcm-spin{to{transform:rotate(360deg)}}',
-  '.dcm-empty{display:flex;flex-direction:column;gap:4px;margin:8px 0 0;padding:20px 16px;border:1px dashed var(--dcm-hairline);border-radius:var(--dcm-r-md);text-align:center}',
+  '.dcm-empty{display:flex;flex-direction:column;gap:4px;margin:8px 0 0;padding:22px 18px;border:1px solid var(--dcm-hairline);border-radius:var(--dcm-r-md);background:var(--dsw-alias-bg-layer-2);text-align:center}',
   '.dcm-empty-title{font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary)}',
   '.dcm-empty-hint{font-size:11px;line-height:17px;color:var(--dsw-alias-label-tertiary)}',
   // --- modal ----------------------------------------------------------------

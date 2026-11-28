@@ -33,32 +33,35 @@ interface ModelsTabProps {
 }
 
 function modelRow(model: Model, text: Text, keyPrefix: string): React.ReactElement {
-  const rows: React.ReactElement[] = [
-    React.createElement(Row, { key: 'id', label: text.modelId, value: model.id }),
-    React.createElement(Row, { key: 'ctx', label: text.contextWindow, value: formatBalance(model.contextWindow, localeId()) }),
-    React.createElement(Row, { key: 'max', label: text.maxTokens, value: formatBalance(model.maxTokens, localeId()) }),
-  ]
+  // One row per model: the name is what the operator picks, the wire id is what the endpoint
+  // accepts, and the numbers ride along underneath. A card each turned four models into four
+  // floating boxes and pushed the second list below the fold.
+  const meta: React.ReactNode[] = []
+  if (model.contextWindow != null) {
+    meta.push(React.createElement('span', { key: 'ctx' }, text.contextWindow + ' ' + formatBalance(model.contextWindow, localeId())))
+  }
+  if (model.maxTokens != null) {
+    meta.push(React.createElement('span', { key: 'max' }, text.maxTokens + ' ' + formatBalance(model.maxTokens, localeId())))
+  }
   if (model.vision === true) {
-    rows.push(React.createElement(Row, { key: 'vision', label: text.modelVision, value: text.modelVisionYes }))
+    meta.push(React.createElement('span', { key: 'vision' }, text.modelVision))
   }
   if (model.routedTo) {
     // The slot name is what the endpoint accepts; the upstream id is a diagnostic, not a
-    // thing to send. Keep it on its own row so the distinction is visible.
-    rows.push(React.createElement(Row, { key: 'route', label: text.modelRoutedTo, value: String(model.routedTo) }))
+    // thing to send -- keep it visible so the distinction is not lost.
+    meta.push(React.createElement('span', { key: 'route', className: 'dcm-model-route' }, text.modelRoutedTo + ' ' + String(model.routedTo)))
   }
-  if (model.description) {
-    rows.push(React.createElement('p', { key: 'desc', className: 'dcm-muted' }, model.description))
-  }
+  const head: React.ReactNode[] = [
+    React.createElement('span', { key: 'name', className: 'dcm-model-name' }, model.name),
+  ]
+  if (model.id) head.push(React.createElement('span', { key: 'id', className: 'dcm-model-id' }, String(model.id)))
+  if (model.default) head.push(React.createElement('span', { key: 'default', className: 'dcm-badge' }, text.modelDefault))
   return React.createElement(
     'div',
-    { key: keyPrefix + String(model.id), className: 'dcm-item', 'data-dsh-ui': keyPrefix + String(model.id) },
-    React.createElement(
-      'div',
-      { className: 'dcm-item-head' },
-      React.createElement('strong', null, model.name),
-      model.default ? React.createElement('span', { className: 'dcm-badge' }, text.modelDefault) : null,
-    ),
-    rows,
+    { key: keyPrefix + String(model.id), className: 'dcm-model', 'data-dsh-ui': keyPrefix + String(model.id) },
+    React.createElement('div', { className: 'dcm-model-head' }, head),
+    meta.length ? React.createElement('div', { className: 'dcm-model-meta' }, meta) : null,
+    model.description ? React.createElement('p', { className: 'dcm-model-desc' }, model.description) : null,
   )
 }
 
@@ -76,9 +79,13 @@ export function ModelsTab(props: ModelsTabProps): React.ReactElement {
     React.createElement(
       Section,
       { ui: 'marvis-models-local', title: text.modelsLocalTitle },
-      payload.models.map(function (model) {
-        return modelRow(model, text, 'marvis-model-')
-      }),
+      React.createElement(
+        'div',
+        { className: 'dcm-models', 'data-dsh-ui': 'marvis-model-list' },
+        payload.models.map(function (model) {
+          return modelRow(model, text, 'marvis-model-')
+        }),
+      ),
       React.createElement('p', { className: 'dcm-muted' }, text.contextNote),
     ),
     cloudModels.length
@@ -86,9 +93,13 @@ export function ModelsTab(props: ModelsTabProps): React.ReactElement {
         Section,
         { ui: 'marvis-models-cloud', title: text.modelsCloudTitle },
         React.createElement('p', { className: 'dcm-muted' }, text.modelsCloudHint),
-        cloudModels.map(function (model) {
-          return modelRow(model, text, 'marvis-cloud-model-')
-        }),
+        React.createElement(
+          'div',
+          { className: 'dcm-models', 'data-dsh-ui': 'marvis-cloud-model-list' },
+          cloudModels.map(function (model) {
+            return modelRow(model, text, 'marvis-cloud-model-')
+          }),
+        ),
       )
       : null,
   )

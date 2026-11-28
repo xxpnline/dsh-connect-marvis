@@ -265,6 +265,61 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' -d '{}' $B/marvis/cloud
 - `src/web-routes-actions.ts` 490 → 405 行；`src/web-routes-console.ts` 516（已红）→ 466 行。
 
 
+## v1.12 变更摘要
+
+**没有接口变更**：路由 29 条、写动作 18 个、运行时模块 47 个、文案 254 键、存储格式全都没变。
+这一版只动 `src/client/**`，目标是把 workbuddy 5.31.8 的「行列表」观感搬过来。
+
+### 页头
+
+`header.dcm-head[data-dsh-ui=marvis-head]` 是三列 grid：标记块（`30px` 圆角方块，写着 `M`）、
+标题文字、右侧刷新按钮。**刷新按钮从状态行挪到了页头**，状态行现在只剩连接点一个 span。
+`grid-column` 三处都显式写了 —— Grid 自动放置会先安置跨两行的元素，把刷新按钮排到标题前面。
+
+### 六个 tab 变成区域卡
+
+`.dcm-tabs` 是 `grid-template-columns:repeat(3,minmax(0,1fr))` 的 3×2 网格，每张 `.dcm-tab` 自带
+边框和圆角，选中态只改 `border-color` 与一档底色。**不用 `auto-fit`**：六张卡按 `minmax(116px,1fr)`
+会排成 4+2 的碎行，两行宽度不齐。
+
+### 账号池
+
+`div.dcm-pool[data-dsh-ui=marvis-account-table]`：顶部一条 `dcm-pool-head`（三态复选框 + 「已选 n/m」），
+下面每行 `div.dcm-pool-row[data-dsh-ui=marvis-account-<id>]`，栅格
+`minmax(0,1fr) 148px` + `"who credits" "state ops" "error error"`。
+- 第一轨 `minmax(0,1fr)`：裸 `1fr` 的最小内容宽度会把行撑宽，省略号永远不出现。
+- 第二轨固定 148px：表头和行是两个 grid 容器，`auto` 各算一次宽度，实测会错位。
+- 当前行 `data-active="1"` → `inset 3px 0 0` 绿色左条 + 6% 底色。
+- 错误行占满两列（`grid-area:error`），不再是一个 `colSpan` 的表格行。
+
+marker 没变：`marvis-account-<id>`、`marvis-pick-<id>`、`marvis-account-error-<id>`、
+`marvis-bar-wallet-<id>`、`marvis-select-all`、`marvis-pool-count` 全在。
+**`marvis-pool-count` 从工具栏搬进了 pool head**（只能有一个）。
+
+### 模型 / 能力 / 云端
+
+- 模型页：`.dcm-models` 一个带边框的块，里面 `.dcm-model` 行（名字 + mono id + 徽标 / meta 行 / 说明）。
+- 能力页：`.dcm-caps` 块里 `.dcm-cap` 行（mono 名字 + tier + risk / 一句说明），取代四列表格。
+- 云端页：复用 `.dcm-pool-row`，右上是到期日（`dcm-cloud-expiry`，等宽数字右对齐），
+  账号名是 `button.dcm-cloud-switch`。`已过期` 用 `dcm-badge-warn`，`使用中` 用 `dcm-badge-on`。
+
+### 活动日志
+
+`.dcm-list` 自己变成带边框、`overflow:hidden` 的容器；`.dcm-list>.dcm-item` 去掉边框/圆角/阴影，
+`.dcm-item + .dcm-item` 画发丝线；`.dcm-list>.dcm-activity{padding:6px 12px}` 把行高压到 32px。
+区块根节点加 `data-dsh-ui="marvis-actsection"`（**不能用 `marvis-activity-section`**：C26 数的是所有
+`marvis-activity-` 前缀的 marker）。
+
+### 诊断
+
+「复制诊断信息」从独立 `.dcm-actions` 行挪进体检结果的标题行（`.dcm-section-head` 两端对齐）；
+没有 checks 时用同一个 head 包标题，按钮不孤立。
+
+### 测试
+
+C43 从断言 `<tr>` + 4 个 `<td>` 改成断言 `div.dcm-pool-row` + 四个具名子元素，并显式断言
+`dcm-table` 与 `dcm-mail` 都不再出现。其余 55 条客户端测试原样通过。
+
 ## v1.10 变更摘要
 
 **接口是减法：删掉一条路由、一个写动作、一个模块，其余一律没动。**
