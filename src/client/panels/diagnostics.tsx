@@ -45,6 +45,8 @@ interface CheckSummary {
 }
 interface DiagnosticsData {
   summary?: unknown
+  /** The cloud provider catalogue; in cloud-only mode this is what the picker lists. */
+  models?: { cloud?: { models?: unknown[] } }
   diagnostics?: {
     report?: Report
     generatedAt?: string
@@ -159,6 +161,16 @@ export function DiagnosticsTab(props: DiagnosticsTabProps): React.ReactElement {
   }
   var report = payload.report
   var gateway = report.gateway || {}
+  // v1.15.1: cloud-only installs never call the local gateway, so the four rows that describe
+  // that probe (its host, its reachability, its agent state, its token) would all read "否" on
+  // a console that works. Ask the question this profile actually answers instead.
+  var summary = data.summary as Record<string, unknown> | undefined
+  var cloudMode = !!summary && summary.mode === 'cloud'
+  var cloudView = cloudMode && summary && typeof summary.cloud === 'object' && summary.cloud ? summary.cloud as Record<string, unknown> : null
+  var cloudAccounts = cloudView ? Number(cloudView.accounts) || 0 : 0
+  var cloudUsable = cloudView ? Number(cloudView.usable) || 0 : 0
+  var cloudActive = cloudView && typeof cloudView.active === 'string' ? String(cloudView.active) : ''
+  var modelList = data.models && data.models.cloud && Array.isArray(data.models.cloud.models) ? data.models.cloud.models : null
   var checks = checksSection(payload, text)
   var copied = copyPair[0]
   var setCopied = copyPair[1]
@@ -208,27 +220,44 @@ export function DiagnosticsTab(props: DiagnosticsTabProps): React.ReactElement {
     React.createElement(
       Section,
       { title: text.diagConnection, ui: 'marvis-diag-connection' },
-      React.createElement(Row, { label: text.connection, value: connectionText(data.summary, text) as React.ReactNode }),
-      React.createElement(Row, { label: text.gatewayHost, value: gateway.host + ':' + gateway.port }),
-      React.createElement(Row, { label: text.reachable, value: gateway.reachable ? text.yes : text.no }),
-      React.createElement(Row, { label: text.agentReady, value: gateway.agentReady ? text.yes : text.no }),
-      React.createElement(Row, { label: text.authSource, value: gateway.authSource }),
-      React.createElement(Row, { label: text.maskedToken, value: gateway.maskedToken }),
+      React.createElement(Row, { label: text.diagLink || text.connection, value: connectionText(data.summary, text) as React.ReactNode }),
+      cloudMode
+        ? React.createElement(Row, { label: text.cloudTitle, value: String(cloudUsable) + ' / ' + String(cloudAccounts), ui: 'marvis-diag-cloud-accounts' })
+        : React.createElement(Row, { label: text.gatewayHost, value: gateway.host + ':' + gateway.port }),
+      cloudMode
+        ? React.createElement(Row, { label: text.accountsActive, value: cloudActive ? cloudActive.slice(-4) : text.cloudNowNone, ui: 'marvis-diag-cloud-active' })
+        : React.createElement(Row, { label: text.reachable, value: gateway.reachable ? text.yes : text.no }),
+      cloudMode
+        ? null
+        : React.createElement(Row, { label: text.agentReady, value: gateway.agentReady ? text.yes : text.no }),
+      cloudMode
+        ? null
+        : React.createElement(Row, { label: text.authSource, value: gateway.authSource }),
+      cloudMode
+        ? null
+        : React.createElement(Row, { label: text.maskedToken, value: gateway.maskedToken }),
     ),
     React.createElement(
       Section,
       { title: text.diagState, ui: 'marvis-diag-state' },
       React.createElement(Row, { label: text.version, value: report.version }),
       React.createElement(Row, { label: text.stateDir, value: report.stateDir }),
-      React.createElement(Row, { label: text.modelCount, value: String((report.models || []).length) }),
+      React.createElement(Row, {
+        label: text.modelCount,
+        // The picker's own list is the honest count: in cloud-only mode the local catalogue
+        // is not registered, so counting it says "1 model" above a tab that lists six.
+        value: String(modelList ? modelList.length : (report.models || []).length),
+      }),
     ),
-    React.createElement(
-      Section,
-      { title: text.diagLimiter, ui: 'marvis-diag-limiter' },
-      React.createElement(Row, { label: text.limiterEnabled, value: report.limiter && report.limiter.enabled ? text.yes : text.no }),
-      React.createElement(Row, { label: text.minInterval, value: report.limiter ? report.limiter.minIntervalMs + ' ms' : '—' }),
-      React.createElement(Row, { label: text.maxConcurrent, value: report.limiter ? report.limiter.maxConcurrent : '—' }),
-    ),
+    cloudMode
+      ? null
+      : React.createElement(
+        Section,
+        { title: text.diagLimiter, ui: 'marvis-diag-limiter' },
+        React.createElement(Row, { label: text.limiterEnabled, value: report.limiter && report.limiter.enabled ? text.yes : text.no }),
+        React.createElement(Row, { label: text.minInterval, value: report.limiter ? report.limiter.minIntervalMs + ' ms' : '—' }),
+        React.createElement(Row, { label: text.maxConcurrent, value: report.limiter ? report.limiter.maxConcurrent : '—' }),
+      ),
     React.createElement(
       Section,
       { title: text.diagBudget, ui: 'marvis-diag-budget' },

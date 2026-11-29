@@ -35,6 +35,7 @@ import { getWallet, peekWalletCache } from './wallet.js'
 import { ACTION_PATHS, runAction } from './web-routes-actions.js'
 import { handleSummary } from './web-routes-summary.js'
 import { cloudAccountsPayload, cloudAuthorizePayload, runCloudAction, type CloudRouteContext } from './web-routes-cloud.js'
+import { cloudWalletReport } from './cloud-wallet.js'
 import { capabilitiesPayload, diagnosticsPayload, modelsPayload, poolPayload } from './web-routes-console.js'
 import { TRANSPORT_CODES, cacheStamp, errorObject, failure, isLoopback, parseDays, safeMessage, sanitizeParam, sendJson, warning } from './web-routes-util.js'
 
@@ -92,6 +93,9 @@ export const ROUTE_PATHS = Object.freeze([
   Object.freeze({ id: 'cloud-qr-start', path: `${WEB_ROUTE_PREFIX}/cloud-qr-start`, kind: 'exact', methods: Object.freeze(['POST']) }),
   Object.freeze({ id: 'cloud-qr-poll', path: `${WEB_ROUTE_PREFIX}/cloud-qr-poll`, kind: 'exact', methods: Object.freeze(['POST']) }),
   Object.freeze({ id: 'cloud-qr-cancel', path: `${WEB_ROUTE_PREFIX}/cloud-qr-cancel`, kind: 'exact', methods: Object.freeze(['POST']) }),
+  // v1.15: per-account credit readings. A read, not an action: it changes nothing on the
+  // server, and the panel polls it next to `/cloud-accounts`.
+  Object.freeze({ id: 'cloud-wallets', path: `${WEB_ROUTE_PREFIX}/cloud-wallets`, kind: 'exact', methods: Object.freeze(['GET']) }),
 ])
 
 const ACTION_IDS = new Set([
@@ -148,8 +152,18 @@ type WebConfig = Parameters<typeof normalizeConfig>[0]
  * Build the per-request context. `deps` lets tests replace the gateway/state calls.
  */
 function context({ config, home, env = process.env, locale = 'en', deps = {} }: RouteOptions = {}) {
+  const normalized = normalizeConfig(config as WebConfig) as MarvisConfigWithIndex
+  // v1.15.1: `cloudOnly` and `cloudEnabled` are display switches, not adapter settings, so they
+  // sit outside normalizeConfig's frozen field table -- normalising would drop them and leave
+  // only the env var working here, while `apply()` reads its switch off the raw input and the
+  // docs promise both. Stamp the raw values back on so every reader sees the same answer.
+  const raw = config && typeof config === 'object' ? (config as Record<string, unknown>) : {}
+  for (const key of ['cloudOnly', 'cloudEnabled']) {
+    const value = raw[key]
+    if (value !== undefined && value !== null) normalized[key] = value
+  }
   return {
-    config: normalizeConfig(config as WebConfig) as MarvisConfigWithIndex,
+    config: normalized,
     home,
     env,
     locale,
@@ -347,6 +361,12 @@ function readEndpoint(o: Context, spec: RouteSpec) {
       else if (spec.id === 'activity') payload = activityPayload(o, url, now)
       else if (spec.id === 'pool') payload = { ...poolPayload(o as unknown as Parameters<typeof poolPayload>[0], now), ...cacheStamp(now, now, 0) }
       else if (spec.id === 'cloud-accounts') payload = cloudAccountsPayload(cloudContext(o))
+      else if (spec.id === 'cloud-wallets') {
+        // `?force=1` bypasses the 60s cache: the panel's explicit refresh should not print a
+        // minute-old number as if it were new.
+        const force = url.searchParams.get('force') === '1'
+        payload = { ...(await cloudWalletReport({ ...cloudContext(o), force })), ...cacheStamp(now, now, 0) }
+      }
       else if (spec.id === 'cloud-authorize') payload = cloudAuthorizePayload(cloudContext(o), url.searchParams.get('type') ?? 'QC')
       else payload = routesPayload()
       return sendJson(res, 200, payload)

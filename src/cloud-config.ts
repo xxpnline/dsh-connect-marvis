@@ -46,3 +46,26 @@ export function cloudEnabled(
 
 /** Provider id exposed to DSH. Distinct from `marvis` so both routes can coexist. */
 export const CLOUD_PROVIDER = 'marvis-cloud'
+
+/**
+ * Whether the console and the model picker should show the cloud path ONLY (v1.15).
+ *
+ * Why this is a switch and not a deletion: the gateway path is real code with real tests --
+ * a machine whose Marvis client is signed in but whose account was never imported is the one
+ * case the cloud path cannot serve. But it is also the path that confused every user who saw
+ * "gateway unreachable" while a cloud account was working, so it defaults to hidden and stays
+ * reachable with a single flag or env var.
+ *
+ * Order: explicit config field, then `MARVIS_CLOUD_ONLY`, then default ON.
+ */
+export function cloudOnly(
+  config: unknown,
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  const raw = config && typeof config === 'object' ? (config as Record<string, unknown>) : {}
+  const explicit = raw.cloudOnly
+  if (explicit !== undefined && explicit !== null) return !isFalsy(explicit)
+  const fromEnv = env.MARVIS_CLOUD_ONLY
+  if (fromEnv !== undefined && fromEnv !== '') return !isFalsy(fromEnv)
+  return true
+}

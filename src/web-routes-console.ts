@@ -31,6 +31,8 @@ import { ACTION_COUNT, LANE_ACTIONS, VERIFIED_ACTIONS, OBSERVED_ACTIONS, assertC
 import { snapshotsPath } from './snapshots.js'
 import { safeMessage } from './web-routes-util.js'
 import { checkHintFor } from './check-hints.js'
+import { cloudOnly } from './cloud-config.js'
+import { cloudFacts, cloudVerdicts, type CloudFacts } from './cloud-checks.js'
 import { describeCandidates, policyPath, readPolicy } from './pool.js'
 import { canWrite, newestSnapshotAt } from './fs-probe.js'
 import type { MarvisConfig } from './config.js'
@@ -75,6 +77,11 @@ interface BuildFacts {
   snapshots: { file: string; at: number | null }
   wallet: WalletFact | null
   modelCount: number
+  /**
+   * v1.15: the cloud vault, already read by `diagnosticsPayload`. Null means the read threw
+   * (a corrupt file); the cloud checks then report that instead of inventing a clean vault.
+   */
+  cloud: CloudFacts | null
 }
 
 /** Snapshots older than this mean the daily writer probably stopped. */
@@ -182,6 +189,43 @@ export { canWrite, newestSnapshotAt } from './fs-probe.js'
 export type { WriteProbe } from './fs-probe.js'
 
 /**
+ * The verdicts that hold on both paths: the local daily budget, the state directory the panel
+ * reads and writes, and whether any model is selectable. Split out in v1.15 so the cloud branch
+ * stops losing them when the gateway half is skipped.
+ */
+function sharedChecks(o: ConsoleContext, report: Report, facts: BuildFacts, add: (fn: () => Check) => void): void {
+  const { budget, modelCount } = facts
+
+  add(() => {
+    const limit = Number(budget?.limit) || 0
+    const used = Number(budget?.usedTokens) || 0
+    if (o?.config?.budgetEnabled === false) {
+      return check('budget.over', '今日预算', 'Daily budget', 'ok', `本地预算已关闭（budgetEnabled=false），今日已用 ${used} token 不计入拦截`)
+    }
+    if (limit > 0 && used >= limit) {
+      return check('budget.over', '今日预算', 'Daily budget', 'fail', `今日已用 ${used}/${limit} token，超出本地预算上限（这是插件的日闸，不是 Marvis 额度；缓存读取也按原价计入）；提高 budgetDailyTokens 或等明日重置`)
+    }
+    return check('budget.over', '今日预算', 'Daily budget', 'ok', `今日已用 ${used}/${limit} token（本地日闸，非 Marvis 额度）`)
+  })
+
+  add(() => {
+    const dir = String(report?.stateDir ?? '')
+    if (!dir) return check('state.dir', '状态目录', 'State directory', 'fail', '没有解析到状态目录；配置 stateDir 或设置 DSH_HOME')
+    const result = canWrite(dir)
+    if (result.ok) {
+      return check('state.dir', '状态目录', 'State directory', 'ok', result.pending ? `${dir} 尚不存在，其上级 ${result.probed} 可写，首次写入会自动创建` : `${dir} 可写`)
+    }
+    const why = result.reason === 'not-a-directory' ? `（${result.probed} 不是目录）` : `（探测 ${result.probed || '—'}）`
+    return check('state.dir', '状态目录', 'State directory', 'fail', `${dir} 不可写${why}；限流/预算/快照都写不进去，检查目录权限或换 stateDir`)
+  })
+
+  add(() => {
+    if (modelCount <= 0) return check('models.count', '模型数', 'Model count', 'fail', '模型目录为空，provider 无法被选中')
+    return check('models.count', '模型数', 'Model count', 'ok', `${modelCount} 个模型可选`)
+  })
+}
+
+/**
  * Build the eight-plus verdicts from data we already have. Each check is independent:
  * a throw inside one becomes a `warn` naming that check and the others still run.
  */
@@ -191,6 +235,9 @@ export function buildChecks(o: ConsoleContext, report: Report, facts: BuildFacts
   const limiter: { account?: Partial<LimiterAccount> | null } = report?.limiter ?? {}
   const account = limiter.account ?? {}
   const checks: Check[] = []
+  // v1.15: in cloud-only mode the gateway verdicts are not about the install any more, so
+  // they are not computed at all rather than computed and then hidden.
+  const cloudMode = cloudOnly(o.config, o.env)
 
   const add = (fn: () => Check) => {
     try {
@@ -200,8 +247,15 @@ export function buildChecks(o: ConsoleContext, report: Report, facts: BuildFacts
     }
   }
 
-  add(() => {
-    if (gateway.reachable === true) {
+  if (cloudMode) {
+    // The cloud module returns plain verdicts; the hint table is the only thing this file adds.
+    for (const verdict of cloudVerdicts(facts.cloud)) {
+      checks.push({ ...verdict, hint: checkHintFor(verdict.id).zh, hintEn: checkHintFor(verdict.id).en })
+    }
+    sharedChecks(o, report, facts, add)
+  } else {
+    add(() => {
+      if (gateway.reachable === true) {
       return check('gateway.reachable', '网关可达', 'Gateway reachable', 'ok', `${gateway.host ?? '?'}:${gateway.port ?? '?'} 已应答健康检查`)
     }
     const first = Array.isArray(report?.errors) ? report.errors.find((e) => e && (e.code || e.where)) : null
@@ -246,18 +300,6 @@ export function buildChecks(o: ConsoleContext, report: Report, facts: BuildFacts
   })
 
   add(() => {
-    const limit = Number(budget?.limit) || 0
-    const used = Number(budget?.usedTokens) || 0
-    if (o?.config?.budgetEnabled === false) {
-      return check('budget.over', '今日预算', 'Daily budget', 'ok', `本地预算已关闭（budgetEnabled=false），今日已用 ${used} token 不计入拦截`)
-    }
-    if (limit > 0 && used >= limit) {
-      return check('budget.over', '今日预算', 'Daily budget', 'fail', `今日已用 ${used}/${limit} token，超出本地预算上限（这是插件的日闸，不是 Marvis 额度；缓存读取也按原价计入）；提高 budgetDailyTokens 或等明日重置`)
-    }
-    return check('budget.over', '今日预算', 'Daily budget', 'ok', `今日已用 ${used}/${limit} token（本地日闸，非 Marvis 额度）`)
-  })
-
-  add(() => {
     const consecutive = Number(account.consecutiveRateLimits) || 0
     if (consecutive > 0) {
       const cooldown = Number(account.cooldownUntil) || 0
@@ -265,22 +307,6 @@ export function buildChecks(o: ConsoleContext, report: Report, facts: BuildFacts
       return check('limiter.consecutiveRateLimits', '限流计数', 'Rate-limit streak', 'warn', `连续 ${consecutive} 次 429${left}；降低并发或调大 minIntervalMs`)
     }
     return check('limiter.consecutiveRateLimits', '限流计数', 'Rate-limit streak', 'ok', '近期没有连续 429')
-  })
-
-  add(() => {
-    const dir = String(report?.stateDir ?? '')
-    if (!dir) return check('state.dir', '状态目录', 'State directory', 'fail', '没有解析到状态目录；配置 stateDir 或设置 DSH_HOME')
-    const result = canWrite(dir)
-    if (result.ok) {
-      return check('state.dir', '状态目录', 'State directory', 'ok', result.pending ? `${dir} 尚不存在，其上级 ${result.probed} 可写，首次写入会自动创建` : `${dir} 可写`)
-    }
-    const why = result.reason === 'not-a-directory' ? `（${result.probed} 不是目录）` : `（探测 ${result.probed || '—'}）`
-    return check('state.dir', '状态目录', 'State directory', 'fail', `${dir} 不可写${why}；限流/预算/快照都写不进去，检查目录权限或换 stateDir`)
-  })
-
-  add(() => {
-    if (facts.modelCount <= 0) return check('models.count', '模型数', 'Model count', 'fail', '模型目录为空，provider 无法被选中')
-    return check('models.count', '模型数', 'Model count', 'ok', `${facts.modelCount} 个模型可选`)
   })
 
   add(() => {
@@ -299,7 +325,10 @@ export function buildChecks(o: ConsoleContext, report: Report, facts: BuildFacts
       return check('accounts.empty', '账号池', 'Account pool', 'ok', `本地有 ${accounts.length} 个账号条目`)
     }
     return check('accounts.empty', '账号池', 'Account pool', 'warn', '本地账号池为空；用 CLI 添加：dsh-marvis accounts add --label <名字>（token 从 stdin 读）')
-  })
+    })
+
+    sharedChecks(o, report, facts, add)
+  }
 
   return checks
 }
@@ -315,6 +344,14 @@ export function summarizeChecks(checks: Check[]) {
 export async function diagnosticsPayload(o: ConsoleContext) {
   const now = Number(typeof o.now === 'function' ? o.now() : Date.now()) || Date.now()
   const report = await doctorReport({ config: o.config, home: o.home, locale: o.locale })
+  if (cloudOnly(o.config, o.env)) {
+    // doctor() probes the local gateway because that is what the CLI command is for. A
+    // cloud-only install never calls it, so its absence is not a fault of this install --
+    // leaving the probe's failure in the list made the tab report MARVIS_UNREACHABLE on
+    // every machine without a Marvis client. Only the two local-state probes carry a
+    // `where`, so dropping the rest keeps the errors that are still ours.
+    report.errors = report.errors.filter((error) => Boolean(error.where))
+  }
 
   // Everything below is a read of local state; each is guarded so a corrupt file shows up
   // as one degraded check instead of taking the whole tab down.
@@ -345,13 +382,29 @@ export async function diagnosticsPayload(o: ConsoleContext) {
     wallet = null
   }
 
+  // v1.15: counts and ages from the vault, never credentials; a corrupt file becomes one
+  // failed check instead of a broken tab.
+  let cloud: CloudFacts | null = null
+  try {
+    cloud = cloudFacts({ home: o.home, env: o.env, now })
+  } catch {
+    cloud = null
+  }
+
   const checks = buildChecks(o, report, {
     now,
     budget,
     accounts,
     snapshots,
     wallet,
-    modelCount: Array.isArray(report?.models) ? report.models.length : 0,
+    // v1.15.1: in cloud-only mode the picker lists the cloud catalogue, so counting the
+    // local gateway's models answered a question nobody could ask. One provider, one count.
+    modelCount: cloudOnly(o.config, o.env)
+      ? CLOUD_MODELS.length
+      : Array.isArray(report?.models)
+        ? report.models.length
+        : 0,
+    cloud,
   })
 
   return {

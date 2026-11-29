@@ -2,8 +2,8 @@
   "source": "lib/*.js @ v0.5.1 (e69ec9d)",
   "target": "src/*.ts (v0.6.0 / v2)",
   "note": "31 runtime JS modules. V0 ports 3 leaf pilots; client is deferred to V3. VERIFIED by lead 2026-11-23: 31 files, 0 cycles.",
-  "runtimeTotal": 47,
-  "approvedRuntimeTotal": 47,
+  "runtimeTotal": 49,
+  "approvedRuntimeTotal": 49,
   "entries": [
     {
       "from": "lib/errors.js",
@@ -183,6 +183,18 @@
       "to": "src/cloud-refresh.ts",
       "status": "ported",
       "note": "new in v0.7 (cloud provider), not a migration from lib/"
+    },
+    {
+      "from": "src/cloud-checks.ts",
+      "to": "src/cloud-checks.ts",
+      "status": "ported",
+      "note": "v1.15: the cloud half of the diagnostics list, split out of web-routes-console.ts"
+    },
+    {
+      "from": "src/cloud-wallet.ts",
+      "to": "src/cloud-wallet.ts",
+      "status": "ported",
+      "note": "v1.15: per-account credit balances from the Marvis cloud endpoint, read by /marvis/cloud-wallets"
     },
     {
       "from": "src/cloud-models.ts",

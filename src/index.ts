@@ -25,7 +25,7 @@ import { registerWebRoutes } from './web-routes.js'
 import { CloudAdapter, CLOUD_PROVIDER_ID } from './cloud-adapter.js'
 import { activeAccount, credentialsFromAccount } from './cloud-accounts.js'
 import { readCredentials } from './cloud-credentials.js'
-import { cloudEnabled, CLOUD_SETTINGS_NAMESPACE } from './cloud-config.js'
+import { cloudEnabled, cloudOnly, CLOUD_SETTINGS_NAMESPACE } from './cloud-config.js'
 
 export const name = 'dsh-connect-marvis'
 export const inject = ['llm']
@@ -69,6 +69,11 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
   // the documented `cloudEnabled: false` and only the env var would work. Read it from the
   // merged raw input instead. (tests/index.test.mjs U60 pins this.)
   const cloud = cloudEnabled(merged)
+  // v1.15: the console and the model picker default to the cloud path only. The gateway
+  // adapter below is still built and still exported, but its provider is not registered --
+  // registering it would put a "Marvis (local)" entry in the model picker whose every call
+  // fails until the desktop client is running, which is the confusion this release removes.
+  const only = cloudOnly(merged)
   const home = dshHome()
   const locale = resolveLocale({ configLocale: config.locale, home })
   const adapter = new MarvisAdapter({ config: config as AdapterCtorOptions['config'], home, locale })
@@ -94,28 +99,34 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
   }
 
   try {
-    track(ctx.llm.registerAdapter([PROVIDER_ID], adapter))
+    // v1.15: in cloud-only mode the gateway provider is deliberately not registered. The
+    // adapter object itself is still constructed (describe() and the CLI use it), and the
+    // adapters module is untouched, so a caller that flips `cloudOnly: false` gets exactly
+    // the v1.14 behaviour back.
+    if (!only) {
+      track(ctx.llm.registerAdapter([PROVIDER_ID], adapter))
 
-    track(
-      ctx.llm.registerConfigurableProviders([
-        {
-          provider: PROVIDER_ID,
-          displayName: adapter.providerInfo(PROVIDER_ID).name,
-          settingsNs: SETTINGS_NAMESPACE,
-          settingsPath: [],
-        },
-      ]),
-    )
+      track(
+        ctx.llm.registerConfigurableProviders([
+          {
+            provider: PROVIDER_ID,
+            displayName: adapter.providerInfo(PROVIDER_ID).name,
+            settingsNs: SETTINGS_NAMESPACE,
+            settingsPath: [],
+          },
+        ]),
+      )
 
-    track(
-      ctx.llm.registerModelDiscovery(SETTINGS_NAMESPACE, async () =>
-        listModels(config, locale, { home }).map((model) => ({
-          id: model.id,
-          name: model.name,
-          ...(model.description ? { description: model.description } : {}),
-        })),
-      ),
-    )
+      track(
+        ctx.llm.registerModelDiscovery(SETTINGS_NAMESPACE, async () =>
+          listModels(config, locale, { home }).map((model) => ({
+            id: model.id,
+            name: model.name,
+            ...(model.description ? { description: model.description } : {}),
+          })),
+        ),
+      )
+    }
     // Second provider: cloud-only path. Registered separately so a failure here can never
     // take down the local gateway provider above (and vice versa).
     if (cloud) {

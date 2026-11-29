@@ -373,10 +373,11 @@ function textOfFor(t, locale = 'zh') {
 test('C13 all six tab labels come from COPY and exist in zh and en', () => {
   const { module } = loadBundle()
   const t = module.__test
-  assert.equal(t.TABS.length, 6, 'exactly six tabs')
+  // v1.15: the local gateway tabs are gone from the strip -- four tabs, all cloud.
+  assert.equal(t.TABS.length, 4, 'exactly four tabs')
   assert.deepEqual(
     Array.from(t.TABS).map((tab) => tab.id),
-    ['overview', 'accounts', 'models', 'capabilities', 'cloud', 'diagnostics'],
+    ['overview', 'models', 'cloud', 'diagnostics'],
   )
   for (const tab of t.TABS) {
     for (const locale of ['zh', 'en']) {
@@ -389,8 +390,8 @@ test('C13 all six tab labels come from COPY and exist in zh and en', () => {
     assert.ok(typeof t.COPY.zh[tab.key] === 'string' && typeof t.COPY.en[tab.key] === 'string')
   }
   const labels = Array.from(t.TABS, (tab) => t.COPY.en[tab.key])
-  assert.equal(new Set(labels).size, 6, 'tab labels are distinct')
-  assert.deepEqual(labels, ['Overview', 'Accounts', 'Models', 'Capabilities', 'Cloud', 'Diagnostics'])
+  assert.equal(new Set(labels).size, 4, 'tab labels are distinct')
+  assert.deepEqual(labels, ['Overview', 'Models', 'Cloud', 'Diagnostics'])
   // The rendered TabBar carries each label, not a hard-coded string.
   const bar = render(t.TabBar, {
     tabs: t.TABS.map((tab) => ({ id: tab.id, label: t.COPY.zh[tab.key] })),
@@ -399,31 +400,31 @@ test('C13 all six tab labels come from COPY and exist in zh and en', () => {
   })
   // The stub's createElement always wraps children in an array; flatten to the text.
   const texts = collect(bar, (node) => node.type === 'button').map((node) => [].concat(node.children).join(''))
-  assert.deepEqual(Array.from(texts), ['总览', '账号池', '模型', '能力', '云端账号', '诊断'])
+  assert.deepEqual(Array.from(texts), ['总览', '模型', '云端账号', '诊断'])
 })
 
-test('C14 OverviewTab draws no polyline when there is only one snapshot point', () => {
+test('C14 the cloud overview is five cards: vault, credits, today, health, model', () => {
   const { module } = loadBundle()
   const t = module.__test
-  const onePoint = {
-    snapshots: { points: [{ date: '2026-11-23', avail: 5000, total: 10000 }] },
+  const data = {
     usage: { items: [] },
-    summary: { wallet: { avail: 5000, total: 10000, remainingPct: 50, estimatedDaysLeft: 3, observedDays: 3 } },
+    cloudWallets: { accounts: [{ ok: true, avail: 6000, total: 10000 }, { ok: true, avail: 3000, total: 10000 }] },
+    summary: { cloud: { accounts: 2, usable: 2, active: 'openid-tail-E617' }, budget: { usedTokens: 12, remainingTokens: 88 } },
   }
-  const tree = render(t.OverviewTab, { text: textOfFor(t), data: onePoint })
-  const spark = findByMarker(tree, 'marvis-spark-empty')
-  assert.ok(spark, 'single point must render the empty state')
-  assert.equal(collect(tree, (node) => node.type === 'polyline').length, 0, 'no flat line faking a trend')
-  // It says "not enough data", never a fabricated trend.
-  assert.match(String(spark.children), /数据不足|暂无/)
-
-  // Two points is a trend again.
-  const two = render(t.OverviewTab, {
-    text: textOfFor(t),
-    data: { ...onePoint, snapshots: { points: [...onePoint.snapshots.points, { date: '2026-11-24', avail: 4000, total: 10000 }] } },
-  })
-  assert.ok(findByMarker(two, 'marvis-sparkline'))
-  assert.ok(collect(two, (node) => node.type === 'polyline').length >= 1)
+  const tree = render(t.OverviewTab, { text: textOfFor(t), data })
+  const ids = collect(tree, (node) => node.props && node.props['data-card'] !== undefined).map((node) => node.props['data-card'])
+  assert.deepEqual(Array.from(ids), ['cloud', 'credits', 'today', 'health', 'model'])
+  // The local gateway cards are gone: no balance / days / rate / account card any more.
+  for (const dead of ['balance', 'days', 'rate', 'account']) {
+    assert.equal(findByMarker(tree, 'marvis-card-' + dead), null, dead + ' card must not render')
+  }
+  // Credits card sums only the rows that answered.
+  const credits = findByMarker(tree, 'marvis-card-credits')
+  const creditsText = JSON.stringify(credits)
+  assert.match(creditsText, /9/, 'vault total is 9 of 10 thousand in some locale form')
+  const bar = findByMarker(tree, 'marvis-bar-credits')
+  assert.ok(bar, 'a credits bar renders when at least one wallet answered')
+  assert.equal(bar.props['data-value'], '45', 'the bar pools avail over total, not an average of rows')
 })
 
 test('C15 OverviewTab renders one bar per usage day (3 days -> 3 usable points)', () => {
@@ -469,7 +470,7 @@ test('C15 OverviewTab renders one bar per usage day (3 days -> 3 usable points)'
   assert.ok(findByMarker(single, 'marvis-trend-empty'))
 })
 
-test('C16 progress bar width follows remainingPct and colour follows the thresholds', () => {
+test('C16 the credits bar follows the pooled balance and the three colour tiers', () => {
   const { module } = loadBundle()
   const t = module.__test
   const fillOf = (tree, ui) => {
@@ -477,47 +478,49 @@ test('C16 progress bar width follows remainingPct and colour follows the thresho
     assert.ok(node, `${ui}-fill must render`)
     return node.props.style
   }
-  const dataFor = (wallet, budget) => ({ summary: { wallet, budget }, snapshots: { points: [] }, usage: { items: [] } })
+  // v1.15: the overview no longer draws the local wallet bar -- the bar is the vault total.
+  const dataFor = (rows, budget) => ({
+    summary: { budget, cloud: { accounts: rows.length, usable: rows.length, active: null } },
+    cloudWallets: { accounts: rows },
+    usage: { items: [] },
+  })
 
-  // Healthy: success colour, width == remainingPct.
-  const ok = render(t.OverviewTab, { text: textOfFor(t), data: dataFor({ avail: 8000, total: 10000, remainingPct: 80 }, {}) })
-  const okFill = fillOf(ok, 'marvis-bar-balance')
+  // Healthy: success colour, width == the summed remaining share.
+  const ok = render(t.OverviewTab, { text: textOfFor(t), data: dataFor([{ ok: true, avail: 8000, total: 10000 }], {}) })
+  const okFill = fillOf(ok, 'marvis-bar-credits')
   assert.equal(okFill.width, '80.0%')
   assert.match(okFill.background, /state-success-primary/)
 
   // Below 20%: warn colour.
-  const low = render(t.OverviewTab, { text: textOfFor(t), data: dataFor({ avail: 1500, total: 10000, remainingPct: 15 }, {}) })
-  const lowFill = fillOf(low, 'marvis-bar-balance')
+  const low = render(t.OverviewTab, { text: textOfFor(t), data: dataFor([{ ok: true, avail: 1500, total: 10000 }], {}) })
+  const lowFill = fillOf(low, 'marvis-bar-credits')
   assert.equal(lowFill.width, '15.0%')
   assert.match(lowFill.background, /state-warn-primary/)
   assert.doesNotMatch(lowFill.background, /state-success-primary/)
 
   // Under 5%: error colour, so the three tiers stay distinguishable.
-  const critical = render(t.OverviewTab, { text: textOfFor(t), data: dataFor({ avail: 300, total: 10000, remainingPct: 3 }, {}) })
-  const criticalFill = fillOf(critical, 'marvis-bar-balance')
+  const critical = render(t.OverviewTab, { text: textOfFor(t), data: dataFor([{ ok: true, avail: 300, total: 10000 }], {}) })
+  const criticalFill = fillOf(critical, 'marvis-bar-credits')
   assert.equal(criticalFill.width, '3.0%')
   assert.match(criticalFill.background, /state-error-primary/)
 
-  // Budget exhausted must NOT repaint the balance bar. The bar describes the token
-  // balance; an exhausted *daily budget* is a different fact, and painting an
-  // 80%-remaining bar error-red reads as "balance critical" (that was the v0.4 bug).
-  // The fact stays visible on the today card instead — asserted just below.
+  // A failed wallet read is skipped, not counted as an empty one: 8000/10000 stays 80%.
+  const partialRead = render(t.OverviewTab, { text: textOfFor(t), data: dataFor([{ ok: true, avail: 8000, total: 10000 }, { ok: false, avail: 0, total: 0 }], {}) })
+  assert.equal(fillOf(partialRead, 'marvis-bar-credits').width, '80.0%')
+
+  // An exhausted daily budget must not repaint the credits bar; the today card says it instead.
   const over = render(t.OverviewTab, {
     text: textOfFor(t),
-    data: dataFor({ avail: 8000, total: 10000, remainingPct: 80, observedDays: 3 }, { over: true, usedTokens: 200000, remainingTokens: 0 }),
+    data: dataFor([{ ok: true, avail: 8000, total: 10000 }], { over: true, usedTokens: 200000, remainingTokens: 0 }),
   })
-  const overFill = fillOf(over, 'marvis-bar-balance')
-  assert.equal(overFill.width, '80.0%')
-  assert.match(overFill.background, /state-success-primary/)
-  assert.doesNotMatch(overFill.background, /state-error-primary/)
+  assert.equal(fillOf(over, 'marvis-bar-credits').width, '80.0%')
   const overToday = findByMarker(over, 'marvis-card-today')
   assert.ok(overToday, 'today card still renders')
-  const overTodayText = JSON.stringify(overToday)
-  assert.match(overTodayText, /budgetOver|预算已用完|Budget/i, 'an exhausted budget stays visible on the today card')
+  assert.match(JSON.stringify(overToday), /budgetOver|预算已用完|Budget/i, 'an exhausted budget stays visible on the today card')
 
-  // Unknown percentage renders no bar at all (never a fabricated 0%).
-  const unknown = render(t.OverviewTab, { text: textOfFor(t), data: dataFor({ avail: 10, total: 0, remainingPct: null }, {}) })
-  assert.equal(findByMarker(unknown, 'marvis-bar-balance'), null)
+  // No wallet answered: no bar at all, never a fabricated 0%.
+  const none = render(t.OverviewTab, { text: textOfFor(t), data: dataFor([], {}) })
+  assert.equal(findByMarker(none, 'marvis-bar-credits'), null)
 })
 
 test('C17 AccountsTab result {ok:true}/{ok:false} render in different colours', () => {
@@ -555,9 +558,9 @@ test('C18 TabBar keyboard: ArrowRight/Left/Home/End move the selection', () => {
   const tabs = t.TABS.map((tab) => ({ id: tab.id, label: tab.key }))
   const tree = render(t.TabBar, { tabs, active: 'overview', onSelect: (id) => selected.push(id) })
   const buttons = collect(tree, (node) => node.type === 'button')
-  assert.equal(buttons.length, 6)
+  assert.equal(buttons.length, 4)
   // Roving tabIndex: exactly the active tab is in the tab order.
-  assert.deepEqual(Array.from(buttons, (b) => b.props.tabIndex), [0, -1, -1, -1, -1, -1])
+  assert.deepEqual(Array.from(buttons, (b) => b.props.tabIndex), [0, -1, -1, -1])
   for (const b of buttons) assert.equal(typeof b.props.onKeyDown, 'function', 'every tab handles keys')
   assert.equal(tree.props.role, 'tablist')
 
@@ -565,9 +568,9 @@ test('C18 TabBar keyboard: ArrowRight/Left/Home/End move the selection', () => {
 
   // ArrowRight from the first tab -> the second tab.
   buttons[0].props.onKeyDown(key('ArrowRight'))
-  assert.deepEqual(Array.from(selected), ['accounts'])
+  assert.deepEqual(Array.from(selected), ['models'])
   buttons[0].props.onKeyDown(key('ArrowLeft'))
-  assert.deepEqual(Array.from(selected), ['accounts', 'diagnostics'], 'ArrowLeft wraps around')
+  assert.deepEqual(Array.from(selected), ['models', 'diagnostics'], 'ArrowLeft wraps around')
   buttons[0].props.onKeyDown(key('End'))
   assert.deepEqual(selected.at(-1), 'diagnostics')
   buttons[0].props.onKeyDown(key('Home'))
@@ -579,8 +582,8 @@ test('C18 TabBar keyboard: ArrowRight/Left/Home/End move the selection', () => {
 
   // Middle tab: ArrowRight advances from wherever it is.
   const mid = render(t.TabBar, { tabs, active: 'models', onSelect: (id) => selected.push(id) })
-  collect(mid, (node) => node.type === 'button')[2].props.onKeyDown(key('ArrowRight'))
-  assert.equal(selected.at(-1), 'capabilities')
+  collect(mid, (node) => node.type === 'button')[1].props.onKeyDown(key('ArrowRight'))
+  assert.equal(selected.at(-1), 'cloud')
 })
 
 test('C19 the empty accounts state offers the CLI text and exactly two real affordances', () => {
@@ -701,7 +704,7 @@ test('C20 every rendered data-dsh-ui marker is non-empty and unique per screen',
     onSelect: () => {},
   })
   const tabs = collect(tabStrip, (node) => node.props && node.props.role === 'tab')
-  assert.equal(tabs.length, 6)
+  assert.equal(tabs.length, 4)
   for (const tab of tabs) assert.match(tab.props['data-dsh-ui'], /^marvis-tab-/)
 })
 
@@ -1378,7 +1381,7 @@ test('C43 the cloud account is one row of the shared block, not a composer mail 
     hasRefresh: true,
     active: true,
   }
-  const row = t.accountLine(account, text, false, { state: 'live', checkedAt: 1764000000, reason: '' }, {
+  const row = t.accountLine(account, text, false, { state: 'live', checkedAt: 1764000000, reason: '' }, undefined, {
     onSelect: () => calls.push('select'),
     onRelogin: () => calls.push('relogin'),
     onRename: () => calls.push('rename'),
@@ -1397,10 +1400,11 @@ test('C43 the cloud account is one row of the shared block, not a composer mail 
   const cells = row.children
   assert.equal(cells.length, 4, 'four cells: who, expiry, state, actions')
   assert.equal(cells[0].props.className, 'dcm-pool-who')
-  assert.equal(cells[1].props.className, 'dcm-pool-credits dcm-cloud-expiry')
+  assert.equal(cells[1].props.className, 'dcm-pool-credits dcm-pool-credit-cell', 'credits and expiry share one cell')
   assert.equal(cells[2].props.className, 'dcm-pool-state')
   assert.equal(cells[3].props.className, 'dcm-pool-ops')
-  assert.equal(findByMarker(row, 'marvis-cloud-expiry-E617').type, 'div', 'the expiry date is its own cell')
+  assert.equal(findByMarker(row, 'marvis-cloud-expiry-E617').type, 'span', 'the expiry date keeps its marker inside the cell')
+  assert.equal(findByMarker(row, 'marvis-cloud-credit-E617').type, 'span', 'and the credits line has one too')
 
   const pick = findByMarker(row, 'marvis-cloud-pick-E617')
   assert.equal(pick.props.disabled, true, 'the active account cannot be re-selected')
@@ -1416,7 +1420,7 @@ test('C43 the cloud account is one row of the shared block, not a composer mail 
   assert.equal(calls.at(-1), 'remove')
 
   // An inactive row is selectable and offers re-login only when the refresh token is gone.
-  const dead = t.accountLine({ ...account, active: false, hasRefresh: false, expired: true }, text, false, undefined, {
+  const dead = t.accountLine({ ...account, active: false, hasRefresh: false, expired: true }, text, false, undefined, undefined, {
     onSelect: () => calls.push('select2'),
     onRelogin: () => calls.push('relogin2'),
     onRename: () => {},
@@ -1744,8 +1748,8 @@ test('C52 readAll names the reads that failed instead of blanking them silently'
   }
 
   const data = await t.readAll()
-  assert.equal(requested.length, 8, 'every dashboard read is attempted, in parallel')
-  for (const key of ['summary', 'snapshots', 'usage', 'models', 'capabilities', 'diagnostics', 'activity', 'pool']) {
+  assert.equal(requested.length, 9, 'every dashboard read is attempted, in parallel')
+  for (const key of ['summary', 'snapshots', 'usage', 'models', 'capabilities', 'diagnostics', 'activity', 'cloudAccounts', 'cloudWallets']) {
     assert.ok(Object.prototype.hasOwnProperty.call(data, key), 'the payload keeps its ' + key + ' key')
   }
   assert.equal(data.models, null, 'a failed read is null, not a fabricated object')
@@ -2155,6 +2159,115 @@ test('C57 a log row is a line, not a card: the stylesheet keeps its density rule
   }
 })
 
+test('C63 the console names the half it runs on, and the model card reads the cloud catalogue', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  const text = textOfFor(t)
+  t.resetSelection()
+
+  // --- 1. The cloud catalogue gives the card a name, never a bare id. -------------------
+  // A catalogued default is resolved through its display name: "main-auto" is an id, and an
+  // id on a card tells a user nothing about what they will be talking to.
+  assert.equal(
+    t.cloudDefaultModel({
+      defaultModel: 'main-auto',
+      models: [
+        { id: 'other', name: 'Other' },
+        { id: 'main-auto', name: 'Marvis 省心组合', default: true },
+      ],
+    }),
+    'Marvis 省心组合',
+  )
+  // No usable default id -> fall back to whichever row is flagged default.
+  assert.equal(
+    t.cloudDefaultModel({ models: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B', default: true }] }),
+    'B',
+  )
+  // A default id with no matching row must NOT leak the raw id as if it were a model name.
+  assert.equal(t.cloudDefaultModel({ defaultModel: 'missing', models: [{ id: 'a', name: 'A' }] }), null)
+  // Missing catalogue, wrong shapes, empty list: all null, and nothing throws.
+  assert.equal(t.cloudDefaultModel(undefined), null)
+  assert.equal(t.cloudDefaultModel(null), null)
+  assert.equal(t.cloudDefaultModel({}), null)
+  assert.equal(t.cloudDefaultModel({ defaultModel: 42, models: 'nope' }), null)
+  assert.equal(t.cloudDefaultModel({ defaultModel: 'x', models: [{ id: 'x' }] }), null)
+
+  // The overview card uses that fallback, marked as coming from the default rather than
+  // pretending the composer had a selection.
+  const catalogue = {
+    defaultModel: 'main-auto',
+    models: [{ id: 'main-auto', name: 'Marvis 省心组合', default: true }],
+  }
+  const data = {
+    summary: { selection: { provider: null, model: null, reasoningEffort: null, source: 'unknown' }, wallet: null },
+    snapshots: { points: [] },
+    usage: { items: [] },
+    models: { cloud: catalogue },
+  }
+  const card = findByMarker(render(t.OverviewTab, { text, data }), 'marvis-card-model')
+  assert.ok(card)
+  assert.match(JSON.stringify(card), /Marvis 省心组合/)
+  assert.doesNotMatch(JSON.stringify(card), /main-auto/, 'the id is not a model name')
+
+  // A catalogue with no answer leaves the card unknown instead of inventing one.
+  const blank = findByMarker(
+    render(t.OverviewTab, { text, data: { ...data, models: { cloud: {} } } }),
+    'marvis-card-model',
+  )
+  assert.match(JSON.stringify(blank), /—/)
+
+  // --- 2. The status line speaks about the half that exists. ----------------------------
+  const cloudLine = { mode: 'cloud', connection: { state: 'unreachable' }, cloud: { usable: 4 } }
+  assert.equal(t.connectionText(cloudLine, text), t.formatText(text.cloudOnlyOk, { n: 4 }))
+  assert.match(t.connectionText(cloudLine, text), /云端/)
+  // A cloud install with an empty vault must say so rather than report a missing gateway.
+  assert.equal(
+    t.connectionText({ mode: 'cloud', connection: { state: 'unreachable' }, cloud: { usable: 0 } }, text),
+    text.cloudOnlyNone,
+  )
+  // And a gateway install keeps the old sentence -- the switch is a display choice, not a rewrite.
+  assert.equal(
+    t.connectionText({ mode: 'gateway', connection: { state: 'unreachable' }, cloud: { usable: 2 } }, text),
+    t.formatText(text.cloudFallback, { n: 2 }),
+  )
+
+  // --- 3. The diagnostics tab drops the rows that describe a probe nothing performs. ----
+  const diagData = {
+    summary: { mode: 'cloud', cloud: { accounts: 6, usable: 4, active: 'openid-ABCDORIs' }, connection: { state: 'unreachable' } },
+    diagnostics: {
+      report: {
+        gateway: { host: '127.0.0.1', port: 10123, reachable: false, agentReady: false, authSource: 'file', maskedToken: 'abcd****(8)' },
+        version: '1.15.1',
+        stateDir: 'C:/tmp/marvis',
+        models: [{ id: 'm1' }],
+        limiter: { enabled: true, minIntervalMs: 250, maxConcurrent: 2 },
+        budget: { enabled: true, dailyTokens: 1000 },
+        errors: [],
+      },
+      generatedAt: '2026-11-29T10:00:00.000Z',
+      checks: [{ id: 'cloud.vault', level: 'ok', label: '云端金库', labelEn: 'Cloud vault', detail: '6 个账号' }],
+      summary: { ok: 1, warn: 0, fail: 0 },
+    },
+    models: { cloud: { models: [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }] } },
+  }
+  const diag = render(t.DiagnosticsTab, { text, data: diagData })
+  const diagJson = JSON.stringify(diag)
+  assert.ok(findByMarker(diag, 'marvis-diag-cloud-accounts'), 'the cloud pool size is reported')
+  assert.match(diagJson, /4 \/ 6/, 'usable / total, not a probe result')
+  assert.ok(findByMarker(diag, 'marvis-diag-cloud-active'), 'the active account is reported')
+  assert.match(diagJson, /ORIs/)
+  assert.equal(findByMarker(diag, 'marvis-diag-limiter'), null, 'no limiter rows for a probe that never runs')
+  // The model count comes from the catalogue the picker actually offers, not the tool probe.
+  assert.match(diagJson, /4/, 'four cloud models are catalogued')
+
+  // A gateway install still gets the local rows: the branch is a switch, not a deletion.
+  const gatewayDiag = render(t.DiagnosticsTab, {
+    text,
+    data: { ...diagData, summary: { connection: { state: 'ready' } }, models: undefined },
+  })
+  assert.ok(findByMarker(gatewayDiag, 'marvis-diag-limiter'), 'the limiter rows remain on a gateway install')
+  assert.equal(findByMarker(gatewayDiag, 'marvis-diag-cloud-accounts'), null)
+})
 function shouldShow(module) {
   return module.__test.shouldShowPill()
 }

@@ -22,7 +22,9 @@
 ### C-R01 路由前缀、数量与顺序 [FROZEN]
 
 - 前缀：`/marvis`（`lib/web-routes.js:60`）。
-- **18 条 exact 路由 + 1 条 prefix `/marvis` 404 兜底**（`lib/web-routes.js:63-80`、`:540`）。
+- **30 条 exact 路由 + 1 条 prefix `/marvis` 404 兜底**（`lib/web-routes.js:63-80`、`:540`）。
+  v0.4–v1.14 期间这张表分批长到 29 条；v1.15 追加第 30 条 `GET /marvis/cloud-wallets`
+  （逐账号积分，见 C-G14）。
 - 顺序是契约的一部分：`ROUTE_PATHS` 数组顺序被 `ACTION_INDEX`、测试与 `/routes` 输出依赖，**不得在中间插入**；新增只能追加（`lib/web-routes.js:55-58`）。
 - 所有 exact 路由均要求 loopback；prefix 兜底同样只对 loopback 返回 JSON 404（`lib/web-routes.js:422-433`、`:535-543`）。
 
@@ -116,6 +118,7 @@
 | `provider` | object | `{id:'marvis', displayName:'Marvis', defaultModel:'default', defaultModelName:'Marvis 默认'}` |
 | `budget` | object | 见 C-G01b |
 | `accounts` | array | 见 C-G01c；掩码后的账号池视图 |
+| `mode` | `'cloud'` \| `'gateway'` | 控制台当前只显示哪一半（v1.15.1 新增）。由 `cloudOnly(config, env)` 判定，**不是**对 gateway 可达性的观察：把 `cloudOnly` 设为 false 时恒为 `'gateway'`。客户端据此决定状态行与诊断页措辞 |
 | `cloud` | object | `{accounts:number, usable:number, active:string\|null}`；云端金库计数，**永不含 token**（v1.13 新增，见 C-G01f） |
 | `account` | object | 本机登录态，见 C-G01d |
 | `limiter` | object | 见 C-G01e |
@@ -351,6 +354,16 @@
 - 顺序与 C-R01 的 `ROUTE_PATHS` 完全一致；`methods` 是数组，如 `['GET']`/`['POST']`。
 
 ---
+
+### C-G14 GET /marvis/cloud-wallets [v1.15, FROZEN]
+
+- 返回 `{ok:true, accounts:[...], checkedAt:number}`；每个账号是
+  `{openid, tail, ok, total, used, avail, frozen, percent, status, reason}`。
+- `openid` 是 vault 里的真实值（客户端用它做行 key，与 `/marvis/cloud-accounts` 一致），
+  **但 token / refreshToken / cookie 一个都不出现**。
+- `ok:false` 的行表示这个账号的钱包没读到（网络、过期、端点拒绝），
+  `reason` 是给用户看的一句话；`total`/`used`/`avail` 这时为 0，`percent` 为 null。
+- 进程级 60 秒缓存；`resetWalletCache()` 只给测试用，不对外暴露。
 
 ## 3. POST action 契约
 

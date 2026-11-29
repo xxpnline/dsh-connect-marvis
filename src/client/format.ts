@@ -141,6 +141,14 @@ export function errorIsStale(at: unknown, now: unknown): boolean {
   return reference - stamp > STALE_ERROR_MS
 }
 export function connectionText(summary: unknown, text: TextLike): string | undefined {
+  // v1.15.1: cloud-only installs have no registered gateway provider, so every gateway verdict
+  // -- ready, no-token, unreachable -- describes a probe of something this profile never calls.
+  // The only question that has an answer there is how many cloud logins can serve a request.
+  if (isRecord(summary) && summary.mode === 'cloud') {
+    const usable = cloudUsable(summary)
+    if (usable > 0) return formatText(text.cloudOnlyOk, { n: usable })
+    return text.cloudOnlyNone
+  }
   const state = isRecord(summary) && isRecord(summary.connection) ? summary.connection.state : 'unknown'
   if (state === 'ready') return text.ready
   if (state === 'no-token') return text.noToken

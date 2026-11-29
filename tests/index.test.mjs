@@ -53,8 +53,9 @@ function makeCtx({ withEffect = true } = {}) {
 test('U57 apply releases all six registrations through ctx.effect', () => {
   // Three registrations for the gateway provider plus three for the cloud provider
   // (PLAN-CLOUD-V2 §1: the cloud path is a second provider, not a fallback inside the first).
+  // v1.15: the default is cloud-only, so a test that wants both providers asks for gateway mode.
   const { ctx, disposed, disposers, registered } = makeCtx()
-  apply(ctx, {})
+  apply(ctx, { cloudOnly: false })
   assert.equal(registered.length, 6)
   assert.deepEqual(disposed, [], 'nothing disposed while the plugin is active')
   assert.equal(typeof ctx.effect, 'function')
@@ -72,7 +73,7 @@ test('U57 apply releases all six registrations through ctx.effect', () => {
 
 test('U58 apply falls back to ctx.on("dispose") when ctx.effect is unavailable', () => {
   const { ctx, disposed, events } = makeCtx({ withEffect: false })
-  apply(ctx, {})
+  apply(ctx, { cloudOnly: false })
   assert.equal(events.length, 1)
   assert.equal(events[0].event, 'dispose')
   events[0].cb()
@@ -86,8 +87,31 @@ test('U59 a failing later registration releases the earlier ones and rethrows', 
   ctx.llm.registerModelDiscovery = () => {
     throw new Error('boom')
   }
-  assert.throws(() => apply(ctx, {}), /boom/)
+  // Gateway mode, so the throwing discovery call is the gateway's own registration.
+  assert.throws(() => apply(ctx, { cloudOnly: false }), /boom/)
   assert.deepEqual(disposed.sort(), ['adapter', 'providers'])
+})
+
+test('U57b the default is cloud-only: one provider, three registrations', () => {
+  // What a fresh install actually gets in v1.15 -- the gateway provider is not registered,
+  // so the model picker never offers an entry whose calls cannot succeed.
+  const { ctx, registered } = makeCtx()
+  apply(ctx, {})
+  assert.equal(registered.length, 3)
+  assert.deepEqual(
+    registered.map((entry) => entry.kind),
+    ['adapter', 'providers', 'discovery'],
+  )
+  assert.deepEqual(registered[0].providers, ['marvis-cloud'])
+  assert.equal(registered[2].ns, 'marvis-cloud')
+
+  // And the flag brings the pair back.
+  const gateway = makeCtx()
+  apply(gateway.ctx, { cloudOnly: false })
+  assert.deepEqual(
+    gateway.registered.filter((entry) => entry.kind === 'adapter').map((entry) => entry.providers),
+    [['marvis'], ['marvis-cloud']],
+  )
 })
 
 test('U65 plugin metadata stays stable', () => {
@@ -100,11 +124,11 @@ test('U60 the documented cloudEnabled config switch actually disables the cloud 
   // reaches the normalised object. Reading the switch from `config` therefore made
   // `cloudEnabled: false` a no-op and left only the env var working — the docs promised both.
   const on = makeCtx()
-  apply(on.ctx, {})
+  apply(on.ctx, { cloudOnly: false })
   assert.equal(on.registered.length, 6, 'cloud provider registers by default')
 
   const off = makeCtx()
-  apply(off.ctx, { cloudEnabled: false })
+  apply(off.ctx, { cloudOnly: false, cloudEnabled: false })
   assert.equal(off.registered.length, 3, 'only the gateway provider registers when switched off')
   assert.deepEqual(
     off.registered.map((entry) => entry.kind),
@@ -117,7 +141,7 @@ test('U60 the documented cloudEnabled config switch actually disables the cloud 
   const saved = process.env.MARVIS_CLOUD_ENABLED
   process.env.MARVIS_CLOUD_ENABLED = '0'
   try {
-    apply(envOff.ctx, {})
+    apply(envOff.ctx, { cloudOnly: false })
   } finally {
     if (saved === undefined) delete process.env.MARVIS_CLOUD_ENABLED
     else process.env.MARVIS_CLOUD_ENABLED = saved
@@ -127,7 +151,7 @@ test('U60 the documented cloudEnabled config switch actually disables the cloud 
   const explicitWins = makeCtx()
   process.env.MARVIS_CLOUD_ENABLED = '0'
   try {
-    apply(explicitWins.ctx, { cloudEnabled: true })
+    apply(explicitWins.ctx, { cloudOnly: false, cloudEnabled: true })
   } finally {
     if (saved === undefined) delete process.env.MARVIS_CLOUD_ENABLED
     else process.env.MARVIS_CLOUD_ENABLED = saved

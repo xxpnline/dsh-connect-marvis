@@ -80,12 +80,12 @@ function makeDeps(overrides = {}) {
   }
 }
 
-test('T01 exact routes exported under /marvis (11 reads + 18 actions)', async () => {
+test('T01 exact routes exported under /marvis (12 reads + 18 actions)', async () => {
   const mod = await import('../.v2-test/targets/web-routes.js')
   assert.deepEqual(Object.keys(mod).sort(), ['ROUTE_PATHS', 'WEB_ROUTE_PREFIX', 'createWebRoutes', 'registerWebRoutes', 'resetSummaryInflight'])
   assert.equal(WEB_ROUTE_PREFIX, '/marvis')
   const routes = createWebRoutes({ config: makeConfig(tempDir()), deps: makeDeps() })
-  assert.equal(routes.length, 30)
+  assert.equal(routes.length, 31)
   assert.deepEqual(routes.map((route) => [route.kind, route.path]), [
     ['exact', '/marvis/summary'],
     ['exact', '/marvis/snapshots'],
@@ -116,6 +116,7 @@ test('T01 exact routes exported under /marvis (11 reads + 18 actions)', async ()
     ['exact', '/marvis/cloud-qr-start'],
     ['exact', '/marvis/cloud-qr-poll'],
     ['exact', '/marvis/cloud-qr-cancel'],
+    ['exact', '/marvis/cloud-wallets'],
     ['prefix', '/marvis'],
   ])
 })
@@ -148,6 +149,27 @@ test('T02 summary happy path (ready, live wallet, limiter, accounts)', async () 
   assert.equal(json.limiter.nextAllowedAt, null)
   assert.deepEqual(json.accounts, [])
   assert.deepEqual(json.warnings, [])
+  // v1.15.1: the console says which half it is, so the client does not have to guess from
+  // a probe. Nothing sets cloudOnly here, and the default is the cloud console.
+  assert.equal(json.mode, 'cloud')
+})
+
+test('T02c an explicit cloudOnly:false reports gateway mode, and the mode never leaks a token', async () => {
+  const dir = tempDir()
+  const on = createWebRoutes({
+    config: { ...makeConfig(dir), cloudOnly: false },
+    deps: makeDeps(),
+    locale: 'en',
+  })
+  const { status, json } = await call(on, 0, '/marvis/summary')
+  assert.equal(status, 200)
+  assert.equal(json.mode, 'gateway')
+
+  const off = createWebRoutes({ config: makeConfig(dir), deps: makeDeps(), locale: 'en' })
+  const second = await call(off, 0, '/marvis/summary')
+  assert.equal(second.json.mode, 'cloud')
+  // The field is a two-word label, not a place credential material could ride along.
+  assert.match(second.json.mode, /^(cloud|gateway)$/)
 })
 
 test('T03 no token -> 200 with wallet:null and connection no-token', async () => {
@@ -355,13 +377,13 @@ test('T13 duplicate registration throws, first disposer removes all routes', asy
   }
   const options = { config: makeConfig(tempDir()), deps: makeDeps() }
   const dispose = registerWebRoutes({ webServer: server }, options)
-  assert.equal(server.routes.size, 30)
+  assert.equal(server.routes.size, 31)
   assert.throws(() => registerWebRoutes({ webServer: server }, options), /duplicate route/)
-  assert.equal(server.routes.size, 30)
+  assert.equal(server.routes.size, 31)
   dispose()
   assert.equal(server.routes.size, 0)
   const second = registerWebRoutes({ webServer: server }, options)
-  assert.equal(server.routes.size, 30)
+  assert.equal(server.routes.size, 31)
   second()
 })
 

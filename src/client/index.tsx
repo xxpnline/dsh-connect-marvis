@@ -11,7 +11,7 @@ import { UsageTrend, ProgressBar, Sparkline, trendTicks } from './charts.js'
 import { TABS, SettingsPage, connectionState } from './shell.js'
 import { Pill, PillPanel, ModelLabel, SectionIcon, neighbourOrder, pillText, pillTitle } from './capsule.js'
 import { ComposerDock, ModelMenuAccounts, MailboxPanel, MailboxBody, readAccounts, readHealth, healthLine, badgeText, dateText, clockText, useCloudVault } from './composer.js'
-import { OverviewTab, healthView } from './panels/overview.js'
+import { OverviewTab, cloudDefaultModel, healthView, walletTotal } from './panels/overview.js'
 import { AccountsTab } from './panels/accounts.js'
 import { AccountTable, AddAccountForm, addAccountPayload, draftReady, DEFAULT_GATEWAY_PORT } from './panels/accounts-parts.js'
 import { ActivityRows, ActivitySection, activityKindCounts, activityNextOffset, activityQuery, downloadActivity } from './panels/activity.js'
@@ -19,7 +19,7 @@ import { ModelsTab } from './panels/models.js'
 import { CapabilitiesTab } from './panels/capabilities.js'
 import { policySwitchRow } from './panels/policy-row.js'
 import { DiagnosticsTab } from './panels/diagnostics.js'
-import { accountLine } from './panels/cloud-parts.js'
+import { accountLine, readCredits, creditText } from './panels/cloud-parts.js'
 import { mergeDraft, dirtyKeys, toggleDraftField } from './draft.js'
 
 export const inject = ['slots']
@@ -148,4 +148,8 @@ export const __test = {
   ActivitySection, activityKindCounts, activityNextOffset, activityQuery,
   // v1.10 seams: the copyable report, the exported log, and the axis tick policy.
   diagnosticsText, downloadActivity, trendTicks,
+  // v1.15 seams: the pooled credit math and the per-row credit projection.
+  walletTotal, readCredits, creditText,
+  // v1.15.1 seam: the cloud catalogue's default model, which the overview card falls back to.
+  cloudDefaultModel,
 }

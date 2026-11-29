@@ -73,25 +73,15 @@ export function ModelsTab(props: ModelsTabProps): React.ReactElement {
   }
   var cloud = payload.cloud
   var cloudModels = cloud && Array.isArray(cloud.models) ? cloud.models : []
+  // v1.15: the local gateway provider is no longer registered (see cloudOnly in
+  // src/cloud-config.ts), so its model list would describe something the picker cannot offer.
   return React.createElement(
     'div',
     { 'data-dsh-ui': 'marvis-models' },
-    React.createElement(
-      Section,
-      { ui: 'marvis-models-local', title: text.modelsLocalTitle },
-      React.createElement(
-        'div',
-        { className: 'dcm-models', 'data-dsh-ui': 'marvis-model-list' },
-        payload.models.map(function (model) {
-          return modelRow(model, text, 'marvis-model-')
-        }),
-      ),
-      React.createElement('p', { className: 'dcm-muted' }, text.contextNote),
-    ),
     cloudModels.length
       ? React.createElement(
         Section,
-        { ui: 'marvis-models-cloud', title: text.modelsCloudTitle },
+        { ui: 'marvis-models-cloud', title: text.modelsCloudTitle2 || text.modelsCloudTitle },
         React.createElement('p', { className: 'dcm-muted' }, text.modelsCloudHint),
         React.createElement(
           'div',

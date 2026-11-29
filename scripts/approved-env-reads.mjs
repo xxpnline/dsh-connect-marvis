@@ -45,6 +45,10 @@ export const APPROVED_ENV_READS = Object.freeze([
   { name: 'MARVIS_CDP_PORT', why: 'the port the desktop app exposes for CDP when enabled by hand' },
   { name: 'MARVIS_LOCALE', why: 'selects the message catalogue; never changes behaviour' },
   { name: 'MARVIS_CLOUD_ENABLED', why: 'turns the second provider on for a profile' },
+  {
+    name: 'MARVIS_CLOUD_ONLY',
+    why: 'v1.15: keeps a profile on the cloud-only console (the default); setting it to 0 brings the local gateway UI back — read once at src/cloud-config.ts:68',
+  },
   { name: 'MARVIS_REFRESH_ACCESS_KEY', why: 'overrides the upstream protocol signing constant if it rotates' },
   {
     name: 'MARVIS_ACCESS_KEY',

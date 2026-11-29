@@ -924,3 +924,176 @@ v1.12 把这四件事照搬了过来。
 - `node scripts/release-check.mjs` → `PASS manifest-files entries=6`、`PASS locale-parity keys=257`、`RELEASE_OK 9`。
 - 装到桌面后刷新设置：插件列表里 Marvis 一行出现蓝渐变 `M`；点开详情页卡片也是同一张图。
 - 缩到行内尺寸（约 20px）时 `M` 仍可辨；亮/暗两个主题下都不糊。
+
+## §25 v1.15：只剩云端，账号页看得见"现在用谁、还剩多少"
+
+这一版把面板从「六个 tab 的混合体」改成「四个 tab 的云端正脸」。用户的三句话：
+
+> 1加个模型，并在云端账户那边显示当前在用哪个账号，每个账号还有多少积分。2接受。3行
+
+第 2 条是接受上一轮提的方案，第 3 条说的是布局要「行」而不是表。所以这一版不是加功能，
+是**把产品面收窄到它真正在做的事上**：这个插件的存在理由是「不用装 Marvis 客户端也能用云端账号」，
+本机 gateway 那一半在默认安装里从来没有被用过。
+
+### 为什么敢删 tab
+
+判断依据是「有没有人可能用得着」，而不是「代码还能不能跑」：
+
+- **账号池**：它管的是本机 gateway 的 token 缓存。`cloudOnly` 下 gateway provider 根本不注册，
+  这些账号永远不会被用到。删。
+- **能力**：它列的是本机 gateway 的 31 个 action。同理。删。
+- **代码全留着**：`AccountsTab`、`CapabilitiesTab`、`src/adapter.ts`、`src/pool.ts` 一个文件没删。
+  `cloudOnly:false`（config 或 `MARVIS_CLOUD_ONLY=0`）就整套回来，包括那三个 tab。
+  删的是**入口**，不是能力——一个装了用不上的 tab 比没有这个 tab 更糟，因为它承诺了一件做不到的事。
+
+### 五个卡片，只有两处是新东西
+
+| # | id | 主数字 | 变了什么 |
+| --- | --- | --- | --- |
+| 1 | `cloud` | `可用 / 总数` | 新。hint 说当前用哪个尾号 |
+| 2 | `credits` | 合计剩余积分 | 新。进度条 `marvis-bar-credits`，hint 报「总额 · 读到 N/M 个」 |
+| 3 | `today` | 今日已用 | 不变（本地日闸，不是 Marvis 额度） |
+| 4 | `health` | 体检结论 | 不变 |
+| 5 | `model` | 当前模型 | 不变 |
+
+`walletTotal()` 的取舍：**只累加 `ok === true` 的行**。一个读失败的钱包若按 0 计，总数会变小
+而百分比看起来还正常——那是最坏的一种错，因为它静默地把"没读到"说成"用掉了"。所以分母只算
+真正回答了的账号，hint 里明写 `answered / total`；一个都没读到时 `percent` 是 null，
+进度条整个不画（`ProgressBar` 对 null 不出条）。
+
+被删的四张卡：`balance`（本机钱包）、`days`（预估可用天数）、`rate`（限流）、`account`（本机登录账号）。
+它们的数字在云端模式下永远是空的或 `—`，摆在那里只会让人以为插件坏了。每日额度快照折线也删了，
+理由一样：`/snapshots` 读的是本机 gateway 的 `snapshots.json`。
+
+### 账号行：第二格从一格变两行
+
+```
+[●] 昵称 / openid 尾号          12,345 / 50,000        [在线]  [当前]      [重新登录] [改名] [删除]
+                                2026-12-27 到期
+```
+
+- 第一格还是那个可以点的圆点 + 名字（`marvis-cloud-pick-<key>`），点一下切号。
+- 第二格 `dcm-pool-credit-cell` 是 **flex column、右对齐、gap 2px**：上面 `marvis-cloud-credit-<key>`
+  是「剩余 / 总额」，下面 `marvis-cloud-expiry-<key>` 是到期日期。原来这里只有日期，加一格
+  不需要动栅格——`dcm-pool-row` 的三条轨道宽度不变。
+- 读数失败时上面那行是 `—`，不是 `0 / 0`。
+- 列表上方一行 `marvis-cloud-now`：「当前使用 <尾号>」；一个都没选中时说「还没有选中账号」。
+  这行用 `display:flex; align-items:baseline; gap:6px`——**不写 flex 就会像 v1.9 那次
+  活动行一样挤成一串**，C57 的通用规则（设了 gap 必须有 flex 容器）会抓。
+
+### 活动记录搬到云端页
+
+账号操作本来就在云端页发生，活动记录跟着过来比留在「账号池」合理。复用的是 `ActivitySection`
+（v1.9 写的，带种类筛选、翻页、导出），一行没改。
+
+### 诊断：两条路径、一张表
+
+`buildChecks()` 现在按 `cloudOnly` 分叉，但**共享的三项只有一份实现**（`sharedChecks()`）：
+
+| 来源 | 云端模式 | 本机模式 |
+| --- | --- | --- |
+| 云端（`cloud-checks.ts`） | `cloud.vault` `cloud.usable` `cloud.renewal` `cloud.credits` `cloud.active` | — |
+| 共享 | `budget.over` `state.dir` `models.count` | 同左 |
+| 本机 | — | `gateway.reachable` `gateway.agentReady` `auth.source` `wallet.fresh` `limiter.consecutiveRateLimits` `snapshots.age` `accounts.empty` |
+
+`cloudVerdicts(facts)` 的第一行是 `const cloud = facts ?? null`：`BuildFacts` 缺席等同于读失败，
+绝不等于"金库看起来没问题"。手写 facts 的测试最容易漏这个字段，漏了就会得到一句假的"一切正常"。
+
+### 测试怎么钉住"只留云端"
+
+- `T08b`：`cloudOnly:true` 时 id 集合**严格等于**那 8 项，且一个 `gateway.*` 都没有。
+- `U57b`：默认 `apply(ctx, {})` 只注册 **3** 处，provider 是 `marvis-cloud`；`cloudOnly:false` 时
+  adapter 的 providers 是两个。
+- **坑**：`normalizeConfig` 是 21+ 字段白名单，**不透传 `cloudOnly`**。所以测试里
+  `makeContext` 必须在 `normalizeConfig` 之后手动盖章，否则 `cloudOnly()` 永远落到 env 分支
+  （测试 env 是 `{}`）→ 默认 true → T08/T12 会莫名其妙找不到 gateway 检查项。
+
+### 接口与数字
+
+- 路由 29 → **30**（`GET /marvis/cloud-wallets`），写动作仍 18 个。
+- 运行时模块 47 → **49**（`cloud-wallet`、`cloud-checks`），导出面 46/332 → **48/341**。
+- 文案 256 → **261** 键（`cloudNowUsing` `cloudNowNone` `cloudCredits` `cloudUsableLabel` `modelsCloudTitle2`）。
+- 测试 1613 → **1595**（1594 pass / 0 fail / 1 skip），测试文件仍 67。
+- 存储格式没动：`cloud-accounts.json` 一个字段都没加；积分是每次读端点算出来的，不落盘。
+
+### 验收时要肉眼看的三处
+
+1. 账号行第二格是不是两行且右对齐（`dcm-pool-credit-cell` 忘了 `flex-direction:column` 就会变成
+   「12,345 / 50,0002026-12-27」挤成一行）。
+2. `当前使用 <尾号>` 那行有没有被 `dcm-caption` 的 margin 顶开。
+3. 一个账号都没选中时，`cloud` 卡的第一格是不是写 `0 / 6` 而不是 `—`（`usable` 为 0 但总数不为 0）。
+
+## §26 v1.15.1：三处测试看不见的真机缺陷
+
+三处都是"代码仍按旧世界写"——v1.15.0 的测试（1594 条全绿）一条都抓不到，只有截图能抓。
+
+### 1. tab 条换行
+
+`.dcm-tabs` 的 `grid-template-columns:repeat(3,minmax(0,1fr))` 是六 tab 时代写死的。四个 tab 里第
+四个掉到第二行，真机 `TAB_RECTS` 是 `[["总览",604,264,180],["模型",790,264,180],["云端账号",976,264,180],["诊断",604,307,180]]`
+——前三个 y=264，第四个 y=307。
+
+改成 `repeat(4,minmax(0,1fr))`。**没有用 `auto-fit`**：`grid-template-columns:repeat(auto-fit,minmax(0,1fr))`
+配零最小值会把所有 tab 塞进一行（零宽也能放下），要到第六七个才换行，等于把"加 tab 时忘记改列数"
+这件事推迟到某天莫名其妙挤成一坨。固定四轨的代价是加 tab 时必须改这一行——那正是应该被提醒的时刻。
+测试侧无人钉死 `repeat(3`；C57 的通用扫描器见 `display:` 就跳过整条规则，所以也不会误报。
+
+### 2. 模型卡恒 `—`
+
+卡片 `value` 只认 `summary.selection`（服务端从 URL 参数回显）或 composer 的实时选择。云端模式下
+两者都空，于是永远 `—`。**不是 v1.15 的回归**（v1.14 同样），但用户要"加个模型"，一个空卡片等于没加。
+
+新增纯函数 `cloudDefaultModel(catalogue)`（`src/client/panels/overview.tsx`）：
+
+- `catalogue.defaultModel` 是字符串 → 在 `models[]` 里按 `id === wanted` 找，返回它的 **`name`**；
+- 找不到 / 没有 defaultModel → 回退第一个 `default === true` 的行的 `name`；
+- 都没有 → `null`（卡片保持 `—`）。
+
+**绝不回退到 `id`**：`main-auto` 是发给模型的标识，不是给人看的名字。写这条测试时先按"id 兜底"
+实现，C63 立刻报 `'x' !== null` —— 一个没有 `name` 的行会把裸 id 顶到卡面上。修法是 `name` 为空
+直接 `continue`。
+
+数据源是 `data.models.cloud`（`GET /marvis/models` 的云端段，`defaultModel` 真机是 `main-auto`，
+对应 `Marvis 省心组合`）。**容忍 `cloud` 缺失**：C20 的 `rich` fixture 只有本机 `models` 段，
+C25 第一段的 `data` 连 `models` 键都没有，两者都必须继续渲染 `—`。回填出来的 selection 带
+`source: 'default'`，和 composer 的 `'client'` 区分开。
+
+### 3. 状态行与诊断页在说本机 gateway
+
+`connectionText()` 只会形容本机 gateway（`ready`/`no-token`/`unreachable`/`auth`/
+`agent-not-ready`）。云端模式下调用的探针本机根本不跑，所以"本机 gateway 未运行 · 云端 4 个账号可用"
+里前半句是噪音。诊断页更明显：限流段、gateway 地址、可达性、agent 就绪、凭据来源、掩码 token
+六行在描述一个插件从不调用的东西。
+
+**做法是让服务端报事实、客户端据此改口**，而不是客户端自己猜模式：
+
+- `src/web-routes-summary.ts` 的 `base` 加 `mode: cloudOnly(o.config, o.env) ? 'cloud' : 'gateway'`。
+  客户端没有第二个可信来源，猜出来的模式会在"config 与 env 打架"时与服务端不一致。
+- `connectionText()` 最前面加云端优先分支：`summary.mode === 'cloud'` 时，`usable > 0` 返回
+  `cloudOnlyOk`（「云端 {n} 个账号可用」），否则 `cloudOnlyNone`（「云端没有可用账号，去
+  「云端账号」页扫码或导入」）。**`cloudFallback` / `cloudFallbackAuth` 原文未动**——C61 拿它们
+  本身做期望值，改值会连带改语义。
+- `DiagnosticsTab` 按 `summary.mode === 'cloud'` 分叉：连接段改报 `marvis-diag-cloud-accounts`
+  （`usable / accounts`）与 `marvis-diag-cloud-active`（当前账号尾号，没选中时说"还没有选中账号"）；
+  限流段整段不画；模型数改取 `CLOUD_MODELS.length`（`data.models.cloud.models.length`），
+  不是 `report.models.length`——后者是本机 gateway 的工具列表，云端恒 1。
+  没有 `summary.cloud` 的旧 fixture（C38、C53 后段）继续走本机分支。
+
+### 顺便修掉的一个真缺陷
+
+`normalizeConfig` 是固定字段白名单，`cloudOnly` / `cloudEnabled` 这两个**显示开关**不在里面
+（这是故意的：它们不是 adapter 设置）。后果是 `src/web-routes.ts` 的 `context()` 归一化之后
+这两个键消失了，`cloudOnly(o.config, o.env)` 只能落到 env 分支——而 `src/index.ts` 的 `apply()`
+读的是合并后的**原始**输入，两处一直不同源。也就是说 README 承诺的"把 `cloudOnly` 设成 false
+就全回来"在路由层只有环境变量管用。
+
+修法：`context()` 归一化后把原始 `cloudOnly`/`cloudEnabled` 盖章回去（非 `undefined`/`null`
+才盖）。T02c 同时钉两种模式：显式 `cloudOnly: false` → `'gateway'`，默认 → `'cloud'`。
+
+### 接口与数字（v1.15.1）
+
+- 路由仍 30 条、写动作 18 个、运行时模块 49、导出面 **48 模块 × 341**（客户端导出不进批准表）。
+- 文案 261 → **263** 键（`cloudOnlyOk` / `cloudOnlyNone`）。
+- 测试 1595 → **1629**（1628 pass / 0 fail / 1 skip），测试文件仍 69；地板两处 1626 → **1628**。
+- `/summary` 新增一个 `mode` 字段，其余字段一个没动。
+

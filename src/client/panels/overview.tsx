@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { Card } from '../ui.js'
-import { UsageTrend, ProgressBar, Sparkline } from '../charts.js'
-import { dash, formatBalance, formatDays, formatPercent, formatText } from '../format.js'
+import { UsageTrend, ProgressBar } from '../charts.js'
+import { formatBalance, formatText } from '../format.js'
 import { localeId } from '../locale.js'
 import { activeSelection, isMarvisProvider, liveSelection, modelCardHint } from '../selection.js'
 
@@ -13,40 +13,27 @@ interface Selection {
   reasoningEffort?: string | null
   source?: string
 }
-interface Wallet {
-  avail?: unknown
-  remainingPct?: unknown
-  stale?: unknown
-  estimatedDaysLeft?: unknown
-  observedDays?: unknown
-}
 interface Budget {
   usedTokens?: unknown
   remainingTokens?: unknown
   over?: unknown
 }
-interface SummaryAccount {
+interface CloudView {
+  accounts?: unknown
+  usable?: unknown
   active?: unknown
-  label?: string
+}
+interface Credits {
+  ok?: unknown
+  avail?: unknown
+  total?: unknown
+  used?: unknown
+  percent?: unknown
 }
 interface Summary {
-  wallet?: Wallet
   budget?: Budget
-  accounts?: SummaryAccount[]
-  limiter?: { active?: unknown; today429?: unknown }
-  account?: {
-    available?: unknown
-    loggedIn?: unknown
-    nickname?: string
-    loginType?: string
-    openidMasked?: string
-    reason?: string
-  }
+  cloud?: CloudView
   selection?: Selection
-}
-interface SnapshotPoint {
-  date?: unknown
-  avail?: unknown
 }
 interface HealthCheck {
   id?: string
@@ -55,10 +42,19 @@ interface HealthCheck {
   level?: string
   detail?: string
 }
+interface CloudCatalogue {
+  defaultModel?: unknown
+  models?: Array<{ id?: unknown; name?: unknown; default?: unknown }>
+}
 interface OverviewData {
   summary?: Summary
   usage?: unknown
-  snapshots?: { points?: SnapshotPoint[] }
+  cloudWallets?: { accounts?: Array<{ ok?: unknown; avail?: unknown; total?: unknown; percent?: unknown }> }
+  /**
+   * The `/marvis/models` payload. The summary only echoes what the URL asked for, so the
+   * model card needs the catalogue to say which model the cloud provider would answer with.
+   */
+  models?: { cloud?: CloudCatalogue }
   /** `/marvis/diagnostics` already answers "is anything wrong" — the overview just echoes it. */
   diagnostics?: { summary?: { ok?: number; warn?: number; fail?: number }; checks?: HealthCheck[] }
 }
@@ -95,16 +91,70 @@ export function healthView(checks: HealthCheck[] | undefined, summary: { ok?: nu
   return null
 }
 
-/** Overview: the six cards, exactly the numbers the capsule summarises. */
+/**
+ * Credits across the whole vault: the sum of what every account that answered still has, and
+ * the same sum over their totals. Rows whose wallet call failed are skipped rather than counted
+ * as zero -- a refused read is not an empty wallet.
+ */
+export function walletTotal(list: Array<{ ok?: unknown; avail?: unknown; total?: unknown }> | undefined): { avail: number; total: number; percent: number | null; answered: number } {
+  let avail = 0
+  let total = 0
+  let answered = 0
+  if (Array.isArray(list)) {
+    for (const row of list) {
+      if (!row || row.ok !== true) continue
+      const a = Number(row.avail)
+      const t = Number(row.total)
+      if (!Number.isFinite(a) || !Number.isFinite(t)) continue
+      avail += a
+      total += t
+      answered += 1
+    }
+  }
+  const percent = total > 0 ? Math.round(avail * 1000 / total) / 10 : null
+  return { avail: avail, total: total, percent: percent, answered: answered }
+}
+
+/**
+ * The model the cloud provider would answer with, read off the `/marvis/models` catalogue.
+ *
+ * The summary's `selection` only says what the URL pinned; an untouched profile has none, so
+ * the card used to read `—` on a console whose whole point is one provider. The provider does
+ * answer with a default, and the catalogue names it -- showing that name is a fact, not a guess.
+ * Returns null when the catalogue is missing or names no model we can find, so the card can
+ * fall back to `—` instead of inventing an id.
+ */
+export function cloudDefaultModel(catalogue: { defaultModel?: unknown; models?: Array<{ id?: unknown; name?: unknown; default?: unknown }> } | null | undefined): string | null {
+  if (!catalogue || typeof catalogue !== 'object') return null
+  const models = Array.isArray(catalogue.models) ? catalogue.models : []
+  const wanted = typeof catalogue.defaultModel === 'string' ? catalogue.defaultModel : ''
+  let fallback: string | null = null
+  for (const model of models) {
+    if (!model || typeof model !== 'object') continue
+    // Only a real display name counts. An id is what the picker sends, not what a user reads,
+    // and this card is read by a person -- falling back to the id would put "main-auto" on it.
+    const name = typeof model.name === 'string' && model.name ? model.name : ''
+    if (!name) continue
+    if (wanted && model.id === wanted) return name
+    if (!fallback && model.default === true) fallback = name
+  }
+  return fallback
+}
+
+/**
+ * Overview: what the cloud vault is doing, in five cards.
+ *
+ * v1.15 dropped the local gateway's four cards (credit balance, days left, rate limit, account) --
+ * they described a provider this console no longer registers. What is left is what an operator
+ * actually acts on: how many accounts are usable, how many credits they hold together, today's
+ * token spend against the plugin's own daily budget, the health verdict, and the current model.
+ */
 export function OverviewTab(props: OverviewTabProps): React.ReactElement {
   var text = props.text as Text
   var data = props.data as OverviewData
   var summary = data.summary
-  var wallet = summary && summary.wallet ? summary.wallet : null
   var budget = summary && summary.budget ? summary.budget : null
-  var accounts = summary && summary.accounts ? summary.accounts : []
-  var limiter = summary && summary.limiter ? summary.limiter : null
-  var account = summary && summary.account ? summary.account : null
+  var cloud = summary && summary.cloud ? summary.cloud : null
   var selection = summary && summary.selection ? summary.selection : null
   // The console renders in the same bundle as the composer, so when the URL carried no
   // model the composer's own selection is the honest answer; only used for marvis rows.
@@ -113,11 +163,16 @@ export function OverviewTab(props: OverviewTabProps): React.ReactElement {
   var activeModelName = live ? live.model : null
   var activeEffort = live ? live.reasoningEffort : null
   if ((!selection || !selection.model) && isMarvisProvider(activeProviderId) && activeModelName) {
-    selection = { provider: 'marvis', model: activeModelName, reasoningEffort: activeEffort, source: 'client' }
+    selection = { provider: 'marvis-cloud', model: activeModelName, reasoningEffort: activeEffort, source: 'client' }
   }
-  var snapshots = data.snapshots && data.snapshots.points ? data.snapshots.points : []
-  var active: SummaryAccount | null = null
-  for (var index = 0; index < accounts.length; index += 1) if (accounts[index]!.active) active = accounts[index]!
+  // v1.15.1: nothing pinned anywhere -- show the model the provider would actually answer
+  // with, not a dash. Only a catalogue name is used, never a bare id, so the card cannot
+  // read "main-auto" at an operator who has never seen that string.
+  var defaultModel = cloudDefaultModel(data.models && data.models.cloud)
+  if ((!selection || !selection.model) && defaultModel) {
+    selection = { provider: 'marvis-cloud', model: defaultModel, reasoningEffort: null, source: 'default' }
+  }
+  var credits = walletTotal(data.cloudWallets && data.cloudWallets.accounts)
   var health = healthView(data.diagnostics && data.diagnostics.checks, data.diagnostics && data.diagnostics.summary)
   var healthValue: React.ReactNode = '—'
   if (health) {
@@ -139,6 +194,9 @@ export function OverviewTab(props: OverviewTabProps): React.ReactElement {
     } else if (health.fail === 0 && health.warn === 0) healthHint = text.healthCardOk
     else healthHint = formatText(text.healthCardHint, { warn: health.warn, fail: health.fail })
   }
+  var totalAccounts = cloud ? Number(cloud.accounts) || 0 : 0
+  var usableAccounts = cloud ? Number(cloud.usable) || 0 : 0
+  var currentTail = cloud && typeof cloud.active === 'string' && cloud.active ? String(cloud.active).slice(-4) : ''
   return React.createElement(
     'div',
     null,
@@ -146,33 +204,22 @@ export function OverviewTab(props: OverviewTabProps): React.ReactElement {
       'div',
       { className: 'dcm-grid' },
       React.createElement(Card, {
-        id: 'account',
-        title: text.accountTitle,
-        value:
-          account && account.available
-            ? account.loggedIn
-              ? account.nickname || text.identityNoNickname
-              : text.accountSignedOut
-            : text.accountUnknown,
-        hint:
-          account && account.available && account.loggedIn
-            ? text.identityType + ': ' + account.loginType + ' · ' + (account.openidMasked || '—')
-            : account && account.reason
-              ? text.accountReason + ': ' + account.reason
-              : text.noData,
+        id: 'cloud',
+        title: text.cloudTitle,
+        value: totalAccounts ? String(usableAccounts) + ' / ' + String(totalAccounts) : '—',
+        hint: totalAccounts
+          ? String(usableAccounts) + ' ' + (text.cloudUsableLabel || text.cloudAlive) + (currentTail ? ' · ' + (text.cloudNowUsing || '') + ' ' + currentTail : '')
+          : text.cloudEmptyHint || text.notConfigured,
       }),
       React.createElement(Card, {
-        id: 'balance',
-        title: text.balance,
-        value: wallet ? formatBalance(wallet.avail, localeId()) : '—',
-        bar: wallet
-          ? React.createElement(ProgressBar, {
-              ui: 'marvis-bar-balance',
-              value: wallet.remainingPct,
-            })
+        id: 'credits',
+        title: text.cloudCredits || text.balance,
+        value: credits.answered ? formatBalance(credits.avail, localeId()) : '—',
+        bar: credits.answered
+          ? React.createElement(ProgressBar, { ui: 'marvis-bar-credits', value: credits.percent })
           : null,
-        hint: wallet
-          ? formatPercent(wallet.remainingPct) + ' ' + text.percent + (wallet.stale ? ' · ' + text.stale : '')
+        hint: credits.answered
+          ? (text.cloudTotal || '') + ': ' + formatBalance(credits.total, localeId()) + ' · ' + String(credits.answered) + '/' + String(totalAccounts || credits.answered)
           : text.noData,
       }),
       React.createElement(Card, {
@@ -182,27 +229,6 @@ export function OverviewTab(props: OverviewTabProps): React.ReactElement {
         hint: budget
           ? text.budget + ': ' + formatBalance(budget.remainingTokens, localeId()) + (budget.over ? ' · ' + text.budgetOver : '')
           : text.noData,
-      }),
-      React.createElement(Card, {
-        id: 'days',
-        title: text.days,
-        value: wallet ? formatDays(wallet.estimatedDaysLeft, text as unknown as Parameters<typeof formatDays>[1]) : '—',
-        hint:
-          wallet && Number(wallet.observedDays) >= 2
-            ? formatText(text.observedDays, { n: wallet.observedDays })
-            : text.insufficient + (wallet ? ' (' + String(wallet.observedDays || 0) + '/' + 2 + ')' : ''),
-      }),
-      React.createElement(Card, {
-        id: 'accounts',
-        title: text.accounts,
-        value: accounts.length ? String(accounts.length) : '—',
-        hint: accounts.length ? text.accountsActive + ': ' + (dash(active ? active.label : text.accountsNone) as React.ReactNode) : text.notConfigured,
-      }),
-      React.createElement(Card, {
-        id: 'rate',
-        title: text.rateLimit,
-        value: limiter && limiter.active ? String(limiter.today429 || 0) : text.normal,
-        hint: limiter ? '429: ' + (dash(limiter.today429) as React.ReactNode) : text.noData,
       }),
       React.createElement(Card, {
         id: 'health',
@@ -222,7 +248,5 @@ export function OverviewTab(props: OverviewTabProps): React.ReactElement {
     ),
     React.createElement('h4', { className: 'dcm-section-title' }, text.usageTrend || text.snapshot),
     React.createElement(UsageTrend, { usage: data.usage, text: text }),
-    React.createElement('h4', { className: 'dcm-section-title' }, text.snapshot),
-    React.createElement(Sparkline, { points: snapshots, text: text }),
   )
 }

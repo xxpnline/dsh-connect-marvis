@@ -17,7 +17,7 @@ import {
 import { TabBar, LoadError, PanelBoundary, PartialLoad } from './ui.js'
 
 /** Number of parallel reads `readAll()` makes; only used for the "N of M" sentence. */
-const DATA_READ_COUNT = 8
+const DATA_READ_COUNT = 9
 import { OverviewTab } from './panels/overview.js'
 import { AccountsTab } from './panels/accounts.js'
 import { ModelsTab } from './panels/models.js'
@@ -75,11 +75,14 @@ interface ActionResponse {
   [key: string]: unknown
 }
 
+/**
+ * v1.15: four tabs, all cloud. The local gateway's accounts and capability panels still exist
+ * as modules (and still have their tests), but no tab reaches them -- a tab nobody can use is
+ * worse than a tab that is not there, and this console is the cloud one now.
+ */
 export const TABS = [
   { id: 'overview', key: 'tabOverview' },
-  { id: 'accounts', key: 'tabAccounts' },
   { id: 'models', key: 'tabModels' },
-  { id: 'capabilities', key: 'tabCapabilities' },
   { id: 'cloud', key: 'tabCloud' },
   { id: 'diagnostics', key: 'tabDiagnostics' },
 ]
@@ -179,7 +182,7 @@ export function SettingsPage(_props: SettingsPageProps): React.ReactElement {
   else if (tab === 'models') panel = React.createElement(ModelsTab, { text: text, data: data })
   else if (tab === 'capabilities')
     panel = React.createElement(CapabilitiesTab, { text: text, data: data, busy: busy, result: result, onAction: runAction, onDismissResult: () => setResult(null) })
-  else if (tab === 'cloud') panel = React.createElement(CloudPanel, { text: text })
+  else if (tab === 'cloud') panel = React.createElement(CloudPanel, { text: text, data: data })
   else panel = React.createElement(DiagnosticsTab, { text: text, data: data })
 
   // One tab's bad payload should cost that tab, not the drawer: the boundary catches render

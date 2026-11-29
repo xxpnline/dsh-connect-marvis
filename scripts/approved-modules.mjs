@@ -63,6 +63,10 @@ export const APPROVED_RUNTIME_MODULES = Object.freeze([
   'cloud-beacon',
   'cloud-client',
   'cloud-refresh',
+  // --- v1.15 cloud credit balances (1) ---
+  'cloud-wallet',
+  // --- v1.15 cloud-only diagnostics (1) ---
+  'cloud-checks',
   'cloud-models',
   'cloud-adapter',
   'cloud-config',

@@ -42,18 +42,23 @@ tasklist /FI "IMAGENAME eq MarvisHost.exe" /NH  # No tasks are running
 （实测约 53 分钟量级，靠 refresh 接口滑动续期 7200s）；依赖安装目录里的 `beacon_napi.node`
 （完全卸载后出票能力消失）；云端接口不是公开契约。
 
-## 客户端 UI（v0.4 控制台，v0.8 加云端账号）
+## 客户端 UI（v1.15 只留云端，四个 tab）
 
 安装到 web profile 后（`dsh.client` + `exports["./client"]`），设置页多出「Marvis」面板，
-分六个 tab：**总览 / 账号池 / 模型 / 能力 / 云端账号 / 诊断**。
+分四个 tab：**总览 / 模型 / 云端账号 / 诊断**。
 
-- 总览：当前登录账号（昵称、登录方式、openid 掩码）、剩余 token 额度与占比、今日已用与
-  预算余量、预估可用天数（标注基于几天真实用量）、账号池、限流状态、模型与推理强度，
-  加每日用量趋势与「每日额度快照（**非签到**）」。
-- 账号池：`测试 / 设为当前 / 刷新额度 / 移除`，每个按钮都打真实 POST 路由（默认拒绝
-  非回环请求），结果带成功/失败着色，**永不回显明文 token**。
-- 模型 / 能力 / 诊断：`default` + `custom:<id>`；31 条已验证 gateway action 按 7 条 lane
-  分组并标注 tier；诊断直接跑 `doctorReport()`，含脱敏 token 与真实错误列表。
+v1.15 起插件默认只注册 `marvis-cloud`，本机 gateway 的 provider 不再注册，所以原先的
+「账号池」和「能力」两个 tab 下线了（模块和路由都还在，只是没有入口）。理由在
+`docs/UI.md` §25：一个指向本机客户端、而本机客户端本来就不用装的 tab，比没有这个 tab 更糟。
+
+- 总览：五张卡——云端账号可用数 / 积分总额度与占比 / 今日已用 / 体检结论 / 当前模型，
+  加每日用量趋势。积分是各账号钱包的合计，只累加真正读到余额的那几个。
+- 模型：只列云端 provider 的模型（`marvis-cloud`），带默认标记、上下文与路由说明。
+- 云端账号：顶部一行「当前使用 <尾号>」，下面是行列表——每行四格：账号（点一下切号）/
+  剩余积分与到期时间 / 状态徽标 / 操作（重新登录·改名·删除）。下面是加账号（导入/扫码）
+  与活动记录（可按种类筛选、翻页、导出）。
+- 诊断：体检结论徽标 + 逐项检查（云端模式的五项云端检查 + 三项两条路径共用的检查），
+  含脱敏 token 与真实错误列表，标题行有「复制诊断信息」。
 - 数字一律完整千分位（`9,012,291`），不用 `9M` 这种约数；只有图表轴用紧凑写法。
 - 输入框右侧胶囊：只在**当前选中的 provider 是 marvis** 时出现（`MB · 9,012,291`），
   点击弹明细面板（portal 到 `<body>`，Esc 关闭），5 分钟刷新、失败保留上次值。
@@ -61,9 +66,10 @@ tasklist /FI "IMAGENAME eq MarvisHost.exe" /NH  # No tasks are running
   （该服务没有 effort 档位）」；非 marvis 行渲染宿主原模型名（绝不返回 null）。
 - 输入框下方常驻一行（`conversation.composer.dock`，order 12）：`Marvis · N 个账号 / M 可用 · K 需重新登录`。
 - 模型菜单末尾（`conversation.input.model.options`，order 20）有一个账号入口，可在菜单里直接切号、触发体检。
-- 云端账号 tab 是一张表：账号 / 状态（四态）/ 到期 / 操作（切号·重新登录·改名·删除），顶部「检查登录状态」；
+- 云端账号 tab 是一组行（不是表）：账号 / 剩余积分与到期 / 状态（四态）/ 操作（切号·重新登录·改名·删除），
+  顶部「当前使用 <尾号>」与「检查登录状态」；
   「QQ 登录」/「微信登录」会把二维码直接画在面板里，扫完自动兑换并设为当前。
-- 数据路由：29 条 exact 规格 = `GET /marvis/{summary,snapshots,usage-days,models,capabilities,diagnostics,routes,activity,pool,cloud-accounts,cloud-authorize}`
+- 数据路由：30 条 exact 规格 = `GET /marvis/{summary,snapshots,usage-days,models,capabilities,diagnostics,routes,activity,pool,cloud-accounts,cloud-authorize,cloud-wallets}`
   + `POST /marvis/{account-use,account-remove,account-test,account-refresh,accounts-test-batch,accounts-export,accounts-import,accounts-redetect,pool-policy,cloud-import,cloud-select,cloud-remove,cloud-rename,cloud-login,cloud-check,cloud-qr-start,cloud-qr-poll,cloud-qr-cancel}`
   （另有 `/marvis` 前缀兜底与 static 自述路由；method 不匹配 405+`Allow`、非 loopback 403 先于 method、
   未知路径 JSON 404；任何响应都不吐 token/openid。规格源见 `src/web-routes.ts` 的 `ROUTE_PATHS`）。
@@ -193,11 +199,11 @@ node lib/bin.js version
 
 ## 状态
 
-当前版本 **`1.14.0`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1613 tests / 1612 pass / 0 fail / 1 skip**
+当前版本 **`1.15.1`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1629 tests / 1628 pass / 0 fail / 1 skip**
 （v0.7.1 首次落盘时为 1440/1439；随后修四个 Windows 文件锁缺陷与两处并发自伤新增 D122–D132 十一条、收紧 D130 与一批
 计时断言，两份通过数下限 1439→1441→1443→1447→1450→1452→1456→1461→1466→1467→1476→1481→1485（1456 是 R9 新增 B-CA09/B-CA10、T47 改写、密钥规则自测与两处临时文件权限测试后的值；1461 是 G5/G6 获得产品入口后的值；1466 是 R9e 补上 G5 成功路径与目录作用域三条测试后的值；1467 是 S25 把两个 HTTP 读取点钉到同一个 scope 后的值；1476 是修"字段存在但形状错误"五个测试并把三个把错误行为写成断言的旧测试改对之后的当前值；1481 是数组不算对象、快照日表损坏即拒绝之后的值；1485 是把锁的截止期从不跳变的单调时钟上量、并给"墙钟往前跳"和"墙钟冻结"各加一条测试之后的当前值。**注意：1444/1445/1448 只在早期草稿注释里出现过，1463 只是"新增了 R9-N2/R9-N3"的那个测试数，1470、1472、1483 是注释或工作区里写过而没有任何提交携带过的值，这些都从未作为常量提交**（`git log -S` 可查），历史数不追溯改写）；
-两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`SCANNED_NODE_FILES 46`）；
-`verify:entries --wave lib` → `RUNTIME_TOTAL 47/47`、`NODE_MODULES_OK 46/46`。
+两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`SCANNED_NODE_FILES 48`）；
+`verify:entries --wave lib` → `RUNTIME_TOTAL 49/49`、`ENTRIES_OK 3/3`。
 
 版本沿革：v0.1 M1–M6（unit 70）；v0.2 P1–P5（限流/预算/状态文件、多账号、用量/快照、6 场景仿真）；
 v0.3 U1–U4（只读路由、输入框胶囊、模型标签槽、额度快照与 SVG 趋势）；v0.4 五 tab 控制台 +
@@ -384,6 +390,63 @@ kind 列必须是定宽且无背景；外加一条通用规则：**任何设置�
 
 存储格式、写动作（18 个）、其余路由都没变。
 
+## v1.15.1：三处真机缺陷——换行的 tab、空着的模型卡、说谎的状态行
+
+v1.15.0 装到桌面后逐屏截图复核，抓到三处测试全绿也看不出来的问题，全部是"代码按旧世界写的"：
+
+- **tab 条换行**：`.dcm-tabs` 还是六 tab 时代的 `grid-template-columns:repeat(3,...)`，四个 tab
+  的第 4 个掉到第二行（真机实测 `TAB_RECTS` 第三格 x=976、第四格 x=604 y=307）。改成
+  `repeat(4,minmax(0,1fr))`。**不用 `auto-fit`**：配 `minmax(0,...)` 时它会把四个挤进一行再在
+  第六个换行，将来加 tab 会在布局当天出错而不是加 tab 当天。
+- **模型卡恒 `—`**：卡片只认 `summary.selection` 和 composer 的实时选择，云端模式下两者都是空。
+  新增 `cloudDefaultModel(catalogue)` 从 `/marvis/models` 的 `cloud` 段取默认模型，**按 id 找回
+  显示名**（`main-auto` → `Marvis 省心组合`），取不到就保持 `—`。**绝不把 id 当名字显示**：
+  这一格是给人读的。
+- **状态行说谎**：`connectionText()` 只会形容本机 gateway，云端模式下调用的探针本机根本不跑。
+  后端 `/summary` 新增 `mode: 'cloud' | 'gateway'`（`cloudOnly()` 判），前端据此改口：
+  云端模式说「云端 N 个账号可用」或「云端没有可用账号，去「云端账号」页扫码或导入」。
+  **作为数据上报而不是客户端猜**——客户端没有第二个可信来源。诊断页同样分叉：云端模式不再画
+  限流段（那是本机 gateway 的），连接段改报 `usable / accounts` 与当前账号尾号，模型数改取
+  `CLOUD_MODELS.length`。
+- **顺手修的真缺陷**：`normalizeConfig` 是固定字段白名单，`cloudOnly`/`cloudEnabled` 不在里面，
+  所以 `src/web-routes.ts` 的 `context()` 归一化后这两个开关**只剩环境变量生效**，而 README 承诺
+  config 字段也行（`apply()` 读的是合并后的原始输入，两处一直不同源）。现在 `context()` 把原始
+  值盖回归一化对象。T02c 钉住两种模式。
+- **接口**：路由/写动作/运行时模块/导出面全不变（30 / 18 / 49 / 48×341）；文案 261 → **263** 键
+  （`cloudOnlyOk` / `cloudOnlyNone`）；测试 1595 → **1629**（1628 pass / 1 skip），文件仍 69。
+- 后来又补两键：`cloudTotal`（积分卡提示不再重复标题里的「剩余 / 总额」）与 `diagLink`（诊断页连接段首行不再与段标题同名），文案 263 → **265** 内联键（`keys=266`）。
+
+## v1.15.0：只剩云端，账号页能看见"现在用谁、还剩多少"
+
+用户的第 1 条要求是「加个模型，并在云端账户那边显示当前在用哪个账号，每个账号还有多少积分」，
+第 3 条是「行」。三句话合起来是同一件事：**这个插件的产品面就是云端**。
+
+- **只留云端 UI**：`src/cloud-config.ts` 的 `cloudOnly(config, env)` 三档判定（显式 config →
+  `MARVIS_CLOUD_ONLY` → **默认 true**），`src/index.ts` 把本机 gateway 的三处注册
+  （adapter / configurable provider / model discovery）包进 `if (!only)`。tab 从六个减到四个
+  （总览 / 模型 / 云端账号 / 诊断）。**代码一行没删**：`AccountsTab`、`CapabilitiesTab`、
+  `marvis` provider 都还在，把 `cloudOnly` 设成 false 就全回来。
+- **每账号积分**：新模块 `src/cloud-wallet.ts` 打 `POST /v3/marvis_get_wallet`（签名
+  `md5(body + ts + ACCESS_KEY + nonce)`，KEY 复用 `cloud-refresh.ts` 里那一把），15 个头带
+  `Ual-Access-MarvisExt`；进程级 60 秒缓存，`/marvis/cloud-wallets`（第 30 条路由）只输出
+  `{openid, tail, ok, total, used, avail, frozen, percent, status, reason}`，**没有任何 token**。
+  六个账号真机实测全 200。
+- **账号页两处新东西**：行首一格从「到期时间」变成「剩余 / 总额 + 到期时间」两行；
+  列表上方一行 `当前使用 <尾号>`（没有选中账号时说"还没有选中账号"）。
+- **总览重写**：八张卡减到五张——云端账号（N 个可用 / M 个）、积分（合计余额 + 占比条）、
+  今日已用、体检、当前模型。合计只累加 `ok === true` 的行：一个读失败的钱包不该让总数变小
+  却看起来正常。快照折线图整段删掉（它读的是本机 gateway 的快照，云端模式永远空）。
+- **诊断跟着分叉**：`src/cloud-checks.ts`（新模块，第 49 个）给云端五个 verdict——
+  `cloud.vault` / `cloud.usable` / `cloud.renewal` / `cloud.credits` / `cloud.active`；
+  `budget.over` / `state.dir` / `models.count` 三项两条路径共用（`sharedChecks()` 是唯一实现）。
+  `cloudOnly` 为假时仍是原来七项 gateway 检查。
+- **测试**：`makeContext` 必须在 `normalizeConfig` 之后手动盖章 `cloudOnly`——`normalizeConfig`
+  是 21+ 字段白名单，不透传这个键，所以测试里 `cloudOnly()` 永远落到 env 分支。新增 T08b
+  （云端 8 项、且一项 `gateway.*` 都没有）与 U57b（默认只注册 3 处、provider 是 `marvis-cloud`）。
+- **接口**：路由 29 → **30**、写动作仍 18 个、运行时模块 47 → **49**、导出面 46/332 → **48/341**、
+  文案 256 → **261** 键、测试 1613 → **1595**（1594 pass / 1 skip）、测试文件仍 67。
+  存储格式没动：`cloud-accounts.json` 一个字段都没加。
+
 ## v1.14.0：插件列表里终于有图标了
 
 设置 → 插件列表里，Marvis 那一行原来是纯文字（邻居 Trae / Qoder / WorkBuddy 都有彩色图标）。根因很直接：
@@ -528,7 +591,7 @@ DSH 又把 `QUOTA` 的文案整句换成「当前请求的额度已用尽」—�
 
 防假绿闸（v0.7.1 起，v0.8.0/v0.9.x/v1.0/v1.1/v1.2/v1.3/v1.5/v1.6/v1.7/v1.8/v1.9/v1.10 抬下限）：`verify:map`（批准集合锚定在 `scripts/approved-modules.mjs` 代码里）、
 `verify:coverage`（每个批准模块必须有直测或声明的可达间接测试）、`verify:surface`
-（46 模块 × 326 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1592、
+（48 模块 × 341 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1628、
 测试文件数 ≥67——删测试只会让套件变小而不会变红，下限才是让它变红的东西；测试文件另有一份
 逐字节摘要锚在 `scripts/approved-tests.mjs`）、**`verify:env`**（三层：环境名白名单 + `process` 成员白名单 + 11 种禁用标识符；
 `src/*.ts` 的 AST 形状检查——环境名必须在读取点写字面量，禁计算键/枚举/运行时拼装；
