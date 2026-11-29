@@ -2,8 +2,8 @@
   "source": "lib/*.js @ v0.5.1 (e69ec9d)",
   "target": "src/*.ts (v0.6.0 / v2)",
   "note": "31 runtime JS modules. V0 ports 3 leaf pilots; client is deferred to V3. VERIFIED by lead 2026-11-23: 31 files, 0 cycles.",
-  "runtimeTotal": 49,
-  "approvedRuntimeTotal": 49,
+  "runtimeTotal": 53,
+  "approvedRuntimeTotal": 53,
   "entries": [
     {
       "from": "lib/errors.js",
@@ -259,6 +259,30 @@
       "to": "src/fs-probe.ts",
       "status": "ported",
       "note": "split out of web-routes-console in v1.9.0 to keep that module under the 500-line structure limit"
+    },
+    {
+      "from": "src/settings-ns.ts",
+      "to": "src/settings-ns.ts",
+      "status": "ported",
+      "note": "v1.16: the settings namespace must equal the Loader entry id, or the host publishes no form for this plugin and the model settings page hides it entirely"
+    },
+    {
+      "from": "src/volatile.ts",
+      "to": "src/volatile.ts",
+      "status": "ported",
+      "note": "v1.16: zero-dependency implementation of the cosmokit volatile-ref protocol, so per-turn options can be edited from the settings form without reloading the plugin"
+    },
+    {
+      "from": "src/cloud-pool.ts",
+      "to": "src/cloud-pool.ts",
+      "status": "ported",
+      "note": "v1.16: bench bookkeeping for cloud account switching — which account refused, for how long, and who answers next"
+    },
+    {
+      "from": "src/cloud-renewer.ts",
+      "to": "src/cloud-renewer.ts",
+      "status": "ported",
+      "note": "v1.16: the background renewal sweep; without it a WeChat lease (2 hours, measured) expires before the next chat turn touches it"
     }
   ]
 }

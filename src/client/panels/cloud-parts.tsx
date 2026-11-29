@@ -4,6 +4,7 @@
  * panel keeps the state machine, this file keeps the shapes.
  */
 import { describeError } from '../data.js'
+import { formatText } from '../format.js'
 import { isRecord } from '../types.js'
 import * as React from 'react'
 
@@ -108,6 +109,56 @@ export function readQrSession(payload: unknown): QrSession | null {
   }
 }
 
+/**
+ * One bench, as `<stateDir>/cloud-pool.json` records it: "this account just refused a call,
+ * leave it alone until `until`". Times are unix MILLIseconds here, unlike the vault's seconds --
+ * a mixed-up unit would show as an absurd badge rather than a silently expired one.
+ */
+export interface CloudBench {
+  until: number
+  reason: string
+}
+
+/** One row of the bench table, or null when the row could not mean "paused until ...". */
+function benchRow(openid: string, raw: unknown): CloudBench | null {
+  if (!openid || !isRecord(raw)) return null
+  const until = Number(raw.until ?? 0)
+  // Expired entries are dropped here as well as server-side: a stale poll must not resurrect a
+  // bench the account already served out.
+  if (!Number.isFinite(until) || until <= Date.now()) return null
+  return { until, reason: String(raw.reason ?? '') }
+}
+
+/**
+ * The bench table out of `GET /marvis/cloud-pool`, keyed by openid.
+ *
+ * The route answers `benched` as an array (`[{ openid, until, reason }]`) because that is what
+ * survives a JSON round trip field-for-field. The keyed form is accepted too, so a
+ * `cloud-pool.json` handed straight to a caller reads the same as the route's projection.
+ * Anything else -- an older server with no such route, a half-read body -- degrades to
+ * "nothing is benched" and the rows render exactly as they did before v1.16.
+ */
+export function readBench(payload: unknown): Record<string, CloudBench> {
+  const seen: Record<string, CloudBench> = {}
+  if (!isRecord(payload)) return seen
+  if (Array.isArray(payload.benched)) {
+    for (const raw of payload.benched) {
+      if (!isRecord(raw)) continue
+      const openid = typeof raw.openid === 'string' ? raw.openid : ''
+      const bench = benchRow(openid, raw)
+      if (bench) seen[openid] = bench
+    }
+    return seen
+  }
+  if (isRecord(payload.benched)) {
+    for (const [openid, raw] of Object.entries(payload.benched)) {
+      const bench = benchRow(openid, raw)
+      if (bench) seen[openid] = bench
+    }
+  }
+  return seen
+}
+
 export function readHealth(payload: unknown): Record<string, CloudHealth> {
   const seen: Record<string, CloudHealth> = {}
   if (!isRecord(payload) || !Array.isArray(payload.checked)) return seen
@@ -161,6 +212,9 @@ export function errorText(err: unknown): string {
  * Written with `createElement` like the rest of this client, never JSX: the bundle is loaded by a
  * host-side module loader that provides `react` and nothing else, and a JSX build would emit a
  * jsx-runtime dependency this package must not require.
+ *
+ * `bench` is last and optional so the v1.15 callers (and the v1.15 test that pins the five-arg
+ * shape) keep working: a row with no bench renders exactly as it did before v1.16.
  */
 export function accountLine(
   account: CloudAccount,
@@ -174,6 +228,7 @@ export function accountLine(
     onRemove: (account: CloudAccount) => void
     onRelogin: (account: CloudAccount) => void
   },
+  bench?: CloudBench | null,
 ): React.ReactElement {
   const key = account.tail || account.openid || 'x'
   // `cloudActive` and `dockCurrent` are the same words, so drawing both put "使用中 · 使用中"
@@ -189,6 +244,14 @@ export function accountLine(
       : `${pick(text, 'cloudDead')}${health.reason ? ` (${health.reason})` : ''}`
     : pick(text, 'dockUnchecked')
   const kind = account.loginType === 'WX' ? pick(text, 'cloudKindWx') : pick(text, 'cloudKindQq')
+  // A benched account was switched away from by the adapter, not by the operator: without this
+  // badge the row just looked idle, and "why did my conversation move to another account?" had
+  // no answer on screen. Round, never floor: a 40-second bench still reads "1 min", and the
+  // clamp keeps a clock skew from printing "0 min" for an account that is still out.
+  const benchLeft = bench ? bench.until - Date.now() : 0
+  const benchText = bench && benchLeft > 0
+    ? formatText(pick(text, 'benchPaused'), { n: Math.max(1, Math.round(benchLeft / 60000)) })
+    : ''
   // v1.12: the same three-line row the account pool uses. Four columns in a 560px panel left
   // the account name about 90px and the two action buttons fighting the expiry date; the
   // markers are unchanged on purpose -- they are the contract the tests and docs already pin.
@@ -215,6 +278,11 @@ export function accountLine(
     account.active
       // Green means "in use" everywhere else in this console; the cloud row said it in grey.
       ? React.createElement('span', { key: 'current', className: 'dcm-badge dcm-badge-on', 'data-dsh-ui': 'marvis-cloud-current-' + key }, pick(text, 'cloudActive'))
+      : null,
+    // Amber like "expired", and for the same reason: the account is out of play right now, but
+    // only for a while -- on green or grey it would read as healthy or broken instead of resting.
+    benchText
+      ? React.createElement('span', { key: 'bench', className: 'dcm-badge dcm-badge-warn', 'data-dsh-ui': 'marvis-cloud-bench-' + key }, benchText)
       : null,
     React.createElement('span', { key: 'health', className: 'dcm-caption dcm-muted' }, healthText),
   ]

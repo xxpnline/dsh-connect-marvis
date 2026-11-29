@@ -1,19 +1,21 @@
 import * as React from 'react'
 import { EmptyState, LoadError, Modal, Row, Section } from '../ui.js'
 import { fetchJson, postJson, describeError } from '../data.js'
-import { isRecord } from '../types.js'
+import { CLOUD_POOL_PATH, isRecord } from '../types.js'
 import { ActivitySection, activityNextOffset, activityQuery, type ActivityItem, type ActivityPage } from './activity.js'
 import { formatText } from '../format.js'
 import {
   dateText,
   errorText,
   pick,
+  readBench,
   readCredits,
   readHealth,
   readQrSession,
   readState,
   accountLine,
   type CloudAccount,
+  type CloudBench,
   type CloudHealth,
   type CloudState,
   type QrSession,
@@ -36,6 +38,14 @@ export function CloudPanel(props: { text: Text; data?: unknown }): React.ReactEl
   const polled = isRecord(props.data) ? props.data : {}
   const polledState = readState(polled.cloudAccounts)
   const credits = readCredits(polled.cloudWallets)
+  // The bench table has its own route rather than a tenth dashboard read: the poller's nine are
+  // pinned by contract, and a paused account is only interesting on this tab. Null means "not
+  // answered yet", which falls back to the polled payload; once it answers, an empty table means
+  // nobody is paused and must stop the fallback from resurrecting a stale row.
+  const benchPair = React.useState<Record<string, CloudBench> | null>(null)
+  const benchLoaded = benchPair[0]
+  const setBench = benchPair[1]
+  const bench = benchLoaded || readBench(polled.cloudPool)
   const statePair = React.useState<CloudState | null>(null)
   // Local wins once an action has re-read; the polled copy is what fills the first frame.
   const state = statePair[0] || polledState
@@ -50,10 +60,14 @@ export function CloudPanel(props: { text: Text; data?: unknown }): React.ReactEl
   const pending = pendingPair[0]
   const setPending = pendingPair[1]
   const callbackPair = React.useState('')
-  const callback = callbackPair[0]
+  // Same reason as `health` below: the sandbox hands back null, and the paste box reads it on
+  // every render (`!callback.trim()` on the submit button), not just after the first keystroke.
+  const callback = callbackPair[0] || ''
   const setCallback = callbackPair[1]
   const healthPair = React.useState<Record<string, CloudHealth>>({})
-  const health = healthPair[0]
+  // `|| {}` is not decoration: the test sandbox's useState returns [null, fn], and this panel
+  // reads the map during render -- the composer already guards its copy the same way.
+  const health = healthPair[0] || {}
   const setHealth = healthPair[1]
   const qrPair = React.useState<QrSession | null>(null)
   const qr = qrPair[0]
@@ -96,6 +110,11 @@ export function CloudPanel(props: { text: Text; data?: unknown }): React.ReactEl
         setLoadError(describeError(err))
       })
       .finally(() => setLoaded(true))
+    // Badges only, so a failure is allowed to stay invisible: on a server older than v1.16 the
+    // route 404s, and an error banner about a decorative read would bury the one that matters.
+    fetchJson(CLOUD_POOL_PATH)
+      .then((payload) => setBench(readBench(payload)))
+      .catch(() => setBench({}))
   }, [])
 
   React.useEffect(() => {
@@ -312,7 +331,7 @@ export function CloudPanel(props: { text: Text; data?: unknown }): React.ReactEl
             onRemove: (item) => {
               setDialog({ kind: 'remove', openid: item.openid, label: item.label, tail: item.tail })
             },
-          }),
+          }, bench[account.openid]),
         )
   /**
    * Both dialogs end here: the same run() wrapper, the same outline on failure, so a rejected

@@ -71,21 +71,26 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'cloud-config.test.mjs', sha256: '832034ea95b75778ab39935ae549f93985c58a1c9b856229e8e505ef2af0ca41' },
   { name: 'cloud-credentials.test.mjs', sha256: 'eb6910535f9f369ff40292aa789e9e8234a3f87bb8f6f1347efb2da93e4ba089' },
   { name: 'cloud-models.test.mjs', sha256: 'd0e23c2a26067bbe506eb47353687008438fb7326669b41810779b2028371c30' },
+  { name: 'cloud-pool.test.mjs', sha256: '8c58312d832b90ed1c6c1a5335b43eb1876be9f6829557984f4b9de3b014a2ca' },
   { name: 'cloud-refresh.test.mjs', sha256: '1fb8e9ff7b75fc19f8dd74e3164379a3161ee80b8921f47f50d4490bf92ab3f0' },
+  { name: 'cloud-renewer.test.mjs', sha256: '2c1d2a0f8e44e5847db6b817c3a95a488c100cc1b3e6b81b9bbf3d12a84566d4' },
+  { name: 'cloud-rotate.test.mjs', sha256: '1481799578ba1589c71c148729285ef91785ee88fd05d84385fc33c3becdbf98' },
   { name: 'cloud-wallet.test.mjs', sha256: 'e84ca0c4472ed53beb0c7dfa3facab8162cc1f0904137f46ca3426f3089a43a2' },
-  { name: 'config.test.mjs', sha256: 'a2744977455238ef53dd12f7a4d4b401e025748436f5153ebcdd9e7d0a1efde5' },
+  { name: 'config-schema.test.mjs', sha256: '88fcada70066365a3c11cc3f11f6b0c61becdda2f721bbe5e21a6bba1a786445' },
+  { name: 'config.test.mjs', sha256: 'eced2c377e9f0ec44e33373e21a8a55c30465256ab443cded74ec539cfd67a20' },
   { name: 'errors.test.mjs', sha256: 'cb063a2005e873a743c0d81aff1678e14c2aad3f6219b4b3ae17534bde10ec77' },
   { name: 'flatten.test.mjs', sha256: '0cba28207599f94e8a39b2b603a2d390947cda636933bc6dc4e82d40ce5b8782' },
   { name: 'fs-probe.test.mjs', sha256: '668947c79ae35ce6ea7b6d99699707ffeefaefdca591aaf9277efeda351684d4' },
   { name: 'gateway.test.mjs', sha256: '5ae7641350e3bfb2ef4a31c115a66114db01579767589ae3f77275e03ac40596' },
   { name: 'i18n.test.mjs', sha256: 'd191709d81409a8f166e74e197511f5d5670bc2bdd34051205f5bed4ff723ca0' },
   { name: 'identity.test.mjs', sha256: 'cee604da0181ffb200a7457e73ecc15e119d898665645ac02ebe02a893425ec9' },
-  { name: 'index.test.mjs', sha256: '6175c8535a803b439292a40b814e82174bd49c3fd3ec50dba27fcfddfe00714b' },
+  { name: 'index.test.mjs', sha256: '4911145b7be4786879d6f89600eaf0ceb06dd5e6b90340732024fe4988f2a424' },
   { name: 'limiter.test.mjs', sha256: '5de204d85e3f03f15295b4e4340b0a5c806b17b3772d8f36a6a63d70678b108b' },
   { name: 'pool.test.mjs', sha256: 'f57b2389e65849d87ddc0dea24f0fb67906ebf9f40dcd3863483bc6936658e38' },
   { name: 'protocol.test.mjs', sha256: '249874791c4068babdd35928658d18823af376e8ec7fba4295cfdba99c6fdfda' },
   { name: 'qr-login.test.mjs', sha256: '220d298e6eb1b37a35f62f368b7efbb1dcb2bd3fc6a202817618db4c9daa203b' },
   { name: 'scripts-args.test.mjs', sha256: '11e1d679b12ac32e46a45ecdee26406176d0f326a1f43e7e73bd2fbc47d07f46' },
+  { name: 'settings-ns.test.mjs', sha256: '5673ed642b3894bf8bd49f7c91a6848345f91c9d4574634354191aee63fef309' },
   { name: 'state-store.test.mjs', sha256: 'a7c968b7daaea9d11d454f9ca2c85d015813450d3de15a1bf738a2acdf353d9d' },
   { name: 'stream-map.test.mjs', sha256: '6c634b6b7e7be414b307d62ee7302559d5d9e37cf5f7cb116bc71681d50158a6' },
   { name: 'tokens.test.mjs', sha256: '43c676aad0c092d0964baebe4694b2129466f9eac8902464f32871828413fb30' },
@@ -105,7 +110,7 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'v2-core-gateway.test.mjs', sha256: 'c7ff4bcd79ed220d4b9b1e691b4aca1e95a525792131838ea53f9bfd83ccfa52' },
   { name: 'v2-core-i18n.test.mjs', sha256: '960982b21a56892817bbbfa583948dabde7e0a6950c8564cea7e6d5b10592abb' },
   { name: 'v2-core-identity.test.mjs', sha256: 'd99e305e2d6cb73ef26b60fe5b19defd0988d0b26e62480e5323d6582d48e15f' },
-  { name: 'v2-core-index.test.mjs', sha256: '1e54e7e585eb2c4b6ffcfbd12506aa771dfffc71ea10a0a30ae2348267f3ecb4' },
+  { name: 'v2-core-index.test.mjs', sha256: 'd14b18c8033a2c4428c699341855af8372231b6c7fad126b4d86c9ddef5374f9' },
   { name: 'v2-core-limiter.test.mjs', sha256: '7f03228753515ef05d9f7a0b298fa520a4c57742aec4f0d5f4f831f05e84c3a3' },
   { name: 'v2-core-models.test.mjs', sha256: 'd69e24f77e0b167e21cfcb89baa343606032d67ec56c7cf90c88dd511c7d4daa' },
   { name: 'v2-core-pool.test.mjs', sha256: '38bdf4c47bda81c6dee2dcad1de0a15b78554dbf3e69643472b97a703ec285a4' },
@@ -117,12 +122,13 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'v2-core-tokens.test.mjs', sha256: '070106c1580cb9cf2f2450cec895e43d088c170ef63cc98f233aa46f7f8603fb' },
   { name: 'v2-core-usage.test.mjs', sha256: '096e9a4dc30885f1c6802e980f5a1a683f15c2eeb09e50eeccd01d67521a020e' },
   { name: 'v2-core-wallet.test.mjs', sha256: '3315c88c1c31fbcbf5c59bc1ea67a66b2dbec006a25499caf0955750b8ebb97a' },
-  { name: 'v2-routes-order.test.mjs', sha256: '52e21624d8049085fb1e71db3616d3c1e31de2c203fdaac6b5e36d3fde2a1963' },
+  { name: 'v2-routes-order.test.mjs', sha256: '247dd87bd07831fcd89f30ee53353d44f312ee86717f7f8e912b794b87bf462d' },
   { name: 'v2-routes-security.test.mjs', sha256: '8e5067bcfc0c9bca00e41db2d803f268704871a8bc12965676cadc8cb1a4bbde' },
   { name: 'v2-routes-validation.test.mjs', sha256: '4a0b1477244b309925221e25d62516d3ab95e319b09a465f0475d59f97a666a0' },
+  { name: 'volatile.test.mjs', sha256: 'f69c8c58e086a147f415e30c490563899eb5c09d34fae9f1572f36b7fe9106d8' },
   { name: 'wallet.test.mjs', sha256: '6e8778e8768a1d511c57224a1bc16564876c0cd137a247d26294f59bce7dc8d0' },
   { name: 'web-routes-cloud.test.mjs', sha256: 'a6f8a5702f0831ef4d0499ee78f3d8d0e78ee3590a340a202fb1c8b9a54e01c4' },
-  { name: 'web-routes.test.mjs', sha256: '771be813a2c654a6d92a1b69a5a5cf20fb35045c460e8fd903e59123279feae3' },
+  { name: 'web-routes.test.mjs', sha256: 'c366e66f10abaa76123e0a5e86a1dd022655c55fa62d0c69cbe225f6bb8ff1f3' },
 ])
 // --- END GENERATED ROWS -----------------------------------------------------
 
@@ -134,10 +140,10 @@ export const APPROVED_TEST_FILES = Object.freeze([
  * and a one-sided edit is red. Neither copy is privileged — the PAIR is the anchor, which is why
  * the failure message says "the two copies disagree" rather than "you edited the wrong file".
  */
-export const ANCHOR_MIN_PASS = 1628
+export const ANCHOR_MIN_PASS = 1707
 
 /** Second anchor for the minimum test-file count. See `ANCHOR_MIN_PASS`. */
-export const ANCHOR_MIN_TEST_FILES = 69
+export const ANCHOR_MIN_TEST_FILES = 75
 
 const BEGIN = '// --- BEGIN GENERATED ROWS'
 const END = '// --- END GENERATED ROWS'

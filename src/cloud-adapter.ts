@@ -17,10 +17,11 @@ import { updateAccountTokens } from './cloud-accounts.js'
 import type { CloudCredentials } from './cloud-credentials.js'
 import { CLOUD_MODELS, CLOUD_DEFAULT_MODEL_ID, resolveCloudModel } from './cloud-models.js'
 import type { CloudModel } from './cloud-models.js'
-import { shouldRefresh, refreshToken } from './cloud-refresh.js'
+import { shouldRefresh, refreshToken, renewedExpiry as renewedExpiryOf } from './cloud-refresh.js'
 import { checkBudgetFile, recordTurnUsage, usagePath } from './usage.js'
 import type { DshFailure } from './errors.js'
 import type { DshTokenUsage } from './protocol.js'
+import { cloudSwitchableOn } from './cloud-pool.js'
 
 export const CLOUD_PROVIDER_ID = 'marvis-cloud'
 
@@ -138,6 +139,18 @@ export interface CloudAdapterOptions {
   home?: string
   /** Observes a failed write-back of a renewed token; tests inject it, production logs nothing. */
   onRenewalPersistError?: (err: unknown) => void
+  /**
+   * Switch to another account after a call was refused for an account-level reason (auth,
+   * quota, rate limit) *before any output was produced*. Returns the next credential, or null
+   * when the pool has nobody left. `tried` carries the openids this call already burned, so the
+   * same failing account is never picked twice in one turn. Absent in a bare unit test, where
+   * there is only one account.
+   */
+  rotate?: (failed: CloudCredentials, error: MarvisError, tried: readonly string[]) => CloudCredentials | null
+  /** Observes a successful switch, for the console's activity log. */
+  onSwitch?: (from: CloudCredentials, to: CloudCredentials, error: MarvisError) => void
+  /** How many accounts one call may try. Defaults to the config's `maxSwitchesPerCall`. */
+  maxSwitchesPerCall?: number
 }
 
 const LOCALE_NAME = { 'zh-CN': 'Marvis 云端（免客户端）', en: 'Marvis Cloud (client-free)' }
@@ -155,13 +168,20 @@ export class CloudAdapter {
   readonly #config: Record<string, unknown> | undefined
   readonly #home: string | undefined
   readonly #onRenewalPersistError: ((err: unknown) => void) | undefined
+  readonly #rotate: ((failed: CloudCredentials, error: MarvisError, tried: readonly string[]) => CloudCredentials | null) | undefined
+  readonly #onSwitch: ((from: CloudCredentials, to: CloudCredentials, error: MarvisError) => void) | undefined
+  readonly #maxSwitches: number
+  /** Set while a call has switched away from the account in the vault. */
+  #override: CloudCredentials | null = null
   /** Last credential snapshot (diagnostics only). */
   #lastCredentials: CloudCredentials | null = null
 
   constructor(options: CloudAdapterOptions = {}) {
     this.#credentials = options.credentials ?? (() => readCredentials())
     this.#client = new CloudClient({
-      credentials: this.#credentials,
+      // The client reads its credential through this indirection so a mid-call account switch
+      // (see `stream`) applies to the very next request without rebuilding the client.
+      credentials: () => this.#effectiveCredentials(),
       ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
       ...(options.mint ? { mint: options.mint } : {}),
     })
@@ -170,6 +190,12 @@ export class CloudAdapter {
     this.#config = options.config
     this.#home = options.home
     this.#onRenewalPersistError = options.onRenewalPersistError
+    this.#rotate = options.rotate
+    this.#onSwitch = options.onSwitch
+    // The explicit option wins over the normalised config: tests inject a ceiling without
+    // building a whole config object, and a caller that passes both means the narrower one.
+    const configured = Number(options.maxSwitchesPerCall ?? options.config?.maxSwitchesPerCall)
+    this.#maxSwitches = Number.isFinite(configured) ? Math.max(0, Math.min(5, Math.trunc(configured))) : 2
   }
 
   providerInfo(provider: string) {
@@ -390,6 +416,14 @@ export class CloudAdapter {
   }
 
   /**
+   * The credential the next request should use: a switched-to account wins over the vault's
+   * active one for the rest of that call.
+   */
+  #effectiveCredentials(): CloudCredentials {
+    return this.#override ?? this.#credentials()
+  }
+
+  /**
    * Renew when the advisory expiry says we are inside the refresh window.
    *
    * v0.9: a successful renewal is written back to the vault. Before this, only the in-memory
@@ -400,13 +434,16 @@ export class CloudAdapter {
    * must not turn a working turn into an error.
    */
   async ensureFreshCredentials(): Promise<CloudCredentials> {
-    const credentials = this.#credentials()
+    const credentials = this.#effectiveCredentials()
     this.#lastCredentials = credentials
     if (!shouldRefresh(credentials)) return credentials
     try {
       const result = await this.#refresh(credentials)
       if (result.ok) {
-        const renewedExpiry = result.expiresInSeconds > 0 ? Math.floor(Date.now() / 1000) + result.expiresInSeconds : credentials.expiresAt
+        // v1.16: the refresh reply always claims 7200s, while a QQ login is granted 60 days.
+        // Writing `now + 7200` unconditionally shortened a healthy account to two hours and
+        // made the console report it as expiring today. A renewal may extend, never truncate.
+        const renewedExpiry = renewedExpiryOf(credentials.expiresAt, result.expiresInSeconds)
         const updated: CloudCredentials = {
           ...credentials,
           accessToken: result.accessToken || credentials.accessToken,
@@ -444,9 +481,16 @@ export class CloudAdapter {
   async *stream(options: GenerateOptionsLike): AsyncGenerator<CloudStreamChunk> {
     const locale = this.#locale
     let finished = false
+    // A switched-to account lives for exactly one call. Clearing it on every exit path — error
+    // or success — keeps the next turn following the vault (the user may have picked another
+    // account by then).
+    const clearOverride = () => {
+      this.#override = null
+    }
     const finishError = function* (this: void, err: unknown): Generator<CloudStreamChunk> {
       if (finished) return
       finished = true
+      clearOverride()
       const detail = toFailure(err, locale) as DshFailure & { providerCode?: string }
       if (err instanceof MarvisError && err.code !== CODES.ABORTED) detail.providerCode = err.code
       const failure = err instanceof MarvisError && err.code === CODES.ABORTED
@@ -500,24 +544,58 @@ export class CloudAdapter {
       return
     }
 
+    // Account switching (v1.16).
+    //
+    // The rule is the same one the gateway path has always honoured (CONTRACTS-V2 C-P07): a
+    // refusal may be retried on another account ONLY while the turn has produced nothing. The
+    // loop below covers exactly the request that opens the turn, which is the last safe place —
+    // once the first byte of an answer exists, switching would duplicate or contradict text the
+    // user already saw, so a mid-stream failure is reported instead (see `finishError`).
+    //
+    // It also never switches for a code that says the REQUEST is wrong (400, context window,
+    // content filter): another account would refuse it identically, and the user would wait for
+    // a second round trip to learn nothing.
     let response: Response
     try {
-      const { headers } = this.#client.prepare(model.id)
-      response = await this.#client.post(
-        {
-          model: model.id,
-          messages,
-          ...(tools.length > 0 ? { tools } : {}),
-          maxTokens,
-          ...(typeof options.temperature === 'number' ? { temperature: options.temperature } : {}),
-          ...(options.signal ? { signal: options.signal } : {}),
-          // Ask for server-sent events so the caller sees text as it is produced instead of
-          // waiting for the whole answer. The endpoint answers with `text/plain` rather than
-          // `text/event-stream`, so the branch below keys off both.
-          stream: true,
-        },
-        headers,
-      )
+      let switches = 0
+      // Every account this call has already burned, including the vault's active one.
+      const tried: string[] = [credentials.openid]
+      for (;;) {
+        try {
+          const { headers } = this.#client.prepare(model.id)
+          response = await this.#client.post(
+            {
+              model: model.id,
+              messages,
+              ...(tools.length > 0 ? { tools } : {}),
+              maxTokens,
+              ...(typeof options.temperature === 'number' ? { temperature: options.temperature } : {}),
+              ...(options.signal ? { signal: options.signal } : {}),
+              // Ask for server-sent events so the caller sees text as it is produced instead of
+              // waiting for the whole answer. The endpoint answers with `text/plain` rather than
+              // `text/event-stream`, so the branch below keys off both.
+              stream: true,
+            },
+            headers,
+          )
+          break
+        } catch (err) {
+          const switchable = err instanceof MarvisError && cloudSwitchableOn(err.code)
+          if (!switchable || switches >= this.#maxSwitches || !this.#rotate || options.signal?.aborted) throw err
+          const failed = credentials
+          const next = this.#rotate(failed, err as MarvisError, [...tried])
+          if (!next) throw err
+          if (tried.includes(next.openid)) throw err
+          tried.push(next.openid)
+          switches += 1
+          this.#override = next
+          credentials = next
+          this.#lastCredentials = next
+          this.#onSwitch?.(failed, next, err as MarvisError)
+          // Renewal belongs to the account we are about to use, not the one that refused.
+          credentials = await this.ensureFreshCredentials()
+        }
+      }
     } catch (err) {
       yield* finishError(err)
       return
@@ -590,6 +668,7 @@ export class CloudAdapter {
           ? { kind: 'max-tokens' as const }
           : { kind: 'stop' as const }
       finished = true
+      clearOverride()
       yield { type: 'finish', reason }
       return
     }
@@ -705,6 +784,7 @@ export class CloudAdapter {
         ? { kind: 'max-tokens' as const }
         : { kind: 'stop' as const }
     finished = true
+    clearOverride()
     yield { type: 'finish', reason }
   }
 }

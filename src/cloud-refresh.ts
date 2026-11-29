@@ -188,6 +188,30 @@ export function shouldRefresh(credentials: CloudCredentials, nowSeconds: number 
   return remaining <= Math.floor(window * ratio)
 }
 
+/**
+ * Where a renewal should put the lease.
+ *
+ * The endpoint always answers `expires_in: 7200`, whatever lease it originally granted — QQ
+ * logins arrive with **60 days** (measured 2026-11-29) and the refresh reply still says two
+ * hours. Writing `now + 7200` unconditionally therefore *shortens* a healthy 60-day account to
+ * a two-hour one, and the console then reports it as expiring today: the exact symptom reported
+ * as "QQ lasts a year, WeChat dies the same day".
+ *
+ * So the rule is: a renewal may extend the lease but never truncate it. When the current expiry
+ * is already further away, keep it — the server did not revoke anything, and the token it just
+ * echoed back is valid for at least as long as the lease we already hold.
+ *
+ * @param currentExpiresAt - the expiry on the credential we sent, unix seconds.
+ * @param expiresInSeconds - `user_info.expires_in` from the reply (0 when absent).
+ * @param nowMs - the instant the reply arrived.
+ * @returns the expiry to persist, unix seconds.
+ */
+export function renewedExpiry(currentExpiresAt: number, expiresInSeconds: number, nowMs: number = Date.now()): number {
+  const granted = Number.isFinite(expiresInSeconds) && expiresInSeconds > 0 ? Math.floor(nowMs / 1000) + Math.floor(expiresInSeconds) : 0
+  const current = Number.isFinite(currentExpiresAt) && currentExpiresAt > 0 ? Math.floor(currentExpiresAt) : 0
+  return Math.max(granted, current)
+}
+
 export interface CheckLoginResult {
   ok: boolean
   /** Seconds the session stays valid, from `user_info.expires_in` (a STRING in the payload). */

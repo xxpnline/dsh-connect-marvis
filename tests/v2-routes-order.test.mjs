@@ -2,8 +2,8 @@
  * v2 Web route order / dispatch-contract tests.
  *
  * Focus (not covered by tests/web-routes.test.mjs):
- *  - ROUTE_PATHS is a frozen 30-entry table; each spec and its methods array are frozen.
- *  - createWebRoutes emits 30 exact routes followed by exactly one prefix catch-all.
+ *  - ROUTE_PATHS is a frozen 31-entry table; each spec and its methods array are frozen.
+ *  - createWebRoutes emits 31 exact routes followed by exactly one prefix catch-all.
  *  - guard() checks loopback BEFORE method on both read and action endpoints.
  *  - 405 carries Allow for every route spec; method matching is case-insensitive.
  *  - registerWebRoutes rolls back disposers LIFO on partial failure and on dispose.
@@ -87,6 +87,8 @@ const EXPECTED_IDS = [
   'cloud-qr-start', 'cloud-qr-poll', 'cloud-qr-cancel',
   // v1.15: per-account credit balances, read by the overview's credits card.
   'cloud-wallets',
+  // v1.16: the switch bench table, read by the account rows' "paused" badge.
+  'cloud-pool',
 ]
 
 const ACTION_IDS = [
@@ -97,10 +99,10 @@ const ACTION_IDS = [
   'cloud-qr-start', 'cloud-qr-poll', 'cloud-qr-cancel',
 ]
 
-test('O01 ROUTE_PATHS is 30 frozen specs with frozen path/method contract fields', () => {
+test('O01 ROUTE_PATHS is 31 frozen specs with frozen path/method contract fields', () => {
   assert.equal(WEB_ROUTE_PREFIX, '/marvis')
   assert.equal(Object.isFrozen(ROUTE_PATHS), true)
-  assert.equal(ROUTE_PATHS.length, 30)
+  assert.equal(ROUTE_PATHS.length, 31)
   assert.deepEqual(ROUTE_PATHS.map((spec) => spec.id), EXPECTED_IDS)
   for (const spec of ROUTE_PATHS) {
     assert.equal(Object.isFrozen(spec), true, `spec ${spec.id} must be frozen`)
@@ -127,7 +129,7 @@ test('O02 action spec paths are exactly the ACTION_PATHS contract (no drift)', (
   assert.deepEqual(byId.get('accounts-import').path, ACTION_PATHS.accountsImport)
   assert.deepEqual(byId.get('accounts-redetect').path, ACTION_PATHS.accountsRedetect)
   assert.deepEqual(byId.get('pool-policy').path, ACTION_PATHS.poolPolicy)
-  assert.equal(new Set(ROUTE_PATHS.map((spec) => spec.path)).size, 30, 'all 30 paths must be distinct')
+  assert.equal(new Set(ROUTE_PATHS.map((spec) => spec.path)).size, ROUTE_PATHS.length, 'every spec must own a distinct path')
   assert.equal(byId.get('routes').path, `${WEB_ROUTE_PREFIX}/routes`)
 })
 
@@ -243,7 +245,7 @@ test('O11 registerWebRoutes requires a webServer.register function', () => {
   assert.throws(() => registerWebRoutes(null, { config: makeConfig() }), (err) => err.code === CODES.CONFIG)
 })
 
-test('O12 successful registration disposes all 27 routes in strict LIFO order', () => {
+test('O12 successful registration disposes every route in strict LIFO order', () => {
   const events = []
   const registered = []
   const webCtx = {
@@ -269,9 +271,9 @@ test('O12 successful registration disposes all 27 routes in strict LIFO order', 
   assert.equal(events.length, exact + 1)
   assert.deepEqual(events.slice(0, 4), [
     `dispose:${exact}:/marvis`,
-    `dispose:${exact - 1}:/marvis/cloud-wallets`,
-    `dispose:${exact - 2}:/marvis/cloud-qr-cancel`,
-    `dispose:${exact - 3}:/marvis/cloud-qr-poll`,
+    `dispose:${exact - 1}:/marvis/cloud-pool`,
+    `dispose:${exact - 2}:/marvis/cloud-wallets`,
+    `dispose:${exact - 3}:/marvis/cloud-qr-cancel`,
   ])
   assert.equal(events.at(-1), 'dispose:0:/marvis/summary')
   dispose()

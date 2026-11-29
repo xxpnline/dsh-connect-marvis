@@ -26,7 +26,8 @@ import {
   upsertAccount,
   type CloudAccountsOptions,
 } from './cloud-accounts.js'
-import { checkLogin, refreshToken, shouldRefresh } from './cloud-refresh.js'
+import { checkLogin, refreshToken, renewedExpiry as renewedExpiryOf, shouldRefresh } from './cloud-refresh.js'
+import { readCloudPool } from './cloud-pool.js'
 import {
   closeQrSession,
   markQrSessionDone,
@@ -100,6 +101,28 @@ function requireString(body: Record<string, unknown>, key: string): string {
     throw new MarvisError(CODES.CONFIG, { detail: `\`${key}\` is required` })
   }
   return value.trim()
+}
+
+/**
+ * The bench table, shaped for the console's "paused" badge.
+ *
+ * Deliberately boring: only the accounts that are actually out of rotation right now, with the
+ * instant they come back. The full table also stores the provider code that caused each bench,
+ * but the row already shows the account's login type and expiry, and a third badge would be
+ * noise. The code is visible in the activity log's `switch` rows.
+ */
+export function cloudPoolPayload(context: CloudRouteContext = {}): {
+  ok: true
+  checkedAt: number
+  benched: Array<{ openid: string; until: number; reason: string }>
+} {
+  const now = Date.now()
+  const pool = readCloudPool({ home: context.home, env: context.env, now: () => now })
+  return {
+    ok: true,
+    checkedAt: now,
+    benched: Object.entries(pool.benched).map(([openid, bench]) => ({ openid, until: bench.until, reason: bench.reason })),
+  }
 }
 
 export function cloudAccountsPayload(context: CloudRouteContext = {}) {
@@ -246,16 +269,19 @@ export async function cloudCheckPayload(
     // and `shouldRefresh` derives the lease length from `expiresAt - savedAt`. Overwriting it
     // with "now" collapses the lease to whatever is left and the threshold can never fire again
     // (measured: a 30-day lease with one day left read as a one-day lease, so no renewal).
-    const observed = probe.expiresInSeconds > 0
-      ? { ...credentials, expiresAt: nowSeconds + probe.expiresInSeconds }
-      : credentials
+    // The probe answers `expires_in` too, but that number is NOT the lease: the endpoint
+    // replies 7200 to every call regardless of what was granted (measured 2026-11-29: a QQ
+    // login with 60 days left reports 7200 here). Trusting it would rewrite a two-month lease
+    // as two hours and then "renew" an account that needed nothing. The probe's job is only
+    // "is this session alive"; the vault keeps the lease it was given.
+    const observed = credentials
     if (!shouldRefresh(observed, nowSeconds)) {
       checked.push({ ...base, state: 'live', expiresInSeconds: probe.expiresInSeconds, reason: '' })
       continue
     }
     try {
       const renewed = await refreshToken(observed, { fetchImpl: context.fetchImpl })
-      const renewedExpiry = renewed.expiresInSeconds > 0 ? nowSeconds + renewed.expiresInSeconds : observed.expiresAt
+      const renewedExpiry = renewedExpiryOf(observed.expiresAt, renewed.expiresInSeconds, nowMs)
       updateAccountTokens(
         record.openid,
         { accessToken: renewed.accessToken || observed.accessToken, expiresAt: renewedExpiry, savedAt: nowMs },

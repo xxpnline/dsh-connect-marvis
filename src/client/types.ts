@@ -23,6 +23,10 @@ export const POOL_PATH = '/marvis/pool'
 // belong in the same table as the rest instead of being hard-coded in the panel.
 export const CLOUD_ACCOUNTS_PATH = '/marvis/cloud-accounts'
 export const CLOUD_WALLETS_PATH = '/marvis/cloud-wallets'
+// v1.16: the bench table lives in `<stateDir>/cloud-pool.json`, not in the vault -- losing it
+// only costs one more failed call, so the panel reads it on its own and a missing route
+// degrades to "nobody is paused" instead of failing the account list.
+export const CLOUD_POOL_PATH = '/marvis/cloud-pool'
 export const ACTION_POOL = '/marvis/pool-policy'
 export const REFRESH_MS = 5 * 60 * 1000
 export const PILL_SLOT = 'conversation.input.right'

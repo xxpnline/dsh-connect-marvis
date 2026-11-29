@@ -199,7 +199,7 @@ node lib/bin.js version
 
 ## 状态
 
-当前版本 **`1.15.1`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1629 tests / 1628 pass / 0 fail / 1 skip**
+当前版本 **`1.16.1`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1708 tests / 1707 pass / 0 fail / 1 skip**
 （v0.7.1 首次落盘时为 1440/1439；随后修四个 Windows 文件锁缺陷与两处并发自伤新增 D122–D132 十一条、收紧 D130 与一批
 计时断言，两份通过数下限 1439→1441→1443→1447→1450→1452→1456→1461→1466→1467→1476→1481→1485（1456 是 R9 新增 B-CA09/B-CA10、T47 改写、密钥规则自测与两处临时文件权限测试后的值；1461 是 G5/G6 获得产品入口后的值；1466 是 R9e 补上 G5 成功路径与目录作用域三条测试后的值；1467 是 S25 把两个 HTTP 读取点钉到同一个 scope 后的值；1476 是修"字段存在但形状错误"五个测试并把三个把错误行为写成断言的旧测试改对之后的当前值；1481 是数组不算对象、快照日表损坏即拒绝之后的值；1485 是把锁的截止期从不跳变的单调时钟上量、并给"墙钟往前跳"和"墙钟冻结"各加一条测试之后的当前值。**注意：1444/1445/1448 只在早期草稿注释里出现过，1463 只是"新增了 R9-N2/R9-N3"的那个测试数，1470、1472、1483 是注释或工作区里写过而没有任何提交携带过的值，这些都从未作为常量提交**（`git log -S` 可查），历史数不追溯改写）；
 两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`SCANNED_NODE_FILES 48`）；
@@ -389,6 +389,80 @@ kind 列必须是定宽且无背景；外加一条通用规则：**任何设置�
 是一行无用的重复声明（它永远和 `.dcm-actions` 一起用，后者已经声明了 flex），顺手删掉。
 
 存储格式、写动作（18 个）、其余路由都没变。
+
+## v1.16.1：设置页那行出现了，代价是把整个目录弄挂了
+
+v1.16.0 给 `Config` 加了 `toJSON()`，本以为设置页就该列出 Marvis。装到桌面打开「设置 → 模型」，
+看到的是 `加载提供商目录失败: Cannot read properties of undefined (reading 'volatile')`——
+**所有 provider 都不见了**，不只是 Marvis。
+
+- **根因**：`SettingsForms.describe()` 拿到 schema 后第一件事是 `volatileForm(schema)`，而它的
+  第一条语句是 `if (schema.meta.volatile)`。我们的 `Config` 是个裸可调用对象，有 `toJSON`
+  但没有 `meta`，于是这一句抛错，`describe()` 整个失败，目录请求返回错误。
+- **修法**：`Config` 现在是**真正的 schema 节点形状**：`type: 'object'`、`meta: { default: {} }`、
+  `dict` 是**可调用对象**（`Config.dict()` 仍返回旧的 30 字段类型表，向后兼容），
+  同时它的可枚举自有属性是 5 个字段节点，每个节点自带 `toJSON()`（`plainSchema()` 会对选中的节点
+  单独 `new z(node.toJSON())`，缺了它会走到没有 uid 的路径）。字段节点与 `Config.toJSON()` 共用
+  `schemaNode()`，两处永不漂移。
+- **验证**：`tests/config-schema.test.mjs`（4 条）把宿主的 `volatileForm` / `plainSchema` /
+  `isVolatilePath` 三段逐语句复刻进测试，断言 `volatileForm(Config)` 恰好返回 5 个字段、
+  `isVolatilePath(Config, ['gatewayHost'])` 为 false。
+- **数值**：测试 1704 → **1708**（1707 pass / 1 skip），测试文件 74 → **75**，两处下限 1703 → **1707**。
+  接口不变（仍是 31 条路由 / 53 个运行时模块 / 52 模块 × 367 导出绑定 / 266 文案键）。
+
+## v1.16.0：后台自己续期、按租约算长度、看不见的设置在设置页里看得见了、以及换号
+
+四条真机观察，四条根因，四个修复。全部由用户在 2026-11-29 一次提问带出来。
+
+### 1. 后台续期：不再等你点「检查登录状态」
+
+原先只有两处会续期：每次对话前的 `ensureFreshCredentials()`，和面板上的「检查登录状态」按钮。
+一个人整天不打开对话，租约就一路滑到过期——**观察是对的**。
+
+`src/cloud-renewer.ts` 是新的心跳：进程起来 15 秒后第一次扫，之后每 5 分钟一次
+（`RENEW_TICK_MS`），逐个账号问 `shouldRefresh`，该续的续、写回 vault。
+两个 `unref()` —— 定时器不会拖住进程退出。只在 `ctx.fiber` 存在时启动（真 Loader 实例），
+裸测试上下文不起定时器。
+
+### 2. 租约长度：续期只能延长，不能截断
+
+`refresh` 端点对**每一次**请求都回 `expires_in: 7200`，无论是刚登录还是续期。旧代码把它当成租约本身，
+于是 60 天的 QQ 账号一续期就变成「还剩 2 小时」——这正是用户看到的「QQ 一年、微信当天过期」。
+
+`renewedExpiry(currentExpiresAt, expiresInSeconds, now)` 取 `max(granted, current)`。
+三处调用点（适配器、面板、心跳）全部改用它。
+
+实测：微信登录端点发的租约是 **7200 秒**，QQ 是 **5 184 000 秒（60 天）**。微信本来就短，
+所以它必须靠续期活着——这也是第 1 条为什么重要。
+
+### 3. 设置页终于列出 Marvis
+
+三层原因，缺一层就整行消失，而且**没有任何错误信息**：
+
+1. 宿主的 settings 服务按 `entry.fiber.runtime.Config.toJSON` 出表单，本插件的 `Config` 只是可调用函数，没有 `toJSON`；
+2. 表单只发布带 `meta.volatile: true` 的字段，没有这样的字段整条 entry 被丢弃；
+3. 模型设置页用 `namespaces.get(entry.settingsNs)` **精确匹配**，而 namespace 恒等于 Loader 条目的 `options.id`（`dsh-connect-marvis`），不是插件自选的 `marvis`。
+
+修法：`Config.toJSON()` 手写 schemastery 3 兼容的 JSON（不引入依赖——结构闸禁止宿主静态 import）；
+`VOLATILE_FIELDS` 五个「下一次请求就生效」的标量；`settingsNamespaceOf(ctx)` 读真实的 entry id，
+只有宿主不暴露时回落 `'marvis'`。`src/volatile.ts` 零依赖实现了 cosmokit 的 volatile 引用协议，
+所以表单写进去的值会在下一次请求被读到，**不需要重载插件**。
+
+顺带：两个 provider 共用一个 namespace 时，`registerModelDiscovery` 只能注册一次
+（宿主抛 `DUPLICATE_DISCOVERY`），所以 discovery 回调按 `request.provider` 分派。
+
+### 4. 换号：只在第一个字节之前，对话不中断
+
+`src/cloud-pool.ts` 记 bench（谁被停多久），`CloudAdapter` 在预检期重试：
+AUTH / QUOTA / RATE_LIMITED / COOLDOWN 四类错误换下一个账号，最多 2 次，**一旦发出过任何内容就绝不换**
+（CONTRACTS-V2 C-P07 的老不变量）。没有下一个可用账号时抛**原始错误**，不抛「池为空」。
+
+`classifyCloudError` 补了 402 → `QUOTA`（此前落到 `codeForStatus(402)`，池子永远不认识配额事件）。
+活动日志新增 `switch` 行（尾号 A → 尾号 B，附原因）。
+
+- 数值：路由 31 条（第 31 条 `GET /marvis/cloud-pool`）、运行时模块 **53**、导出面 **52 模块 × 367**、
+  文案 266 键（含 1 个 meta）、`Config.toJSON()` 暴露 5 个 volatile 字段；
+  测试 1629 → **1708**（1707 pass / 1 skip），测试文件 69 → **75**，两处下限 1628 → **1707**。
 
 ## v1.15.1：三处真机缺陷——换行的 tab、空着的模型卡、说谎的状态行
 
@@ -591,7 +665,7 @@ DSH 又把 `QUOTA` 的文案整句换成「当前请求的额度已用尽」—�
 
 防假绿闸（v0.7.1 起，v0.8.0/v0.9.x/v1.0/v1.1/v1.2/v1.3/v1.5/v1.6/v1.7/v1.8/v1.9/v1.10 抬下限）：`verify:map`（批准集合锚定在 `scripts/approved-modules.mjs` 代码里）、
 `verify:coverage`（每个批准模块必须有直测或声明的可达间接测试）、`verify:surface`
-（48 模块 × 341 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1628、
+（52 模块 × 367 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1707、
 测试文件数 ≥67——删测试只会让套件变小而不会变红，下限才是让它变红的东西；测试文件另有一份
 逐字节摘要锚在 `scripts/approved-tests.mjs`）、**`verify:env`**（三层：环境名白名单 + `process` 成员白名单 + 11 种禁用标识符；
 `src/*.ts` 的 AST 形状检查——环境名必须在读取点写字面量，禁计算键/枚举/运行时拼装；

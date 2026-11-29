@@ -80,12 +80,12 @@ function makeDeps(overrides = {}) {
   }
 }
 
-test('T01 exact routes exported under /marvis (12 reads + 18 actions)', async () => {
+test('T01 exact routes exported under /marvis (13 reads + 18 actions)', async () => {
   const mod = await import('../.v2-test/targets/web-routes.js')
   assert.deepEqual(Object.keys(mod).sort(), ['ROUTE_PATHS', 'WEB_ROUTE_PREFIX', 'createWebRoutes', 'registerWebRoutes', 'resetSummaryInflight'])
   assert.equal(WEB_ROUTE_PREFIX, '/marvis')
   const routes = createWebRoutes({ config: makeConfig(tempDir()), deps: makeDeps() })
-  assert.equal(routes.length, 31)
+  assert.equal(routes.length, 32)
   assert.deepEqual(routes.map((route) => [route.kind, route.path]), [
     ['exact', '/marvis/summary'],
     ['exact', '/marvis/snapshots'],
@@ -117,6 +117,7 @@ test('T01 exact routes exported under /marvis (12 reads + 18 actions)', async ()
     ['exact', '/marvis/cloud-qr-poll'],
     ['exact', '/marvis/cloud-qr-cancel'],
     ['exact', '/marvis/cloud-wallets'],
+    ['exact', '/marvis/cloud-pool'],
     ['prefix', '/marvis'],
   ])
 })
@@ -377,13 +378,13 @@ test('T13 duplicate registration throws, first disposer removes all routes', asy
   }
   const options = { config: makeConfig(tempDir()), deps: makeDeps() }
   const dispose = registerWebRoutes({ webServer: server }, options)
-  assert.equal(server.routes.size, 31)
+  assert.equal(server.routes.size, 32)
   assert.throws(() => registerWebRoutes({ webServer: server }, options), /duplicate route/)
-  assert.equal(server.routes.size, 31)
+  assert.equal(server.routes.size, 32)
   dispose()
   assert.equal(server.routes.size, 0)
   const second = registerWebRoutes({ webServer: server }, options)
-  assert.equal(server.routes.size, 31)
+  assert.equal(server.routes.size, 32)
   second()
 })
 

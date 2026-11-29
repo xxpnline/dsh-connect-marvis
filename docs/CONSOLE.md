@@ -49,9 +49,9 @@ tab 列表是 `client.js` 的 `TABS`（当前 :1471），中文标题在 `COPY`�
 - **cloud**（`CloudPanel`，v0.8）：调用 `GET /marvis/cloud-accounts` 拿 vault 的**掩码投影**（`label`/`tail`/`loginType`/`expiresAt`/`active`/`expired`），从不把 token 放进 React state；三条入口依次是「导入桌面端登录态」(`POST /marvis/cloud-import`)、「QQ/微信扫码」(`GET /marvis/cloud-authorize?type=QC|WX` 拿到授权页 URL 后 `window.open`)、「粘贴回调 URL」(`POST /marvis/cloud-login` 带 `{callback,loginType,state}`）。每行三个动作：设为当前 / 重命名 / 移除。
 - **diagnostics**（`DiagnosticsTab`，:1403）：只读 `payload.report`：`gateway` 的 host/port/reachable/agentReady/authSource/maskedToken、`version`/`stateDir`/`models.length`、`limiter`、`budget`、`errors[]` 与 `checkedAt`。
 
-## 2. 三十条路由
+## 2. 三十一条路由
 
-前缀 `WEB_ROUTE_PREFIX = '/marvis'`（`web-routes.js:51`），路由表 `ROUTE_PATHS`（:60）。v0.4 收口时从 12 条扩到 16 条：新加的 4 个 `accounts-*` 与 `activity` 都是追加在表尾，表头注释说明"只能追加，T44 断言索引"。v0.5 追加 `pool` 与 `pool-policy`；v0.8 追加 7 条 `cloud-*`（2 GET + 5 POST）；v0.9 追加第 8 条 `cloud-check`（POST，登录体检 + 顺带续期）；v1.1 追加三条 `cloud-qr-*`（POST，控制台自己开一个一次性浏览器把二维码画出来并读回调）；v1.3 追加 `capability-lane`（POST，折叠一组能力表的显示）；v1.4 没加路由，只给 `capability-lane` 加了「整集写入」的请求形态。**v1.10 删掉了这条路由**（见下「v1.10 变更摘要」），路由回到 29 条。v1.15 追加第 30 条 `cloud-wallets`（GET，逐账号积分）。
+前缀 `WEB_ROUTE_PREFIX = '/marvis'`（`web-routes.js:51`），路由表 `ROUTE_PATHS`（:60）。v0.4 收口时从 12 条扩到 16 条：新加的 4 个 `accounts-*` 与 `activity` 都是追加在表尾，表头注释说明"只能追加，T44 断言索引"。v0.5 追加 `pool` 与 `pool-policy`；v0.8 追加 7 条 `cloud-*`（2 GET + 5 POST）；v0.9 追加第 8 条 `cloud-check`（POST，登录体检 + 顺带续期）；v1.1 追加三条 `cloud-qr-*`（POST，控制台自己开一个一次性浏览器把二维码画出来并读回调）；v1.3 追加 `capability-lane`（POST，折叠一组能力表的显示）；v1.4 没加路由，只给 `capability-lane` 加了「整集写入」的请求形态。**v1.10 删掉了这条路由**（见下「v1.10 变更摘要」），路由回到 29 条。v1.15 追加第 30 条 `cloud-wallets`（GET，逐账号积分）；v1.16 追加第 31 条 `cloud-pool`（GET，换号 bench 表）。
 
 | # | 方法 | 路径 | 用途 |
 | --- | --- | --- | --- |
@@ -85,8 +85,9 @@ tab 列表是 `client.js` 的 `TABS`（当前 :1471），中文标题在 `COPY`�
 | 28 | POST | `/marvis/cloud-qr-poll` | 轮询轮次状态：`pending` / `scanned` / `done` / `failed` / `expired` |
 | 29 | POST | `/marvis/cloud-qr-cancel` | 主动关掉轮次并回收临时浏览器目录 |
 | 30 | GET | `/marvis/cloud-wallets` | 逐账号积分：`{openid,tail,ok,total,used,avail,frozen,percent,status,reason}`，60 秒缓存，永不含 token |
+| 31 | GET | `/marvis/cloud-pool` | 换号 bench 表：`{ok,checkedAt,benched:[{openid,until,reason}]}`，`until` 为 unix 毫秒，过期行不返回 |
 
-第 31 个 handler 是前缀兜底 `notFoundEndpoint()`（`web-routes.js:520`，在 :535 追加）：`/marvis` 下其余路径统一 404，**只看 loopback、不看 method**——`POST /marvis/nope` 也是 404 而不是 405。
+第 32 个 handler 是前缀兜底 `notFoundEndpoint()`（`web-routes.js:520`，在 :535 追加）：`/marvis` 下其余路径统一 404，**只看 loopback、不看 method**——`POST /marvis/nope` 也是 404 而不是 405。
 
 只读路由都走 `readEndpoint`（:481），`?days` 统一经 `parseDays`（`web-routes-util.js:95`）校验为 1–90 的整数，默认 7，否则 400；`/summary` 的 `fresh=1` 绕过钱包 60 秒缓存，`fresh=0` 参与 single-flight（`walletOnce`，:102-113）：同一 token 的并发轮询只开一个网关连接。`/activity` 的 `limit` 默认 50、上限 200（`activityPayload`，:389）。`/routes` 只返回静态元数据，不读依赖、不碰网络。
 
@@ -265,6 +266,35 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' -d '{}' $B/marvis/cloud
   `check-hints`：检查建议表），导出面 43/316 → **45/319**。
 - `src/web-routes-actions.ts` 490 → 405 行；`src/web-routes-console.ts` 516（已红）→ 466 行。
 
+
+## v1.16 变更摘要
+
+一条后台心跳、一次租约长度修正、一层设置页可见性、以及换号的落盘。界面只多一枚徽标。
+
+- **后台续期**：新增 `src/cloud-renewer.ts`（第 53 个运行时模块）。`renewDueAccounts()` 扫一遍金库，
+  对每个 `shouldRefresh()` 为真的账号调 refresh 并写回；`startRenewalLoop()` 是 15 秒首扫 +
+  每 5 分钟一次的定时器，两次都 `unref()`。只在 `ctx.fiber` 存在时启动（真 Loader 实例），
+  裸 CLI/测试上下文不会留下定时器。此前续期只在"发一条消息"或"点检查登录状态"时发生。
+- **`renewedExpiry(current, expiresIn, now)`**（`src/cloud-refresh.ts`）取 `max(granted, current)`。
+  refresh 端点对每次请求都回 `expires_in: 7200`，此前被当成租约本身写进金库，
+  60 天的 QQ 账号一续期就显示"还剩 2 小时"。三处调用点（适配器 / 面板 / 心跳）统一。
+- **设置页可见性**三层：`Config.toJSON()`（手写 schemastery 3 兼容 JSON，不引入依赖）、
+  `VOLATILE_FIELDS` 五个字段带 `meta.volatile:true`、`settingsNamespaceOf(ctx)` 从
+  `ctx.fiber.entry.options.id` 取真实 namespace（回落 `'marvis'`）。
+  另有 `src/volatile.ts` 零依赖实现 cosmokit volatile 引用，表单写入下一次请求即生效。
+  **两个 provider 共用 namespace 时 `registerModelDiscovery` 只能注册一次**（`DUPLICATE_DISCOVERY`），
+  discovery 回调按 `request.provider` 分派。
+- **第 31 条路由 `GET /marvis/cloud-pool`**：返回 `{ok, checkedAt, benched:[{openid,until,reason}]}`，
+  `until` 是 unix 毫秒，过期行读取即丢。数据源是 `<stateDir>/cloud-pool.json`（`src/cloud-pool.ts`），
+  不是账号金库——金库丢了是身份丢失，这张表丢了只是多失败一次调用。
+- **换号**：`CloudAdapter` 在预检期（首字节之前）重试 AUTH / QUOTA / RATE_LIMITED / COOLDOWN
+  四类错误，最多 `maxSwitchesPerCall`（默认 2）次，每次先 bench 再 `pickCloudAccount`（优先不同
+  `loginType`），成功后 `selectAccount` 并写 `switch` 活动行。**一旦产出过任何 block 就绝不换**
+  （CONTRACTS-V2 C-P07）。没有可用账号时抛**原始错误**。`classifyCloudError` 补 402 → `QUOTA`。
+- **接口**：路由 30 → **31**、写动作仍 18 个、运行时模块 49 → **53**、导出面 48/341 → **52/367**、
+  文案 263 → **266** 键、测试文件 69 → **74**、测试 1629 → **1703**（1703 pass / 1 skip）。
+  存储新增一个文件 `cloud-pool.json`，其余格式未变。
+- 详见 `docs/UI.md` §27。
 
 ## v1.15 变更摘要
 

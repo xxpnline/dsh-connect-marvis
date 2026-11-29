@@ -6,6 +6,7 @@ export const COPY_ZH = {
   cloudNowUsing: "当前使用",
   cloudNowNone: "还没有选中账号",
   cloudCredits: "剩余 / 总额",
+  benchPaused: "暂停 {n} 分钟",
   cloudTotal: "总额",
   cloudUsableLabel: "个可用",
   cloudEmpty: "还没有账号。点下面的「从客户端导入」或扫码登录。",
