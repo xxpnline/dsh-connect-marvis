@@ -1,0 +1,203 @@
+/**
+ * The cloud half of the diagnostics list (v1.15).
+ *
+ * The local checks in `web-routes-console.ts` answer "is the Marvis gateway healthy", which
+ * stopped being the question once the console became cloud-only: a machine with no Marvis
+ * client installed at all is a perfectly healthy install. These four verdicts describe the
+ * vault the cloud provider actually reads.
+ *
+ * Split out of `web-routes-console.ts` for the same reason `fs-probe.ts` was: that module sits
+ * against the 500-line structure gate, and this is a self-contained read of one file.
+ *
+ * Nothing here touches the network, and nothing here returns a credential: the only fields
+ * that leave are counts, a whole-day figure, and whether an account can renew itself.
+ */
+import { listAccounts, type CloudAccountView } from './cloud-accounts.js'
+
+export interface CloudFacts {
+  accounts: number
+  usable: number
+  /** The openid the vault says is in use, or null when nothing is selected. */
+  active: string | null
+  /** Accounts that expire within the renewal window and still have a refresh token. */
+  renewing: number
+  /** Accounts that expire soon and cannot renew themselves any more. */
+  stranded: number
+  /** Accounts that have already expired. */
+  expired: number
+  /** Whole days until the closest expiry, or null when the vault is empty. */
+  nearestDays: number | null
+}
+
+/** A verdict before the hint table is applied; the console turns it into a `Check`. */
+export interface CloudVerdict {
+  id: string
+  level: 'ok' | 'warn' | 'fail'
+  label: string
+  labelEn: string
+  detail: string
+}
+
+/** Accounts without a refresh token that expire within this window are called out. */
+export const STRANDED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
+
+/** Read the vault and reduce it to counts and ages. Throws only when the file cannot be read. */
+export function cloudFacts(options: { home: string; env: NodeJS.ProcessEnv; now: number }): CloudFacts {
+  const nowMs = options.now
+  const day = 24 * 60 * 60 * 1000
+  const state = listAccounts({ home: options.home, env: options.env, now: () => nowMs })
+  const rows = state.accounts
+  // `expiresAt` is unix seconds (advisory upstream), so every comparison has to scale it.
+  const expiryMs = (row: CloudAccountView): number | null => (Number(row.expiresAt) > 0 ? Number(row.expiresAt) * 1000 : null)
+  let usable = 0
+  let renewing = 0
+  let stranded = 0
+  let expired = 0
+  let nearest: number | null = null
+  for (const row of rows) {
+    if (row.expired) expired += 1
+    else usable += 1
+    const at = expiryMs(row)
+    if (row.expired || at === null) continue
+    if (row.hasRefresh) renewing += 1
+    else if (at - nowMs < STRANDED_WINDOW_MS) stranded += 1
+    if (nearest === null || at < nearest) nearest = at
+  }
+  return {
+    accounts: rows.length,
+    usable,
+    active: state.active,
+    renewing,
+    stranded,
+    expired,
+    nearestDays: nearest === null ? null : Math.max(0, Math.round((nearest - nowMs) / day)),
+  }
+}
+
+/**
+ * The four cloud verdicts. `cloud === null` means the vault read threw, which is itself a
+ * finding: it must not degrade into "the vault looks fine".
+ */
+export function cloudVerdicts(facts: CloudFacts | null | undefined): CloudVerdict[] {
+  // Callers that build `BuildFacts` by hand (tests, older embedders) may omit the field; an
+  // absent vault read is the same finding as a failed one, never a silently clean vault.
+  const cloud = facts ?? null
+  const verdicts: CloudVerdict[] = []
+
+  if (cloud === null) {
+    verdicts.push({
+      id: 'cloud.vault',
+      level: 'fail',
+      label: '云端金库',
+      labelEn: 'Cloud vault',
+      detail: '读取云端账号库失败；文件可能损坏，可在「云端账号」页重新导入',
+    })
+  } else if (cloud.accounts === 0) {
+    verdicts.push({
+      id: 'cloud.vault',
+      level: 'warn',
+      label: '云端金库',
+      labelEn: 'Cloud vault',
+      detail: '云端账号库是空的；用「QQ 登录」「微信登录」或从客户端导入一个账号',
+    })
+  } else {
+    verdicts.push({
+      id: 'cloud.vault',
+      level: 'ok',
+      label: '云端金库',
+      labelEn: 'Cloud vault',
+      detail: `云端账号库有 ${cloud.accounts} 个账号`,
+    })
+  }
+
+  if (cloud === null) {
+    verdicts.push({ id: 'cloud.usable', level: 'warn', label: '可用账号', labelEn: 'Usable accounts', detail: '云端账号库读取失败，无法判断可用账号' })
+  } else if (cloud.usable === 0) {
+    verdicts.push({
+      id: 'cloud.usable',
+      level: 'fail',
+      label: '可用账号',
+      labelEn: 'Usable accounts',
+      detail: `${cloud.accounts} 个账号全部过期；重新登录其中一个即可恢复`,
+    })
+  } else {
+    verdicts.push({
+      id: 'cloud.usable',
+      level: 'ok',
+      label: '可用账号',
+      labelEn: 'Usable accounts',
+      detail: `${cloud.usable}/${cloud.accounts} 个账号仍可用（${cloud.expired} 个已过期）`,
+    })
+  }
+
+  if (cloud === null) {
+    verdicts.push({ id: 'cloud.renewal', level: 'warn', label: '续期窗口', labelEn: 'Renewal window', detail: '云端账号库读取失败，无法判断到期时间' })
+  } else if (cloud.accounts === 0) {
+    verdicts.push({ id: 'cloud.renewal', level: 'warn', label: '续期窗口', labelEn: 'Renewal window', detail: '还没有账号，续期无从谈起' })
+  } else if (cloud.stranded > 0) {
+    verdicts.push({
+      id: 'cloud.renewal',
+      level: 'warn',
+      label: '续期窗口',
+      labelEn: 'Renewal window',
+      detail: `${cloud.stranded} 个账号 ${cloud.nearestDays ?? '?'} 天内到期且没有 refresh token，到期后只能重新登录`,
+    })
+  } else if (cloud.expired > 0) {
+    verdicts.push({
+      id: 'cloud.renewal',
+      level: 'warn',
+      label: '续期窗口',
+      labelEn: 'Renewal window',
+      detail: `${cloud.expired} 个账号已过期；其余最近的在 ${cloud.nearestDays ?? '?'} 天后到期`,
+    })
+  } else {
+    verdicts.push({
+      id: 'cloud.renewal',
+      level: 'ok',
+      label: '续期窗口',
+      labelEn: 'Renewal window',
+      detail: `最近的在 ${cloud.nearestDays ?? '?'} 天后到期，可自动续期`,
+    })
+  }
+
+  if (cloud === null) {
+    verdicts.push({ id: 'cloud.credits', level: 'warn', label: '云端积分', labelEn: 'Cloud credits', detail: '云端账号库读取失败，积分未读取' })
+  } else if (cloud.usable === 0) {
+    verdicts.push({ id: 'cloud.credits', level: 'warn', label: '云端积分', labelEn: 'Cloud credits', detail: '没有可用账号，积分无法读取' })
+  } else {
+    verdicts.push({
+      id: 'cloud.credits',
+      level: 'ok',
+      label: '云端积分',
+      labelEn: 'Cloud credits',
+      detail: `${cloud.usable} 个可用账号的积分显示在「云端账号」页`,
+    })
+  }
+
+  // Which account the next cloud request will use. A vault with accounts but no active one
+  // still cannot answer, so this is a verdict of its own rather than a caption.
+  if (cloud === null) {
+    verdicts.push({ id: 'cloud.active', level: 'warn', label: '当前账号', labelEn: 'Active account', detail: '云端账号库读取失败，无法判断当前账号' })
+  } else if (cloud.accounts === 0) {
+    verdicts.push({ id: 'cloud.active', level: 'warn', label: '当前账号', labelEn: 'Active account', detail: '还没有账号可用' })
+  } else if (!cloud.active) {
+    verdicts.push({
+      id: 'cloud.active',
+      level: 'warn',
+      label: '当前账号',
+      labelEn: 'Active account',
+      detail: `${cloud.accounts} 个账号里没有选中任何一个；在「云端账号」页点一行即可选定`,
+    })
+  } else {
+    const tail = cloud.active.length > 4 ? cloud.active.slice(-4) : cloud.active
+    verdicts.push({
+      id: 'cloud.active',
+      level: cloud.usable > 0 ? 'ok' : 'warn',
+      label: '当前账号',
+      labelEn: 'Active account',
+      detail: `当前使用尾号 ${tail} 的账号`,
+    })
+  }
+
+  return verdicts
+}

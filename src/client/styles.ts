@@ -50,7 +50,10 @@ export const CSS = [
   // one swaps border colour plus one step of lightness -- the workbuddy rule that LIGHTNESS
   // carries the state, never thickness. A pill strip reads as a form control; cards read as
   // places you can go.
-  '.dcm-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0 0 14px;padding:0;border:0;background:transparent}',
+  // v1.15.1: four tracks, not three. The count is hard-coded on purpose -- `auto-fit` with a
+  // zero minimum would happily fit every tab on one row and then wrap on the sixth, so the
+  // strip would go wrong again the day a tab is added rather than at the day it is laid out.
+  '.dcm-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:0 0 14px;padding:0;border:0;background:transparent}',
   '.dcm-tab{display:block;min-width:0;padding:8px 11px;border:1px solid var(--dcm-hairline);border-radius:10px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-tertiary);font:inherit;font-size:13px;font-weight:600;line-height:19px;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:border-color .15s var(--dcm-ease),background-color .15s var(--dcm-ease),color .15s var(--dcm-ease)}',
   '.dcm-tab-on{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-2);border-color:var(--dsw-alias-state-business-primary)}',
   '@media (hover:hover){.dcm-tab:not(.dcm-tab-on):hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-2);border-color:var(--dsw-alias-border-l2)}}',
@@ -386,6 +389,12 @@ export const CSS = [
   '.dcm-settings *, .dcm-settings *::before, .dcm-settings *::after{transition-duration:0s !important;animation-duration:0s !important}',
   '@media (hover:hover){.dcm-card:hover{transform:none}}',
   '}',
+  // --- v1.15 cloud rows: the "in use" caption and the two-line credit cell ---------
+  '.dcm-cloud-now{display:flex;align-items:baseline;gap:6px;margin:0 0 6px;padding:0 2px;font-size:12px;line-height:1.4;color:var(--dsw-alias-label-tertiary)}',
+  '.dcm-cloud-now-k{flex:0 0 auto;letter-spacing:.02em}',
+  '.dcm-cloud-now-v{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary);font-weight:600;font-variant-numeric:tabular-nums}',
+  '.dcm-pool-credit-cell{display:flex;flex-direction:column;align-items:flex-end;gap:2px;min-width:0}',
+  '.dcm-pool-credit{color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums;white-space:nowrap}',
 ].join('')
 
 /** Rewrite our own <style> node so a hot reload cannot stack copies. */

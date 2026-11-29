@@ -13,6 +13,16 @@ import { existsSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+/** Poll until `done()` is true. Returns the elapsed time; throws at the deadline. */
+async function waitFor(done, label, deadlineMs = 8000) {
+  const started = Date.now()
+  while (Date.now() - started < deadlineMs) {
+    if (done()) return Date.now() - started
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  throw new Error(`still not true after ${deadlineMs} ms: ${label}`)
+}
+
 import {
   QR_LIFETIME_MS,
   authorizeUrlFor,
@@ -91,7 +101,7 @@ test('Q-07 a profile the browser keeps locked is swept on a retry, not abandoned
   }
   try {
     sweepProfileForTest(dir, flaky)
-    await new Promise((resolve) => setTimeout(resolve, 1200))
+    await waitFor(() => calls >= 3, 'the sweeper retried twice')
     assert.equal(calls, 3, 'the sweeper retried twice after the first failure')
     assert.equal(existsSync(dir), false, 'the third attempt finished the sweep')
   } finally {
@@ -108,7 +118,7 @@ test('Q-08 sweeping a temp root removes only this plugin’s profiles', async ()
     mkdirSync(join(root, 'somebody-else'))
     const removed = sweepQrProfiles(root)
     assert.equal(removed, 2)
-    await new Promise((resolve) => setTimeout(resolve, 1200))
+    await waitFor(() => !existsSync(join(root, 'marvis-qr-aaa')), 'the first profile is gone')
     assert.equal(existsSync(join(root, 'marvis-qr-aaa')), false)
     assert.equal(existsSync(join(root, 'marvis-qr-bbb')), false)
     assert.equal(existsSync(join(root, 'somebody-else')), true)

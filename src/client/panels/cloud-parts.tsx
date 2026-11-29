@@ -33,6 +33,54 @@ export interface CloudHealth {
 }
 
 /**
+ * What one vault account still has left, as `/marvis/cloud-wallets` reported it.
+ *
+ * The numbers arrive as strings from the Marvis endpoint; the reader below converts once so no
+ * renderer has to remember. `ok: false` means the endpoint refused that account -- the row then
+ * says so instead of drawing a zero balance as if the account were empty.
+ */
+export interface AccountCredits {
+  openid: string
+  tail: string
+  ok: boolean
+  total: number
+  used: number
+  avail: number
+  percent: number | null
+  reason: string
+}
+
+export function readCredits(payload: unknown): Record<string, AccountCredits> {
+  const seen: Record<string, AccountCredits> = {}
+  if (!isRecord(payload) || !Array.isArray(payload.accounts)) return seen
+  for (const raw of payload.accounts) {
+    if (!isRecord(raw) || typeof raw.openid !== 'string') continue
+    seen[raw.openid] = {
+      openid: raw.openid,
+      tail: String(raw.tail ?? ''),
+      ok: raw.ok === true,
+      total: Number(raw.total ?? 0) || 0,
+      used: Number(raw.used ?? 0) || 0,
+      avail: Number(raw.avail ?? 0) || 0,
+      percent: typeof raw.percent === 'number' ? raw.percent : null,
+      reason: String(raw.reason ?? ''),
+    }
+  }
+  return seen
+}
+
+/**
+ * The credits line for one row: "9,993,696 / 10,000,000", or a dash when the vault answered but
+ * that account's wallet call failed. Grouping separators only -- the unit is in the section
+ * heading, so the cell stays narrow enough for the 560px panel.
+ */
+export function creditText(credits: AccountCredits | undefined): string {
+  if (!credits || !credits.ok) return '—'
+  const nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
+  return nf.format(credits.avail) + ' / ' + nf.format(credits.total)
+}
+
+/**
  * One in-console sign-in round. `phase` is the server's word: `pending` while the code is on
  * screen, `scanned` once the phone approved (the callback is then on the server, never here),
  * and `failed` / `expired` with a `reason` the user can act on.
@@ -119,6 +167,7 @@ export function accountLine(
   text: Text,
   busy: boolean,
   health: CloudHealth | undefined,
+  credits: AccountCredits | undefined,
   actions: {
     onSelect: (openid: string) => void
     onRename: (account: CloudAccount) => void
@@ -180,8 +229,17 @@ export function accountLine(
     React.createElement('div', { className: 'dcm-pool-who' }, head),
     React.createElement(
       'div',
-      { className: 'dcm-pool-credits dcm-cloud-expiry', 'data-dsh-ui': 'marvis-cloud-expiry-' + key },
-      dateText(account.expiresAt),
+      { className: 'dcm-pool-credits dcm-pool-credit-cell' },
+      React.createElement(
+        'span',
+        { key: 'credits', className: 'dcm-pool-credit', 'data-dsh-ui': 'marvis-cloud-credit-' + key },
+        creditText(credits),
+      ),
+      React.createElement(
+        'span',
+        { key: 'expiry', className: 'dcm-cloud-expiry', 'data-dsh-ui': 'marvis-cloud-expiry-' + key },
+        dateText(account.expiresAt),
+      ),
     ),
     React.createElement('div', { className: 'dcm-pool-state', 'data-dsh-ui': 'marvis-cloud-state-' + key }, state),
     React.createElement(

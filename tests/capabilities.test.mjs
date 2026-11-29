@@ -39,11 +39,16 @@ function makeConfig(dir, overrides = {}) {
 
 /**
  * A payload context whose every credential is the canary string, so any leak is detectable.
- * @param {{dir?: string, accounts?: any[], wallet?: any, config?: any}} [input]
+ *
+ * v1.15: `cloudOnly` is not part of normalizeConfig's whitelist (it is a display mode read off
+ * raw config or MARVIS_CLOUD_ONLY), so it has to be stamped onto the normalized object. The
+ * default here is false: these tests are about the gateway verdicts, and the cloud branch has
+ * its own case below.
+ * @param {{dir?: string, accounts?: any[], wallet?: any, config?: any, cloudOnly?: boolean}} [input]
  */
-function makeContext({ dir = tempDir(), accounts = [], wallet = null, config = {} } = {}) {
+function makeContext({ dir = tempDir(), accounts = [], wallet = null, config = {}, cloudOnly = false } = {}) {
   return {
-    config: makeConfig(dir, { gatewayToken: SENSITIVE, ...config }),
+    config: { ...makeConfig(dir, { gatewayToken: SENSITIVE, ...config }), cloudOnly },
     home: dir,
     env: {},
     locale: 'zh-CN',
@@ -171,7 +176,7 @@ test('T07 capabilitiesPayload exposes coverage, lane metadata and evidenced nega
 })
 
 test('T08 diagnosticsPayload returns at least 8 checks, each with the four display fields', async () => {
-  const payload = await diagnosticsPayload(makeContext())
+  const payload = await diagnosticsPayload(makeContext({ cloudOnly: false }))
   assert.ok(Array.isArray(payload.checks))
   assert.ok(payload.checks.length >= 8, `expected >= 8 checks, got ${payload.checks.length}`)
   const ids = new Set()
@@ -198,6 +203,32 @@ test('T08 diagnosticsPayload returns at least 8 checks, each with the four displ
   ]) {
     assert.ok(ids.has(required), `missing check ${required}`)
   }
+})
+
+test('T08b the cloud-only install reports the cloud verdicts and none of the gateway ones', async () => {
+  // The product ships cloud-only by default now, so this is the shape users actually see.
+  const payload = await diagnosticsPayload(makeContext({ cloudOnly: true }))
+  const ids = payload.checks.map((item) => item.id).sort()
+  assert.deepEqual(ids, [
+    'budget.over',
+    'cloud.active',
+    'cloud.credits',
+    'cloud.renewal',
+    'cloud.usable',
+    'cloud.vault',
+    'models.count',
+    'state.dir',
+  ])
+  for (const item of payload.checks) {
+    for (const field of ['id', 'level', 'label', 'labelEn', 'detail']) {
+      assert.equal(typeof item[field], 'string', `${item.id}.${field} must be a string`)
+      assert.ok(item[field].length > 0, `${item.id}.${field} must not be empty`)
+    }
+  }
+  // Nothing about a gateway that is not installed may appear.
+  assert.equal(ids.some((id) => id.startsWith('gateway.')), false)
+  assert.equal(ids.includes('auth.source'), false)
+  assert.equal(ids.includes('wallet.fresh'), false)
 })
 
 test('T09 summary counts match the checks, and every level is exercised', async () => {
@@ -252,7 +283,7 @@ test('T12 a stale snapshot and an over-budget day are reported as warn and fail'
     join(dir, 'snapshots.json'),
     JSON.stringify({ version: 1, updatedAt: 0, days: { [staleDay]: { avail: 1, total: 2, used: 1, frozen: 0 } } }),
   )
-  const payload = await diagnosticsPayload(makeContext({ dir, config: { budgetDailyTokens: 100 } }))
+  const payload = await diagnosticsPayload(makeContext({ dir, cloudOnly: false, config: { budgetDailyTokens: 100 } }))
   const age = payload.checks.find((item) => item.id === 'snapshots.age')
   assert.equal(age.level, 'warn')
   assert.match(age.detail, /每日快照可能没在跑/)

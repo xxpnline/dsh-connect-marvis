@@ -3,7 +3,7 @@ import * as React from 'react'
 import { REFRESH_MS } from './types.js'
 import {
   SUMMARY_PATH, SNAPSHOTS_PATH, USAGE_PATH, MODELS_PATH, CAPABILITIES_PATH,
-  DIAGNOSTICS_PATH, ACTIVITY_PATH, POOL_PATH,
+  DIAGNOSTICS_PATH, ACTIVITY_PATH, CLOUD_ACCOUNTS_PATH, CLOUD_WALLETS_PATH,
 } from './types.js'
 
 export interface PollOptions<T> {
@@ -123,13 +123,15 @@ export interface AllData {
   capabilities: unknown
   diagnostics: unknown
   activity: unknown
-  pool: unknown
+  /** v1.15: the cloud vault replaced the local pool as the account surface. */
+  cloudAccounts: unknown
+  cloudWallets: unknown
   /** Keys of the reads that failed this round; empty when everything answered. */
   failed: DataFailure[]
 }
 
 /**
- * The eight reads the console makes on every poll.
+ * The nine reads the console makes on every poll.
  *
  * One table instead of eight positional indexes: the order and the key have to agree, and
  * keeping them in two places is how a route ends up reported under the wrong name when one is
@@ -143,7 +145,8 @@ const DASHBOARD_READS: ReadonlyArray<{ key: Exclude<keyof AllData, 'failed'>; pa
   { key: 'capabilities', path: CAPABILITIES_PATH },
   { key: 'diagnostics', path: DIAGNOSTICS_PATH },
   { key: 'activity', path: ACTIVITY_PATH + '?limit=20' },
-  { key: 'pool', path: POOL_PATH },
+  { key: 'cloudAccounts', path: CLOUD_ACCOUNTS_PATH },
+  { key: 'cloudWallets', path: CLOUD_WALLETS_PATH },
 ]
 
 export function readAll(): Promise<AllData> {
@@ -156,7 +159,8 @@ export function readAll(): Promise<AllData> {
       capabilities: null,
       diagnostics: null,
       activity: null,
-      pool: null,
+      cloudAccounts: null,
+      cloudWallets: null,
       failed: [],
     }
     DASHBOARD_READS.forEach((read, index) => {

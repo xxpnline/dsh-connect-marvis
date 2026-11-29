@@ -1,15 +1,19 @@
 import * as React from 'react'
 import { EmptyState, LoadError, Modal, Row, Section } from '../ui.js'
 import { fetchJson, postJson, describeError } from '../data.js'
+import { isRecord } from '../types.js'
+import { ActivitySection, activityNextOffset, activityQuery, type ActivityItem, type ActivityPage } from './activity.js'
 import { formatText } from '../format.js'
 import {
   dateText,
   errorText,
   pick,
+  readCredits,
   readHealth,
   readQrSession,
   readState,
   accountLine,
+  type CloudAccount,
   type CloudHealth,
   type CloudState,
   type QrSession,
@@ -24,10 +28,17 @@ import {
  * when the browser cannot come back to us. Nothing here holds a token in React state — the
  * routes only ever return the masked projection.
  */
-export function CloudPanel(props: { text: Text }): React.ReactElement {
+export function CloudPanel(props: { text: Text; data?: unknown }): React.ReactElement {
   const text = props.text
+  // The vault and the per-account wallets are two of the nine reads the console polls. The panel
+  // still re-reads right after an action (a rename has to show immediately), but the first paint
+  // no longer needs a round trip of its own -- it rides the poller like every other tab.
+  const polled = isRecord(props.data) ? props.data : {}
+  const polledState = readState(polled.cloudAccounts)
+  const credits = readCredits(polled.cloudWallets)
   const statePair = React.useState<CloudState | null>(null)
-  const state = statePair[0]
+  // Local wins once an action has re-read; the polled copy is what fills the first frame.
+  const state = statePair[0] || polledState
   const setState = statePair[1]
   const busyPair = React.useState(false)
   const busy = busyPair[0]
@@ -64,6 +75,13 @@ export function CloudPanel(props: { text: Text }): React.ReactElement {
   const loadErrorPair = React.useState('')
   const loadError = loadErrorPair[0]
   const setLoadError = loadErrorPair[1]
+  // v1.15: the activity log lives on this tab now. Same rules as it had on the accounts tab --
+  // the unfiltered first page is the poll itself, so opening the tab costs no extra request.
+  const activityPagePair = React.useState<ActivityPage | null>(null)
+  const activityPage = activityPagePair[0]
+  const setActivityPage = activityPagePair[1]
+  const activityBusyPair = React.useState(false)
+  const setActivityBusy = activityBusyPair[1]
 
   const refresh = React.useCallback(function (): void {
     fetchJson('/marvis/cloud-accounts')
@@ -83,6 +101,29 @@ export function CloudPanel(props: { text: Text }): React.ReactElement {
   React.useEffect(() => {
     refresh()
   }, [refresh])
+
+  const loadActivity = function (kind: string | null, offset: number, append: boolean): void {
+    if (!kind && offset === 0) { setActivityPage(null); return }
+    setActivityBusy(true)
+    fetchJson(activityQuery(kind, offset, 20)).then(
+      (payload) => {
+        const record = isRecord(payload) ? payload : {}
+        const rows = Array.isArray(record.items) ? (record.items as ActivityItem[]) : []
+        const previous = append && activityPage && activityPage.kind === kind ? activityPage.rows : []
+        setActivityPage({ kind: kind, rows: previous.concat(rows), next: activityNextOffset(payload) })
+        setActivityBusy(false)
+      },
+      (error: unknown) => {
+        setActivityPage({ kind: kind, rows: [], next: null, error: describeError(error) })
+        setActivityBusy(false)
+      },
+    )
+  }
+  const pickKind = function (kind: string | null): void { loadActivity(kind, 0, false) }
+  const loadMore = function (): void {
+    if (!activityPage || activityPage.next === null) return
+    loadActivity(activityPage.kind, activityPage.next, true)
+  }
 
   const run = function (label: string, task: () => Promise<unknown>): void {
     setBusy(true)
@@ -242,6 +283,11 @@ export function CloudPanel(props: { text: Text }): React.ReactElement {
 
   const accounts = state ? state.accounts : []
   const healthNote = Object.keys(health).length > 0 ? pick(text, 'cloudCheckHint') : ''
+  const currentLabel = function (list: CloudAccount[], none: string): string {
+    const active = list.find((item) => item.active)
+    if (!active) return none
+    return active.label || active.tail || active.openid || none
+  }
 
   const rows =
     !loaded
@@ -256,7 +302,7 @@ export function CloudPanel(props: { text: Text }): React.ReactElement {
         hint: pick(text, 'cloudEmptyHint'),
       })]
       : accounts.map((account) =>
-          accountLine(account, text, busy, health[account.openid], {
+          accountLine(account, text, busy, health[account.openid], credits[account.openid], {
             onSelect: (openid) => run(pick(text, 'cloudSetActive'), () => postJson('/marvis/cloud-select', { openid })),
             onRelogin: (item) => startLogin(item.loginType === 'WX' ? 'WX' : 'QC'),
             onRename: (item) => {
@@ -323,6 +369,16 @@ export function CloudPanel(props: { text: Text }): React.ReactElement {
     React.createElement(
       Section,
       { title: pick(text, 'cloudTitle'), ui: 'cloud-accounts' },
+      React.createElement(
+        'p',
+        { key: 'current', className: 'dcm-cloud-now', 'data-dsh-ui': 'marvis-cloud-now' },
+        React.createElement('span', { key: 'k', className: 'dcm-cloud-now-k' }, pick(text, 'cloudNowUsing')),
+        React.createElement(
+          'span',
+          { key: 'v', className: 'dcm-cloud-now-v' },
+          currentLabel(accounts, pick(text, 'cloudNowNone')),
+        ),
+      ),
       loadError ? React.createElement(LoadError, {
         key: 'load-error',
         message: formatText(pick(text, 'loadFailed'), { message: loadError }),
@@ -392,6 +448,13 @@ export function CloudPanel(props: { text: Text }): React.ReactElement {
         ),
       ),
     ),
+    ActivitySection({
+      text: text,
+      activity: polled.activity,
+      page: activityPage,
+      onPick: pickKind,
+      onMore: loadMore,
+    }),
     message ? React.createElement('p', { key: 'msg', className: 'dcm-muted' }, message) : null,
     dialogNode,
   )

@@ -19,6 +19,10 @@ export const ACTION_IMPORT = '/marvis/accounts-import'
 export const ACTION_REDETECT = '/marvis/accounts-redetect'
 export const ACTIVITY_PATH = '/marvis/activity'
 export const POOL_PATH = '/marvis/pool'
+// v1.15: the cloud vault is the only account surface the console shows, so its two reads
+// belong in the same table as the rest instead of being hard-coded in the panel.
+export const CLOUD_ACCOUNTS_PATH = '/marvis/cloud-accounts'
+export const CLOUD_WALLETS_PATH = '/marvis/cloud-wallets'
 export const ACTION_POOL = '/marvis/pool-policy'
 export const REFRESH_MS = 5 * 60 * 1000
 export const PILL_SLOT = 'conversation.input.right'

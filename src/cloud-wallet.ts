@@ -1,0 +1,237 @@
+/**
+ * Per-account credit readings from the cloud endpoint (v1.15).
+ *
+ * The vault only knows who is logged in, not how much each login has left. The cloud side
+ * answers that at `POST /v3/marvis_get_wallet`, signed the same way the renewal endpoint is
+ * (`md5(body + timestampMs + accessKey + nonce)`), and it answers per credential — which is
+ * exactly what the cloud account panel needs: one number per row, not one global balance.
+ *
+ * Provenance: `cap/wallet.py` in the public MIT implementation
+ * <https://github.com/yy158358/Marvis-proxy-public> at commit
+ * `219056ee4372a983613437707e95dd141d32219a`. The payload's numbers arrive as STRINGS
+ * (`"total_tokens": "10000000"`), so every field goes through a number parser.
+ *
+ * Rules here:
+ *   1. One bad account never fails the batch — its row carries `ok: false` and a reason.
+ *   2. Results are cached per token for `WALLET_TTL_MS`; the panel polls, the endpoint does not.
+ *   3. Nothing but the openid tail, the numbers and the reason leaves this module.
+ */
+import { createHash } from 'node:crypto'
+import {
+  credentialsFromAccount,
+  readCloudAccounts,
+  tailOf,
+  type CloudAccountRecord,
+  type CloudAccountsOptions,
+} from './cloud-accounts.js'
+import { refreshAccessKey, refreshNonce } from './cloud-refresh.js'
+import { safeMessage } from './web-routes-util.js'
+
+/** The endpoint path; the host is the same one renewal uses. */
+export const CLOUD_WALLET_PATH = '/v3/marvis_get_wallet'
+export const CLOUD_WALLET_BASE = 'https://yybadaccess.3g.qq.com'
+export const CLOUD_WALLET_BUSINESS_ID = 'marvis_client'
+/** Sixty seconds, same as the reference implementation: the endpoint can take ten seconds. */
+export const WALLET_TTL_MS = 60000
+
+/** The request body the endpoint expects; an empty object, sent verbatim into the signature. */
+export function walletBody(): string {
+  return '{}'
+}
+
+/** `md5(body + timestampMs + accessKey + nonce)` — lowercase hex. */
+export function walletSignature(
+  body: string,
+  timestampMs: number,
+  nonce: string,
+  accessKey: string = refreshAccessKey(),
+): string {
+  return createHash('md5').update(`${body}${timestampMs}${accessKey}${nonce}`).digest('hex')
+}
+
+const LOGIN_TYPE_NUM: Record<string, string> = { QC: '1', WX: '2' }
+
+export interface WalletCredentials {
+  openid: string
+  accessToken: string
+  guid: string
+  loginType: string
+}
+
+export function walletHeaders(
+  credentials: WalletCredentials,
+  timestampMs: number,
+  nonce: string,
+): Record<string, string> {
+  const body = walletBody()
+  return {
+    'Content-Type': 'application/json; charset=utf-8',
+    Accept: '*/*',
+    'Ual-Access-Businessid': CLOUD_WALLET_BUSINESS_ID,
+    'Ual-Access-Timestamp': String(timestampMs),
+    'Ual-Access-Nonce': nonce,
+    'Ual-Access-Signature': walletSignature(body, timestampMs, nonce),
+    'Ual-Access-Openid': credentials.openid,
+    'Ual-Access-Access-Token': credentials.accessToken,
+    'Ual-Access-Login-Type': LOGIN_TYPE_NUM[credentials.loginType] ?? '2',
+    'Ual-Access-Guid': credentials.guid,
+  }
+}
+
+/** One account's reading, as the panel shows it. */
+export interface AccountWallet {
+  openid: string
+  tail: string
+  ok: boolean
+  total: number
+  used: number
+  avail: number
+  frozen: number
+  /** `used / total` as a percentage with one decimal, or null when total is zero. */
+  percent: number | null
+  /** The endpoint's own `status` field (1 = normal). */
+  status: number | null
+  reason: string
+}
+
+interface WalletPayload {
+  code?: number | string
+  msg?: string
+  data?: {
+    total_tokens?: unknown
+    used_tokens?: unknown
+    avail_tokens?: unknown
+    frozen_tokens?: unknown
+    status?: unknown
+  }
+}
+
+function toNum(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Number(value)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return 0
+}
+
+/** Turn a raw endpoint answer into one account's reading; never throws on shape. */
+export function parseWalletResponse(payload: WalletPayload | null, credentials: WalletCredentials): AccountWallet {
+  const base = { openid: credentials.openid, tail: tailOf(credentials.openid) }
+  const code = toNum(payload?.code)
+  if (!payload || code !== 0) {
+    return {
+      ...base,
+      ok: false,
+      total: 0,
+      used: 0,
+      avail: 0,
+      frozen: 0,
+      percent: null,
+      status: null,
+      reason: payload?.msg ? String(payload.msg) : `code=${payload?.code ?? 'none'}`,
+    }
+  }
+  const data = payload.data ?? {}
+  const total = toNum(data.total_tokens)
+  const used = toNum(data.used_tokens)
+  const avail = toNum(data.avail_tokens)
+  const frozen = toNum(data.frozen_tokens)
+  const status = data.status === undefined || data.status === null ? null : toNum(data.status)
+  return {
+    ...base,
+    ok: true,
+    total,
+    used,
+    avail,
+    frozen,
+    percent: total > 0 ? Math.round((used * 1000) / total) / 10 : null,
+    status,
+    reason: '',
+  }
+}
+
+export interface WalletDeps {
+  fetchImpl?: typeof fetch
+  baseUrl?: string
+  now?: () => number
+  random?: () => number
+}
+
+/** Read one account's credits. Resolves to `ok: false` for transport and parse failures. */
+export async function fetchAccountWallet(
+  record: CloudAccountRecord,
+  deps: WalletDeps = {},
+): Promise<AccountWallet> {
+  const credentials = credentialsFromAccount(record)
+  const nowMs = Number((deps.now ?? Date.now)())
+  const nonce = refreshNonce(deps.random ?? Math.random)
+  const fetchImpl = deps.fetchImpl ?? fetch
+  let text: string
+  try {
+    const response = await fetchImpl(`${deps.baseUrl ?? CLOUD_WALLET_BASE}${CLOUD_WALLET_PATH}`, {
+      method: 'POST',
+      headers: walletHeaders(credentials, nowMs, nonce),
+      body: walletBody(),
+    })
+    text = await response.text()
+  } catch (err) {
+    return { ...parseWalletResponse(null, credentials), reason: safeMessage(err) }
+  }
+  let payload: WalletPayload | null = null
+  try {
+    payload = JSON.parse(text) as WalletPayload
+  } catch {
+    return { ...parseWalletResponse(null, credentials), reason: `not JSON: ${text.slice(0, 80)}` }
+  }
+  return parseWalletResponse(payload, credentials)
+}
+
+interface CacheEntry {
+  at: number
+  wallet: AccountWallet
+  token: string
+}
+
+const CACHE = new Map<string, CacheEntry>()
+
+/** Test seam: drop the process-wide cache between cases. */
+export function resetWalletCache(): void {
+  CACHE.clear()
+}
+
+export interface CloudWalletReport {
+  ok: true
+  checkedAt: number
+  /** Which account the cloud provider would use right now. */
+  active: string | null
+  accounts: AccountWallet[]
+}
+
+export interface CloudWalletOptions extends CloudAccountsOptions, WalletDeps {
+  /** Bypass the TTL cache (the panel's explicit refresh). */
+  force?: boolean
+}
+
+/**
+ * Read every vaulted account's credits, in parallel, with a per-token TTL cache.
+ *
+ * The vault read is separate from the network reads so a corrupt vault reports as a read
+ * error rather than as "every account is dead".
+ */
+export async function cloudWalletReport(options: CloudWalletOptions = {}): Promise<CloudWalletReport> {
+  const state = readCloudAccounts(options)
+  const nowMs = Number((options.now ?? Date.now)())
+  const accounts = await Promise.all(
+    state.accounts.map(async (record) => {
+      const cached = CACHE.get(record.openid)
+      if (!options.force && cached && cached.token === record.accessToken && nowMs - cached.at < WALLET_TTL_MS) {
+        return cached.wallet
+      }
+      const wallet = await fetchAccountWallet(record, options)
+      CACHE.set(record.openid, { at: nowMs, wallet, token: record.accessToken })
+      return wallet
+    }),
+  )
+  return { ok: true, checkedAt: nowMs, active: state.active, accounts }
+}

@@ -39,6 +39,9 @@ test('H03 every check the server emits has a hint, and every hint has a check', 
     snapshots: { file: 'snapshots.json', at: null },
     wallet: null,
     modelCount: 0,
+    // v1.15: BuildFacts carries the cloud vault. An empty vault is still a read, which is what
+    // this fixture means by "nothing configured"; null would mean the read threw.
+    cloud: { accounts: 0, usable: 0, active: null, renewing: 0, stranded: 0, expired: 0, nearestDays: null },
   }
   const report = {
     gateway: { host: '127.0.0.1', port: 10123, reachable: false, agentReady: false, authSource: '', maskedToken: '' },
@@ -49,10 +52,17 @@ test('H03 every check the server emits has a hint, and every hint has a check', 
     budget: { enabled: true, dailyTokens: 0, usedTokens: 0 },
     errors: [],
   }
-  const ids = buildChecks({ config: { budgetEnabled: true } }, report, facts).map((item) => item.id)
+  // v1.15: the table has to cover both modes, and which verdicts appear depends on the mode,
+  // so both are asked. Every id either path can emit must have a hint row, and every row must
+  // belong to some path (otherwise it is dead advice left behind by a removed verdict).
+  const gatewayIds = buildChecks({ config: { budgetEnabled: true, cloudOnly: false } }, report, facts).map((item) => item.id)
+  const cloudIds = buildChecks({ config: { budgetEnabled: true, cloudOnly: true } }, report, facts).map((item) => item.id)
+  const ids = [...gatewayIds, ...cloudIds]
   for (const id of ids) {
     assert.ok(Object.prototype.hasOwnProperty.call(CHECK_HINTS, id), `check ${id} has no hint row`)
   }
+  assert.ok(cloudIds.length >= 8, `cloud mode emits its own verdicts, got ${cloudIds.length}`)
+  assert.equal(gatewayIds.some((id) => id.startsWith('cloud.')), false, 'gateway mode emits no cloud verdicts')
   const emitted = new Set(ids)
   // `check.error` is the fallback the runner pushes when one check throws; it only appears on a
   // broken input, so it can never be observed here but must still carry advice.

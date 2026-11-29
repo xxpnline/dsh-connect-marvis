@@ -6,6 +6,7 @@
  * the envelope and the status policy, and this file only builds one payload. The split exists
  * because the plan caps a single file in this scope at 500 lines.
  */
+import { cloudOnly } from './cloud-config.js'
 import { listAccounts } from './cloud-accounts.js'
 import { AccountStore } from './accounts.js'
 import { CODES, MarvisError, type Locale } from './errors.js'
@@ -201,6 +202,10 @@ export async function handleSummary(o: SummaryContext, url: URL, { days, now }: 
     budget: budgetView(usage, o.config, now),
     accounts: accountsView(accounts, active?.id ?? null, now, o.locale),
     cloud: cloudView(o, now, warnings),
+    // v1.15.1: which transport this install actually uses. The console has one provider in
+    // cloud-only mode, so a status line about the local gateway would describe a probe of
+    // something the plugin never calls. Reported as data rather than inferred on the client.
+    mode: cloudOnly(o.config, o.env) ? 'cloud' : 'gateway',
     account,
     limiter,
     selection: selectionView(url, o.config, o.locale, { home: o.home, env: o.env }),
