@@ -1,4 +1,8 @@
 {
+  "meta": {
+    "title": "Marvis 连接器",
+    "description": "把本机 Marvis gateway 与云端账号池接入 DeepSeek Harness：自动换号、额度体检、扫码登录。"
+  },
   "absentTitle": "本服务不提供的能力",
   "accountFingerprint": "账号指纹",
   "accountReason": "原因",

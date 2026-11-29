@@ -1,6 +1,7 @@
 {
   "name": "dsh-connect-marvis",
-  "version": "1.13.0",
+  "version": "1.14.0",
+  "icon": "icons/dsh-connect-marvis.svg",
   "description": "Marvis (local gateway at 127.0.0.1:10123) as a DeepSeek Harness LLM provider.",
   "type": "module",
   "main": "./lib/index.js",
@@ -11,6 +12,7 @@
   "files": [
     "lib",
     "locale",
+    "icons",
     "cordis.patch.yml",
     "docs",
     "README.md"

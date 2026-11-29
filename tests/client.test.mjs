@@ -155,8 +155,10 @@ test('C05 inline copy keys and values equal locale/zh.json and locale/en.json', 
   const { module } = loadBundle()
   for (const locale of ['zh', 'en']) {
     const file = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'locale', `${locale}.json`), 'utf8'))
-    assert.equal(Array.from(module.__test.copyKeys(locale)).join(','), Object.keys(file).sort().join(','))
-    for (const key of Object.keys(file)) {
+    // v1.14: meta carries the plugin-list title/description, not an inline copy key.
+    const flat = Object.keys(file).filter((key) => key !== 'meta')
+    assert.equal(Array.from(module.__test.copyKeys(locale)).join(','), flat.sort().join(','))
+    for (const key of flat) {
       assert.equal(module.__test.copyValue(locale, key), file[key], `${locale}.${key} drifted`)
     }
   }

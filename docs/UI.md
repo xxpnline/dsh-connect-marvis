@@ -887,3 +887,40 @@ v1.12 把这四件事照搬了过来。
 `T03b` 的四个坑见 `docs/CONSOLE.md` 的 v1.13 摘要，其中最后一条最值得记：
 **`createWebRoutes` 不传 `home` 时会去读开发机真实的 `~/.dsh/marvis`** —— 测试看似在测夹具，
 其实在测本机的金库。
+
+## §24 v1.14 插件图标：由 Host 内联，不是运行时请求
+
+设置 → 插件列表里那一行原来只有文字，因为 `package.json` 既没有顶层 `icon`，也没有 `exports["./icon"]`。
+补上之后整条链路是：
+
+1. **清单声明**：顶层 `"icon": "icons/dsh-connect-marvis.svg"`（相对清单目录）。
+2. **Host 校验**（`dsh-app-boot` 的 `iconOf()`）：必须相对路径；`realpath` 必须留在包目录里；
+   必须普通文件；**上限 256 KiB**；扩展名必须在 `.svg / .png / .jpg / .jpeg / .webp` 之内。
+   任何一条不满足都不报错崩掉，而是回退默认图 —— 这类失败在界面上是沉默的，改完必须肉眼确认。
+3. **内联**：Host 读成字节，拼成 `data:<mediaType>;base64,…` 交给前端，前端直接 `<img src>`。
+   所以**没有运行时请求、没有相对路径解析**，图标随包走。
+4. **列表标题**：`dictionariesOf()` 读同级 `locale/*.json` 的 `meta.title` / `meta.description`
+   （必须是非空字符串），没有就回退 `package.json.name`。
+
+### 画的时候守的几条
+
+- **128×128 viewBox**，圆角方块 28px 半径、四周留 4px。邻居 minimaxcode 是 48×48 的 `./icon.svg`，
+  trae / workbuddy 是 `icons/*-128.png` —— 两种做法 Host 都吃，这里选 SVG（矢量、体积 600 字节）。
+- **字母用 `<path>` 画，不用 `<text>`**，避免字体替换。`M` 用 `stroke-linecap/linejoin: round`
+  的折线，20px 下仍能认出。
+- **颜色跟邻居对齐**：`#1D4ED8 → #0EA5E9` 对角渐变，和 minimaxcode / workbuddy 那排高饱和蓝紫同调。
+  没采用 Marvis 官方的黑底 + 红围巾剪影：缩到 20px 会糊，红黑在邻居里也突兀。
+- **不做 glow / 投影 / 高光 / emoji**；渐变 id 用 `marvis-tile` 避免和别人撞。
+
+### 配套的两处易漏点
+
+- `scripts/release-check.mjs:26` 的 `EXPECTED_FILES` **逐项比对顺序和长度**，加 `icons` 必须同时改它，
+  否则 `manifest-files` 直接红。
+- `C05` 断言 `copyKeys(locale)` 与 `Object.keys(locale文件)` 完全相等。`meta` 不是内联字典的键，
+  所以 C05 要过滤它；同理 `dump-copy.cjs --write` 重写文件时必须把 `meta` 合并回去，否则下次同步就抹掉。
+
+### 验收
+
+- `node scripts/release-check.mjs` → `PASS manifest-files entries=6`、`PASS locale-parity keys=257`、`RELEASE_OK 9`。
+- 装到桌面后刷新设置：插件列表里 Marvis 一行出现蓝渐变 `M`；点开详情页卡片也是同一张图。
+- 缩到行内尺寸（约 20px）时 `M` 仍可辨；亮/暗两个主题下都不糊。

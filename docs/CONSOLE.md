@@ -265,6 +265,24 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' -d '{}' $B/marvis/cloud
 - `src/web-routes-actions.ts` 490 → 405 行；`src/web-routes-console.ts` 516（已红）→ 466 行。
 
 
+## v1.14 变更摘要
+
+一条纯增量：插件在 DSH 设置 → 插件列表里有了真正的图标和标题。
+
+- **清单**：`package.json` 顶层新增 `icon: "icons/dsh-connect-marvis.svg"`；`files` 从 5 项变 6 项，
+  `icons` 插在 `locale` 之后。`scripts/release-check.mjs` 的 `EXPECTED_FILES` 同步到 6 项
+  （那条常量逐项比对，漏改就是 `manifest-files` 红）。
+- **图标**：`icons/dsh-connect-marvis.svg`，128×128，圆角方块 + `#1D4ED8 → #0EA5E9` 对角渐变 +
+  圆肩白 `M`。Host 侧的 `iconOf()` 会把它读成字节内联成 data URL；约束是相对路径、留在包内、
+  普通文件、≤256 KiB、扩展名在 `.svg/.png/.jpg/.jpeg/.webp` 之内。
+- **列表文案**：`locale/zh.json`、`locale/en.json` 各多一个 `meta` 对象
+  （`title` / `description`）。`dsh-app-boot` 的 `dictionariesOf()` 读这两项，缺了回退包名。
+- **测试**：`C05` 改为只比 `Object.keys(file).filter((key) => key !== 'meta')`——`meta` 不是内联字典的键。
+- **工具**：`dump-copy.cjs --write` 现在会把 `locale/*.json` 里已有的 `meta` 合并回去，
+  否则下一次文案同步会把标题抹掉。
+- **接口不变**：路由 29 条、写动作 18 个、运行时模块 47 个、导出面 46 × 326、存储格式全未变。
+  内联文案仍 256 键；`locale-parity` 闸因 `meta` 报 `keys=257`。
+
 ## v1.13 变更摘要
 
 一句话：**「连接: gateway 不可达」不再是一句让人以为插件坏了的话**。

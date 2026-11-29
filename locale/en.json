@@ -1,4 +1,8 @@
 {
+  "meta": {
+    "title": "Marvis Connector",
+    "description": "Brings the local Marvis gateway and its cloud account pool into DeepSeek Harness: automatic failover, credit checks and QR sign-in."
+  },
   "absentTitle": "Not provided by this service",
   "accountFingerprint": "Account fingerprint",
   "accountReason": "reason",
