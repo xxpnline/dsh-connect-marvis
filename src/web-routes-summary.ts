@@ -6,6 +6,7 @@
  * the envelope and the status policy, and this file only builds one payload. The split exists
  * because the plan caps a single file in this scope at 500 lines.
  */
+import { listAccounts } from './cloud-accounts.js'
 import { AccountStore } from './accounts.js'
 import { CODES, MarvisError, type Locale } from './errors.js'
 import { readIdentity } from './identity.js'
@@ -21,6 +22,23 @@ type Warning = ReturnType<typeof warning>
  * The per-request context the router hands over. Declared as a shape rather than imported as
  * a value: the router imports this file, so only types may travel back the other way.
  */
+/**
+ * How many cloud logins are ready to answer, for the status line (v1.13).
+ *
+ * The console had one red dot for "gateway unreachable" while the operator was happily
+ * running on `marvis-cloud`, which needs no local client at all. Reporting the local probe
+ * alone made a working setup look broken. This is a plain file read -- no network -- and a
+ * corrupt vault is a warning, never a reason to lose the whole summary.
+ */
+function cloudView(o: SummaryContext, now: number, warnings: Warning[]): { accounts: number; usable: number; active: string | null } {
+  try {
+    const { active, accounts } = listAccounts({ home: o.home, env: o.env, now: () => now })
+    return { accounts: accounts.length, usable: accounts.filter((account) => !account.expired).length, active }
+  } catch (err) {
+    warnings.push(warning('CLOUD_ACCOUNTS_CORRUPT', err))
+    return { accounts: 0, usable: 0, active: null }
+  }
+}
 /** The request shape, with the five dependencies the payload always needs resolved. */
 interface SummaryDeps extends RouteDeps {
   resolveToken: NonNullable<RouteDeps['resolveToken']>
@@ -182,6 +200,7 @@ export async function handleSummary(o: SummaryContext, url: URL, { days, now }: 
     provider: { id: 'marvis', displayName: 'Marvis', defaultModel: DEFAULT_MODEL_ID, defaultModelName: 'Marvis 默认' },
     budget: budgetView(usage, o.config, now),
     accounts: accountsView(accounts, active?.id ?? null, now, o.locale),
+    cloud: cloudView(o, now, warnings),
     account,
     limiter,
     selection: selectionView(url, o.config, o.locale, { home: o.home, env: o.env }),

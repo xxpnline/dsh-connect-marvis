@@ -67,6 +67,8 @@
   "cloudEmptyHint": "Use “Import from client” below to take the one it is already signed in with, or sign in with a QR code.",
   "cloudEmptyTitle": "No cloud accounts yet",
   "cloudExpired": "expired",
+  "cloudFallback": "Local gateway down · {n} cloud account(s) ready",
+  "cloudFallbackAuth": "Local credential refused · {n} cloud account(s) ready",
   "cloudHint": "These accounts drive the \"Marvis Cloud (no client)\" provider; they are separate from the local gateway accounts above.",
   "cloudImport": "Import from client",
   "cloudImportHint": "Quit the Marvis client first: it holds the cookie database open while running. The import reads whichever account it is signed in as, including the nickname.",

@@ -98,6 +98,8 @@ export const COPY_ZH = {
   noToken: '未找到凭据',
   auth: '鉴权失败',
   unreachable: 'gateway 不可达',
+  cloudFallback: '本机 gateway 未运行 · 云端 {n} 个账号可用',
+  cloudFallbackAuth: '本机凭据被拒 · 云端 {n} 个账号可用',
   agentNotReady: 'agent 未就绪',
   unknown: '未知状态',
   budgetOver: '本地预算已用完（非 Marvis 额度）',

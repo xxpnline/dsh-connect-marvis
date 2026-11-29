@@ -62,7 +62,7 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'bin.test.mjs', sha256: '8c31fdb8814a9e88bc2a94fc97e7333175ee15b4310255fd9784ae53409a434f' },
   { name: 'capabilities.test.mjs', sha256: '3c9c98a5d1f15d9935d88a416b12b6d14035f437e4f75e1948fa5b8df5391549' },
   { name: 'check-hints.test.mjs', sha256: '667d905652efe29b8d142443cc8568e46ab21a8ca37647c782c828555a956fde' },
-  { name: 'client.test.mjs', sha256: '519b98cf24d7b8e94703550a7b4f2502c680eeb5d649984ab50b332c431df002' },
+  { name: 'client.test.mjs', sha256: '887c49f41e7c3dbb5ab301e13b3db458047fb549efcad0bb8a21b90101f8011b' },
   { name: 'cloud-accounts.test.mjs', sha256: '4bc63b84b34751da6d26b7b133b529a8f36d3cbbe79db6313fa5825de87cb29e' },
   { name: 'cloud-adapter.test.mjs', sha256: 'a0ef77fb1475ac1db64708f3d8bfb4df5b0f7de1f48e94af1fb22d6f08acc691' },
   { name: 'cloud-beacon.test.mjs', sha256: '96054d89cd696ef7daf8a2903fd92acdf4c546a9e0ecc0f8e74c329d193ab58b' },
@@ -120,7 +120,7 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'v2-routes-validation.test.mjs', sha256: '4a0b1477244b309925221e25d62516d3ab95e319b09a465f0475d59f97a666a0' },
   { name: 'wallet.test.mjs', sha256: '6e8778e8768a1d511c57224a1bc16564876c0cd137a247d26294f59bce7dc8d0' },
   { name: 'web-routes-cloud.test.mjs', sha256: 'a6f8a5702f0831ef4d0499ee78f3d8d0e78ee3590a340a202fb1c8b9a54e01c4' },
-  { name: 'web-routes.test.mjs', sha256: 'da339442fe1c88e2c036e5c8bd9421931541868872a452749bd335d32e07cf28' },
+  { name: 'web-routes.test.mjs', sha256: '596de0b078fafe68d47e730c6ccd30563f3ee9ae3f5d194bf20dd7c250414e33' },
 ])
 // --- END GENERATED ROWS -----------------------------------------------------
 
@@ -132,7 +132,7 @@ export const APPROVED_TEST_FILES = Object.freeze([
  * and a one-sided edit is red. Neither copy is privileged — the PAIR is the anchor, which is why
  * the failure message says "the two copies disagree" rather than "you edited the wrong file".
  */
-export const ANCHOR_MIN_PASS = 1589
+export const ANCHOR_MIN_PASS = 1592
 
 /** Second anchor for the minimum test-file count. See `ANCHOR_MIN_PASS`. */
 export const ANCHOR_MIN_TEST_FILES = 67

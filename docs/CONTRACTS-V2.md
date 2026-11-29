@@ -116,6 +116,7 @@
 | `provider` | object | `{id:'marvis', displayName:'Marvis', defaultModel:'default', defaultModelName:'Marvis 默认'}` |
 | `budget` | object | 见 C-G01b |
 | `accounts` | array | 见 C-G01c；掩码后的账号池视图 |
+| `cloud` | object | `{accounts:number, usable:number, active:string\|null}`；云端金库计数，**永不含 token**（v1.13 新增，见 C-G01f） |
 | `account` | object | 本机登录态，见 C-G01d |
 | `limiter` | object | 见 C-G01e |
 | `selection` | object | 见 C-G04 |
@@ -166,6 +167,20 @@
 - 可用：`{available:true, loggedIn:boolean, loginType:'qq'|'wechat'|'unknown', nickname:string, openidMasked:string, hasAvatar:boolean, tokenExpiresAt:ISO|null, tokenExpiresInSec:number|null, tokenExpired:boolean|null, checkedAt:ISO}`。
 - **绝不出现**明文 `openid`、`accesstoken`、`guid`；`openidMasked` 由 `maskValue` 生成。
 - CDP 不可用时 `available:false` 且带 `reason`，不抛 500。
+
+#### C-G01f `cloud` [v1.13, FROZEN]
+
+来源：`lib/web-routes-summary.js` 的 `cloudView()` → `listAccounts()`。
+
+| 字段 | 类型 | 说明 / 空值 |
+|------|------|-------------|
+| `accounts` | number | 金库里的账号总数；金库不存在为 0 |
+| `usable` | number | `expired === false` 的账号数；**过期的不算可用** |
+| `active` | string \| null | 当前选中的 openid；没有账号时为 null |
+
+金库损坏（`STATE_CORRUPT`）时三个字段归零/null，并往 `warnings` 推一条 `CLOUD_ACCOUNTS_CORRUPT`，
+**不**让 summary 变 500 —— 控制台的状态行靠这个字段判断「本机 gateway 不通但云端还能用」。
+这个对象是投影，永不包含 `accessToken` / `refreshToken` / `guid`（T03b 钉住）。
 
 #### C-G01e `limiter` [FROZEN]
 

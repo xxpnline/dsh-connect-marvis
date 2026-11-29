@@ -2,7 +2,7 @@
 // 三席交付后 cp 到 P/src/client/index.tsx。具名导出（spike GO，禁止 export default factory）。
 import { PACKAGE_ID, SECTION_SLOT, ICON_SLOT, SECTION_ORDER, PILL_SLOT, LABEL_SLOT, PILL_ORDER, DOCK_SLOT, DOCK_ORDER, OPTIONS_SLOT, OPTIONS_ORDER, REFRESH_MS, MODEL_LABEL_OFF, SUMMARY_PATH, MODELS_PATH, CAPABILITIES_PATH, DIAGNOSTICS_PATH } from './types.js'
 import { COPY, copy, copyKeys, copyValue, readLocaleService, setHostLocale } from './locale.js'
-import { formatText, formatBalance, formatPercent, formatDays, formatCompact, formatFull, connectionText, diagnosticsText, relativeTime, usageDays, shortDate } from './format.js'
+import { formatText, formatBalance, formatPercent, formatDays, formatCompact, formatFull, connectionText, cloudUsable, errorIsStale, diagnosticsText, relativeTime, usageDays, shortDate } from './format.js'
 import { createPoller, MarvisClientError, describeError, fetchJson, postJson, readAll, readFailures } from './data.js'
 import { recordModelSelection, activeSelection, liveSelection, shouldShowPill, providerIdOf, subscribeSelection, labelText, modelCardHint, modelLabelTitle, resetSelection, isMarvisProvider } from './selection.js'
 import { CSS, STYLE_ID, installStyles } from './styles.js'
@@ -119,7 +119,7 @@ export function apply(ctx: ClientCtx): void {
 export const __test = {
   MarvisClientError, describeError, fetchJson, postJson, formatText, LoadError, PanelBoundary, Modal, EmptyState,
   formatBalance, formatPercent, formatDays,
-  copyKeys, copyValue, connectionText, COPY,
+  copyKeys, copyValue, connectionText, cloudUsable, errorIsStale, COPY,
   SUMMARY_PATH, MODELS_PATH, CAPABILITIES_PATH, DIAGNOSTICS_PATH,
   TABS, SECTION_SLOT, ICON_SLOT, CSS, STYLE_ID,
   modelCardHint, modelLabelTitle, refreshMs: REFRESH_MS,

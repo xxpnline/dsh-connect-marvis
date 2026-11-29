@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { useMarvisData, postJson, describeError, readFailures } from './data.js'
 import { copy } from './locale.js'
-import { connectionText, formatText } from './format.js'
+import { cloudUsable, connectionText, formatText } from './format.js'
 import {
   ACTION_USE,
   ACTION_REMOVE,
@@ -33,12 +33,20 @@ type Text = Record<string, string>
  * Three outcomes, not two: a missing token and an unanswered poll are "idle" (nothing is wrong,
  * we just do not know yet), and only a real failure turns the dot red. Rendering 'no-token' as
  * an outage made a fresh install look broken.
+ *
+ * v1.13: an unreachable local gateway drops to idle when the cloud vault still has a live
+ * login, because in that case the operator can work -- it is the local probe that cannot.
  */
 export function connectionState(summary: unknown): { state: string; className: string } {
   const state = isRecord(summary) && isRecord(summary.connection) && typeof summary.connection.state === 'string'
     ? summary.connection.state
     : 'unknown'
-  const className = state === 'ready' ? 'dcm-conn-ok' : state === 'no-token' || state === 'unknown' ? 'dcm-conn-idle' : 'dcm-conn-bad'
+  const cloudOnly = (state === 'unreachable' || state === 'auth') && cloudUsable(summary) > 0
+  const className = state === 'ready'
+    ? 'dcm-conn-ok'
+    : state === 'no-token' || state === 'unknown' || cloudOnly
+      ? 'dcm-conn-idle'
+      : 'dcm-conn-bad'
   return { state, className }
 }
 

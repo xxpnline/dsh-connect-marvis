@@ -67,6 +67,8 @@
   "cloudEmptyHint": "用下面的「从客户端导入」把它正在用的账号拿进来，或者直接扫码登录。",
   "cloudEmptyTitle": "还没有云端账号",
   "cloudExpired": "已过期",
+  "cloudFallback": "本机 gateway 未运行 · 云端 {n} 个账号可用",
+  "cloudFallbackAuth": "本机凭据被拒 · 云端 {n} 个账号可用",
   "cloudHint": "这里的账号用于「Marvis 云端（免客户端）」这条 provider，与上面的本机 gateway 账号是两回事。",
   "cloudImport": "从客户端导入",
   "cloudImportHint": "导入前请先完全退出 Marvis 客户端（它运行时独占 cookie 数据库）；插件会读取它当前登录的账号与昵称。",

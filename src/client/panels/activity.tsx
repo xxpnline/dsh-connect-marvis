@@ -160,7 +160,10 @@ export function ActivityRows(p: ActivityRowsParams): React.ReactElement[] {
  * break the panel, and the button is a convenience, not a write path.
  */
 export function downloadActivity(rows: readonly ActivityItem[], now?: Date): string {
-  const stamp = (now instanceof Date ? now : new Date()).toISOString().slice(0, 10)
+  // Duck-typed, not `instanceof Date`: a Date built in another realm (the test bundle runs
+  // the client in a vm context) fails instanceof and the name would silently become "today".
+  const at = now && typeof (now as Date).getTime === 'function' ? new Date((now as Date).getTime()) : new Date()
+  const stamp = at.toISOString().slice(0, 10)
   const name = 'marvis-activity-' + stamp + '.json'
   try {
     const blob = new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json' })

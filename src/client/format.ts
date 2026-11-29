@@ -108,12 +108,50 @@ export function diagnosticsText(payload: unknown, version?: unknown): string {
   return 'marvis diagnostics · v' + stamp + '\n' + body
 }
 
+/**
+ * How many cloud logins can answer right now, read off the summary payload.
+ *
+ * `marvis` and `marvis-cloud` are two independent transports: the first needs the desktop
+ * client listening on 127.0.0.1:10123, the second only needs a token in the vault. A summary
+ * from before v1.13 has no `cloud` key at all, which reads as zero -- the same thing an empty
+ * vault says, so nothing changes for an operator who never logged a cloud account in.
+ */
+export function cloudUsable(summary: unknown): number {
+  if (!isRecord(summary) || !isRecord(summary.cloud)) return 0
+  const usable = Number(summary.cloud.usable)
+  return Number.isFinite(usable) && usable > 0 ? Math.floor(usable) : 0
+}
+
+/**
+ * Whether a recorded failure is old enough to read as history rather than as news.
+ *
+ * The pool never re-probes on a timer: an error stays on the row until the operator tests the
+ * account again. Drawn in the same alarm red a year later it claims a live outage. An hour is
+ * the cutoff -- long enough to cover one poll cycle plus a coffee, short enough that a failure
+ * from this morning no longer shouts. An error with no timestamp is treated as current: it is
+ * better to over-report a failure we cannot date than to grey out the one that just happened.
+ */
+export const STALE_ERROR_MS = 60 * 60 * 1000
+
+export function errorIsStale(at: unknown, now: unknown): boolean {
+  if (at === null || at === undefined || at === '') return false
+  const stamp = typeof at === 'number' ? at : Date.parse(String(at))
+  if (!Number.isFinite(stamp)) return false
+  const reference = Number(now) || Date.now()
+  return reference - stamp > STALE_ERROR_MS
+}
 export function connectionText(summary: unknown, text: TextLike): string | undefined {
   const state = isRecord(summary) && isRecord(summary.connection) ? summary.connection.state : 'unknown'
   if (state === 'ready') return text.ready
   if (state === 'no-token') return text.noToken
-  if (state === 'auth') return text.auth
-  if (state === 'unreachable') return text.unreachable
+  if (state === 'unreachable' || state === 'auth') {
+    // A red "gateway unreachable" over a cloud-only setup reads as broken when it is not; a
+    // 401 from the local gateway has the same problem. Name the failure that actually happened.
+    const usable = cloudUsable(summary)
+    const fallback = state === 'auth' ? text.cloudFallbackAuth || text.cloudFallback : text.cloudFallback
+    if (usable > 0 && fallback) return formatText(fallback, { n: usable })
+    return state === 'auth' ? text.auth : text.unreachable
+  }
   if (state === 'agent-not-ready') return text.agentNotReady
   return text.unknown
 }
