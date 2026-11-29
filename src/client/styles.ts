@@ -217,6 +217,8 @@ export const CSS = [
   // button size the widest one -- 重新登录 -- pushes the last button onto a second line.
   '.dcm-pool-row .dcm-pool-ops .dcm-button{height:22px;padding:0 7px;font-size:11.5px}',
   '.dcm-pool-error{grid-area:error;font-size:11px;line-height:16px;color:var(--dsw-alias-state-error-primary);overflow-wrap:anywhere}',
+  // v1.13: a failure the pool has not re-checked since is history, not an alarm.
+  '.dcm-pool-error-stale{color:var(--dsw-alias-label-tertiary)}',
   // --- tables ---------------------------------------------------------------
   '.dcm-table{width:100%;border-collapse:separate;border-spacing:0;font-size:12px;margin:10px 0 0}',
   '.dcm-table th{padding:0 8px 7px 0;border-bottom:1px solid var(--dcm-hairline);text-align:left;font-size:11px;font-weight:600;letter-spacing:.02em;color:var(--dsw-alias-label-tertiary);white-space:nowrap}',

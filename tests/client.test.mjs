@@ -1960,6 +1960,148 @@ test('C55 a setting reads as a switch, and the connection says which state it is
   assert.equal(c({ connection: {} }).state, 'unknown')
 })
 
+test('C61 a dead local gateway is not a dead plugin when the cloud can still answer', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  const text = textOfFor(t, 'zh')
+
+  // The helper reads the new /summary field and degrades to zero for a pre-v1.13 payload.
+  assert.equal(t.cloudUsable({ cloud: { usable: 2, accounts: 3 } }), 2)
+  assert.equal(t.cloudUsable({ cloud: { usable: 0, accounts: 2 } }), 0)
+  assert.equal(t.cloudUsable({ cloud: {} }), 0)
+  assert.equal(t.cloudUsable({ cloud: { usable: 'nope' } }), 0)
+  assert.equal(t.cloudUsable({ cloud: { usable: -1 } }), 0)
+  assert.equal(t.cloudUsable({}), 0, 'an older server simply has no cloud key')
+  assert.equal(t.cloudUsable(null), 0)
+
+  const c = t.connectionState
+  // The regression this fixes: a cloud-only setup showed a red "gateway unreachable" dot.
+  const cloudOnly = c({ connection: { state: 'unreachable' }, cloud: { usable: 1, accounts: 1 } })
+  assert.equal(cloudOnly.state, 'unreachable', 'the state stays honest')
+  assert.equal(cloudOnly.className, 'dcm-conn-idle', 'but the dot is not an alarm when work can proceed')
+  // No cloud account means the red dot is correct, and so is the old wording.
+  assert.equal(c({ connection: { state: 'unreachable' }, cloud: { usable: 0 } }).className, 'dcm-conn-bad')
+  assert.equal(c({ connection: { state: 'unreachable' } }).className, 'dcm-conn-bad')
+  // States that are already fine must not be reclassified by the cloud count.
+  assert.equal(c({ connection: { state: 'ready' }, cloud: { usable: 5 } }).className, 'dcm-conn-ok')
+  // A 401 from the local gateway is the same story told a different way: the local route is
+  // shut, the cloud route is open. It must not paint the whole pane red either.
+  const refused = c({ connection: { state: 'auth' }, cloud: { usable: 2 } })
+  assert.equal(refused.state, 'auth')
+  assert.equal(refused.className, 'dcm-conn-idle')
+  assert.equal(c({ connection: { state: 'auth' }, cloud: { usable: 0 } }).className, 'dcm-conn-bad')
+
+  // The sentence swaps too, so the line explains which transport is answering.
+  const fallback = t.connectionText({ connection: { state: 'unreachable' }, cloud: { usable: 2 } }, text)
+  assert.equal(fallback, t.formatText(text.cloudFallback, { n: 2 }))
+  assert.match(fallback, /云端/, 'the sentence names the transport that works')
+  assert.equal(
+    t.connectionText({ connection: { state: 'unreachable' }, cloud: { usable: 0 } }, text),
+    text.unreachable,
+    'an empty vault keeps the old sentence',
+  )
+  // The 401 wording has to name the other failure, not reuse "not running".
+  const refusedText = t.connectionText({ connection: { state: 'auth' }, cloud: { usable: 2 } }, text)
+  assert.equal(refusedText, t.formatText(text.cloudFallbackAuth, { n: 2 }))
+  assert.match(refusedText, /凭据/, 'a 401 is a credential story, not a liveness story')
+  assert.equal(
+    t.connectionText({ connection: { state: 'auth' }, cloud: { usable: 0 } }, text),
+    text.auth,
+    'without a cloud account the plain auth sentence stands',
+  )
+  assert.equal(t.connectionText({ connection: { state: 'ready' } }, text), text.ready)
+})
+
+test('C62 a pool error says when it happened, and stops shouting once it is history', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  const text = textOfFor(t, 'zh')
+
+  // The cutoff is an hour: one poll cycle plus a coffee is current, a day is not.
+  assert.equal(t.errorIsStale('2026-11-29T00:00:00.000Z', Date.parse('2026-11-29T00:30:00.000Z')), false)
+  assert.equal(t.errorIsStale('2026-11-29T00:00:00.000Z', Date.parse('2026-11-29T02:00:00.000Z')), true)
+  // An undated error -- the shape every account file written before v0.9 has -- stays current:
+  // over-reporting a failure we cannot date beats greying out the one that just happened.
+  assert.equal(t.errorIsStale(null, Date.now()), false)
+  assert.equal(t.errorIsStale(undefined, Date.now()), false)
+  assert.equal(t.errorIsStale('', Date.now()), false)
+  assert.equal(t.errorIsStale('not a date', Date.now()), false)
+  // Epoch milliseconds are accepted as well as ISO strings.
+  assert.equal(t.errorIsStale(1795000000000, 1795000000000 + 30 * 60000), false)
+  assert.equal(t.errorIsStale(1795000000000, 1795000000000 + 3 * 3600000), true)
+
+  const now = Date.parse('2026-11-29T12:00:00.000Z')
+  const accounts = [
+    {
+      id: 'fresh',
+      label: 'Fresh',
+      active: true,
+      host: '127.0.0.1',
+      port: 10123,
+      lastError: { code: 'MARVIS_UNREACHABLE', message: 'client is not running', at: '2026-11-29T11:58:00.000Z' },
+    },
+    {
+      id: 'old',
+      label: 'Old',
+      active: false,
+      host: '127.0.0.1',
+      port: 10123,
+      lastError: { code: 'MARVIS_UNREACHABLE', message: 'client is not running', at: '2026-11-28T09:00:00.000Z' },
+    },
+    { id: 'undated', label: 'Undated', active: false, lastError: { code: 'MARVIS_AUTH', message: 'token rejected' } },
+  ]
+  const tree = render(t.AccountsTab, {
+    text,
+    now,
+    busy: false,
+    result: null,
+    onAction: () => {},
+    data: { summary: { accounts }, activity: { items: [] } },
+  })
+
+  const fresh = findByMarker(tree, 'marvis-account-error-fresh')
+  assert.ok(fresh, 'the failing row still shows its reason')
+  assert.equal(fresh.props['data-stale'], '0', 'an error from minutes ago is news')
+  assert.equal(fresh.props.className.includes('dcm-pool-error-stale'), false, 'and it keeps the alarm colour')
+  assert.ok(
+    JSON.stringify(fresh.children).includes(t.formatText(text.minutesAgo, { n: 2 })),
+    'the line says how long ago it happened, in the console language',
+  )
+
+  const old = findByMarker(tree, 'marvis-account-error-old')
+  assert.equal(old.props['data-stale'], '1', 'a day-old error is history')
+  assert.ok(old.props.className.includes('dcm-pool-error-stale'), 'and it is drawn in the muted colour')
+  assert.ok(
+    JSON.stringify(old.children).includes(t.formatText(text.daysAgo, { n: 1 })),
+    'with its age on the line',
+  )
+
+  const undated = findByMarker(tree, 'marvis-account-error-undated')
+  assert.equal(undated.props['data-stale'], '0', 'an error with no timestamp is treated as current')
+  assert.equal(JSON.stringify(undated.children).includes('undefined'), false, 'and never prints a phantom age')
+
+  // Green "in use" next to a red failure is the console contradicting itself: the word stays,
+  // the colour does not.
+  const badgeOf = (id) => collect(findByMarker(tree, 'marvis-account-' + id),
+    (n) => typeof n.props?.className === 'string' && n.props.className.includes('dcm-badge'))[0]
+  const freshBadge = badgeOf('fresh')
+  assert.ok(freshBadge, 'the selected account still says it is selected')
+  assert.equal(String(freshBadge.props.className).includes('dcm-badge-warn'), true)
+  assert.equal(String(freshBadge.props.className).includes('dcm-badge-on'), false)
+  assert.equal(JSON.stringify([].concat(freshBadge.children)), JSON.stringify([text.active]), 'the word does not change')
+  const healthyTree = render(t.AccountsTab, {
+    text,
+    now,
+    busy: false,
+    result: null,
+    onAction: () => {},
+    data: { summary: { accounts: [{ id: 'ok', label: 'Ok', active: true }] }, activity: { items: [] } },
+  })
+  const healthyBadge = collect(findByMarker(healthyTree, 'marvis-account-ok'),
+    (n) => typeof n.props?.className === 'string' && n.props.className.includes('dcm-badge'))[0]
+  assert.equal(String(healthyBadge.props.className).includes('dcm-badge-on'), true, 'green still means healthy and selected')
+})
+
 test('C57 a log row is a line, not a card: the stylesheet keeps its density rules', () => {
   const { module } = loadBundle()
   const t = module.__test

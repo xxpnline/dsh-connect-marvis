@@ -170,6 +170,45 @@ test('T03 no token -> 200 with wallet:null and connection no-token', async () =>
   assert.equal(walletCalls, 0)
 })
 
+test('T03b summary carries the cloud vault count so a cloud-only setup is not read as broken', async () => {
+  const dir = tempDir()
+  const nowMs = NOW
+  mkdirSync(join(dir, 'marvis'), { recursive: true })
+  writeFileSync(
+    join(dir, 'marvis', 'cloud-accounts.json'),
+    JSON.stringify({
+      version: 1,
+      active: 'openid-live',
+      accounts: [
+        { openid: 'openid-live', label: 'Live', loginType: 'QC', accessToken: 'a', refreshToken: 'r', guid: 'g', expiresAt: Math.floor(nowMs / 1000) + 86400 * 30, savedAt: nowMs - 1000 },
+        { openid: 'openid-dead', label: 'Dead', loginType: 'WX', accessToken: 'a', refreshToken: 'r', guid: 'g', expiresAt: Math.floor(nowMs / 1000) - 10, savedAt: nowMs - 1000 },
+      ],
+    }),
+    'utf8',
+  )
+  const deps = makeDeps({
+    accountStore: { list: () => [], active: () => null },
+    resolveToken: async () => ({ token: 'cloud-only-token', host: '127.0.0.1', port: 10123, source: 'token' }),
+    checkHealth: async () => {
+      throw new MarvisError(CODES.UNREACHABLE, { detail: 'gateway down' })
+    },
+  })
+  const routes = createWebRoutes({ config: makeConfig(dir), home: dir, deps, locale: 'en' })
+  const { status, json } = await call(routes, 0, '/marvis/summary')
+  assert.equal(status, 200)
+  // The local probe still reports the truth...
+  assert.equal(json.connection.state, 'unreachable')
+  // ...and the new field tells the console there is another way in.
+  assert.equal(json.cloud.accounts, 2)
+  assert.equal(json.cloud.usable, 1, 'an expired login is not usable')
+  assert.equal(json.cloud.active, 'openid-live')
+  // The projection must stay token-free: this payload feeds an HTTP route.
+  const body = JSON.stringify(json.cloud)
+  for (const secret of ['accessToken', 'refreshToken', 'guid', 'a', 'r']) {
+    if (secret.length > 3) assert.equal(body.includes(secret), false, 'no credential material leaks: ' + secret)
+  }
+})
+
 test('T04 wallet failure falls back to cache with source=cache', async () => {
   const deps = makeDeps({
     getWallet: async () => {

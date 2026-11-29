@@ -98,6 +98,8 @@ export const COPY_EN = {
   noToken: 'No credential',
   auth: 'Authentication failed',
   unreachable: 'Gateway unreachable',
+  cloudFallback: 'Local gateway down · {n} cloud account(s) ready',
+  cloudFallbackAuth: 'Local credential refused · {n} cloud account(s) ready',
   agentNotReady: 'Agent not ready',
   unknown: 'Unknown state',
   budgetOver: 'local budget spent, not a Marvis quota',

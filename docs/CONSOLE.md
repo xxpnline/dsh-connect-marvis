@@ -265,6 +265,62 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' -d '{}' $B/marvis/cloud
 - `src/web-routes-actions.ts` 490 → 405 行；`src/web-routes-console.ts` 516（已红）→ 466 行。
 
 
+## v1.13 变更摘要
+
+一句话：**「连接: gateway 不可达」不再是一句让人以为插件坏了的话**。
+
+`marvis` 与 `marvis-cloud` 是两条独立通道。本机 gateway（`127.0.0.1:10123`）要 Marvis 客户端在跑，
+云端通道只用金库里的 token、不需要客户端。以前状态行只报本机探针，用户明明在用云端却看到红色
+「gateway 不可达」，以为插件坏了。
+
+### 服务端：`GET /marvis/summary` 新增顶层键 `cloud`
+
+```json
+"cloud": { "accounts": 2, "usable": 1, "active": "<openid tail E617>" }
+```
+
+- `accounts` 金库账号总数，`usable` 是**未过期**的数量（`expiresAt * 1000 > now`）；
+- `active` 是当前选中的 openid，没有账号时 `null`；
+- 金库损坏时不 500：三个字段归零/null，往 `warnings` 推一条 `CLOUD_ACCOUNTS_CORRUPT`；
+- **永不含凭证**：这是 `maskAccount()` 的投影（T03b 断言序列化后不含 `accessToken`/`refreshToken`/`guid`）。
+
+契约记在 `docs/CONTRACTS-V2.md` 的 C-G01 顶层表与 C-G01f。
+
+### 控制台：三个纯函数 + 两处渲染
+
+| 导出 | 位置 | 规则 |
+|---|---|---|
+| `cloudUsable(summary)` | `src/client/format.ts` | 读 `summary.cloud.usable`；缺键/非有限/`<=0` → `0` |
+| `errorIsStale(at, now)` | `src/client/format.ts` | 无 `at`/不可解析 → `false`；超过 `STALE_ERROR_MS = 1h` → `true` |
+| `connectionText(summary, text)` | 改 | `unreachable` 且 `cloudUsable > 0` → `text.cloudFallback`（`本机 gateway 未运行 · 云端 {n} 个账号可用`）；`auth` 且 `cloudUsable > 0` → `text.cloudFallbackAuth`（`本机凭据被拒 · 云端 {n} 个账号可用`），两者都无云端账号时退回原文案 |
+
+- `connectionState()` 的 `className`：`unreachable` 但云端可用时从 `dcm-conn-bad` 降为 **`dcm-conn-idle`**（黄），
+  `state` 仍是 `unreachable` —— **状态与颜色分开表达两件事**，不撒谎也不报警。
+- 账号池的错误行：`最近错误: MARVIS_UNREACHABLE · … · 1 天前`，超过 1 小时加 `.dcm-pool-error-stale`
+  （`label-tertiary` 灰）并带 `data-stale="1"`；**没有 `at` 的旧记录保持原来的红字**，不猜时间。
+- 选中的账号如果还带着错误，徽标从绿色「使用中」变成琥珀色 —— 绿 = 池里选中，不代表通路。
+
+### 文案
+
+新增 2 个键 `cloudFallback` / `cloudFallbackAuth`（254 → **256** 键）。
+
+**为什么 `auth` 也要一起改**：真机复核时本机 gateway 恰好返回 401（而不是拒绝连接），状态行于是写着「连接: 鉴权失败」——
+同一个谎的另一种拼法。两种本机失败都只说明「这条通道不能走」，都不能代表云端。所以 `connectionState()` 的判断从
+`state === 'unreachable'` 扩成 `state === 'unreachable' || state === 'auth'`，文案也分成两句（「未运行」与「凭据被拒」必须分开，
+不能共用一个），state 本身仍然如实返回。
+
+### 测试
+
+- `C61`：`cloudUsable` 五种形态；`connectionState` 在三态组合下的 class；`connectionText` 的两条分支。
+- `C62`：`errorIsStale` 六种输入；渲染三行（新错/旧错/无 `at`）断言 `data-stale`、stale 类与相对时间文案。
+- `T03b`：`/marvis/summary` 在「凭据能解析但健康探针失败」时给出 `connection.state === 'unreachable'`
+  且 `cloud.usable === 1`，并断言投影里没有凭证材料。
+  写这条测试踩了四个坑，值得记下来：① 让 `resolveToken` 抛错会走 `no-token` 早返回，根本到不了健康探针；
+  ② 金库在 `<home>/marvis/cloud-accounts.json`，不是 `<home>/cloud-accounts.json`；
+  ③ 过期判断用的是 `deps.now`（测试顶部 `NOW`），用自己的时钟会把"昨天过期"算成"可用"；
+  ④ **`home` 必须显式传给 `createWebRoutes`**，否则 `stateDir({home: undefined})` 会去读开发机上真实的
+  `~/.dsh/marvis` 金库 —— 这条最隐蔽，前三次失败都以为是别的。
+
 ## v1.12 变更摘要
 
 **没有接口变更**：路由 29 条、写动作 18 个、运行时模块 47 个、文案 254 键、存储格式全都没变。

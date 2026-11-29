@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { ActionResult } from '../ui.js'
 import { ProgressBar } from '../charts.js'
-import { relativeTime, formatText } from '../format.js'
+import { relativeTime, formatText, errorIsStale } from '../format.js'
 import { policySwitchRow } from './policy-row.js'
 
 // The activity list lives in its own file since v1.7.0; the names are re-exported here so
@@ -23,7 +23,8 @@ interface Account {
   port?: string | number
   lastOkAt?: unknown
   tokenMasked?: string
-  lastError?: { code?: string; message?: string }
+  /** `at` is an ISO stamp when the store recorded one; older files carry only code+message. */
+  lastError?: { code?: string; message?: string; at?: unknown }
   wallet?: { avail?: unknown; total?: unknown }
 }
 interface Policy {
@@ -182,10 +183,15 @@ function accountRow(account: Account, p: AccountTableParams): React.ReactElement
         forceError: false,
       })
     : null
+  // Green means "selected and answering". An account can stay selected long after it stopped
+  // working -- the pool only re-probes when asked -- and a green pill next to a red error line
+  // is the console contradicting itself. v1.13: keep the word, drop the colour, when the last
+  // probe failed.
+  var activeFailed = account.active === true && account.lastError !== undefined && account.lastError !== null
   var stateCell = account.benched
     ? React.createElement('span', { className: 'dcm-badge dcm-danger' }, p.text.benched)
     : account.active
-      ? React.createElement('span', { className: 'dcm-badge dcm-badge-on' }, p.text.active)
+      ? React.createElement('span', { className: activeFailed ? 'dcm-badge dcm-badge-warn' : 'dcm-badge dcm-badge-on' }, p.text.active)
       : null
   var endpoint = (account.host || '127.0.0.1') + (account.port ? ':' + account.port : '')
   var lastOk = relativeTime(account.lastOkAt, p.text, p.now) || '—'
@@ -217,10 +223,14 @@ function accountRow(account: Account, p: AccountTableParams): React.ReactElement
   if (account.lastError) {
     var reason = account.lastError.code || ''
     var message = account.lastError.message ? ' · ' + account.lastError.message : ''
+    // The pool never re-probes on a timer, so this line can be days old. Show when it was
+    // recorded and grey it out once it is history -- an undated red line claims a live outage.
+    var errorAge = relativeTime(account.lastError.at, p.text, p.now)
+    var stale = errorIsStale(account.lastError.at, p.now) ? ' dcm-pool-error-stale' : ''
     children.push(React.createElement(
       'div',
-      { key: 'error', className: 'dcm-pool-error', 'data-dsh-ui': 'marvis-account-error-' + account.id },
-      p.text.lastError + ': ' + reason + message,
+      { key: 'error', className: 'dcm-pool-error' + stale, 'data-dsh-ui': 'marvis-account-error-' + account.id, 'data-stale': stale ? '1' : '0' },
+      p.text.lastError + ': ' + reason + message + (errorAge ? ' · ' + errorAge : ''),
     ))
   }
   return React.createElement(

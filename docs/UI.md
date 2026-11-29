@@ -830,3 +830,60 @@ v1.12 把这四件事照搬了过来。
 - 真机：`H:/DeepSeek Harness/.dsh-tmp/r35/shots/` 下的 `tabs2-crop.png`（3×2 卡片）、
   `acc2-crop.png`（三行账号）、`cloud-rows3.png`（云端两行 + 琥珀色过期徽标）、
   `activity6.png`（整块日志）、`diag2-crop.png`（标题行右对齐的复制按钮）、`models-crop.png`。
+
+## 23. v1.13：状态行说真话，说完整的话
+
+### 23.1 一个字段，两种失败
+
+状态行原来只有本机探针一个信息源。本机 gateway 不可达就染红，写「gateway 不可达」——
+可用户可能正在用云端通道（`marvis-cloud`），此时那句红字是**误导**：它描述的是另一条路。
+
+改法是给 `/marvis/summary` 加一个顶层 `cloud` 字段：
+
+```json
+"cloud": { "accounts": 2, "usable": 1, "active": "374083…E617" }
+```
+
+`usable` 是**未过期**的数量。控制台据此把 `unreachable` 分成两种情况：
+
+| 本机探针 | 云端可用 | 文本 | 圆点 |
+|---|---|---|---|
+| `ready` | — | 已连接 | 绿 |
+| `unreachable` | `usable > 0` | 本机 gateway 未运行 · 云端 N 个账号可用 | **黄** |
+| `unreachable` | `usable === 0` | gateway 不可达 | 红 |
+| `auth` | `usable > 0` | 本机凭据被拒 · 云端 N 个账号可用 | **黄** |
+| `auth` | `usable === 0` | 鉴权失败 | 红 |
+| `no-token` / `unknown` | — | 未找到凭据 / 未知状态 | 黄 |
+
+**为什么 `auth` 也算**：真机复核时本机 gateway 返回的是 401 而不是拒绝连接，状态行写着「鉴权失败」——同一个谎的另一种拼法。
+两种本机失败都只说明这条通道不能走，但**必须用两句话**：「未运行」与「凭据被拒」是不同的事实，共用一个词就是新的误导。
+
+**关键设计：`state` 不变，只降 `className`。** `connectionState()` 仍然如实返回 `unreachable`
+（那是本机探针的事实），颜色才是「这一屏整体健康度」的表达。把 state 改成 `ready` 才是撒谎。
+
+### 23.2 错误也要有年龄
+
+账号池的错误行原来写「最近错误: MARVIS_UNREACHABLE · …」，没有时间。用户昨天的失败
+今天看着像刚刚发生——这是**另一种撒谎**，只是方向相反。
+
+规则：
+
+- `errorIsStale(at, now)`：`at` 缺失/不可解析 → `false`（不猜）；`now - at > 1h` → `true`。
+- 陈旧的行加 `.dcm-pool-error-stale`（`label-tertiary` 灰）与 `data-stale="1"`；
+- 文案尾部拼 `relativeTime(at, text, now)` 已有的相对时间（`1 天前`）；
+- **没有 `at` 的老记录一律当新错处理**（红字、无时间）——降级一个不知道年龄的错误是不诚实的。
+
+选中的账号如果带着错误，徽标从绿转琥珀：绿表示「池里选中」，不表示「通道可用」。
+
+### 23.3 测试为什么盯这些
+
+`C61`/`C62` 断言的全是**组合态**（state × cloud × at），因为这三处 bug 都不是单值错误：
+
+- `C61` 断言 `connectionState` 在 `{state:'unreachable', cloud:{usable:1}}` 下 **state 仍为 unreachable**
+  但 class 是 `dcm-conn-idle` —— 防止下一个人「顺手」把 state 也改了。
+- `C62` 渲染三行（2 分钟前 / 1 天前 / 无 `at`），断言 `data-stale` 与相对时间文案，
+  并且断言无 `at` 的行**不含** `'undefined'`。
+
+`T03b` 的四个坑见 `docs/CONSOLE.md` 的 v1.13 摘要，其中最后一条最值得记：
+**`createWebRoutes` 不传 `home` 时会去读开发机真实的 `~/.dsh/marvis`** —— 测试看似在测夹具，
+其实在测本机的金库。
