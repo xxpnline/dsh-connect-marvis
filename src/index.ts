@@ -23,9 +23,15 @@ import { resolveLocale } from './i18n.js'
 import { maskToken } from './tokens.js'
 import { registerWebRoutes } from './web-routes.js'
 import { CloudAdapter, CLOUD_PROVIDER_ID } from './cloud-adapter.js'
-import { activeAccount, credentialsFromAccount } from './cloud-accounts.js'
+import { activeAccount, credentialsFromAccount, selectAccount, tailOf } from './cloud-accounts.js'
 import { readCredentials } from './cloud-credentials.js'
 import { cloudEnabled, cloudOnly, CLOUD_SETTINGS_NAMESPACE } from './cloud-config.js'
+import { settingsNamespaceOf } from './settings-ns.js'
+import { liveConfig, unwrapConfig } from './volatile.js'
+import { appendActivity } from './activity.js'
+import { benchCloudAccount, cloudBenchMsFor, pickCloudAccount } from './cloud-pool.js'
+import { startRenewalLoop } from './cloud-renewer.js'
+import { readPolicy } from './pool.js'
 
 export const name = 'dsh-connect-marvis'
 export const inject = ['llm']
@@ -58,12 +64,25 @@ interface PluginContext {
   effect?: (cb: () => () => void) => void
   on?: (event: 'dispose', cb: () => void) => void
   inject?: (deps: string[], cb: (ctx: InjectedWebCtx) => void) => void
+  /**
+   * Added by the DSH Loader, not by Cordis, so it is absent on a bare test harness. Read only
+   * by {@link settingsNamespaceOf} — the host publishes settings under the Loader entry id.
+   */
+  fiber?: { entry?: { options?: { id?: string } } }
 }
 
 export function apply(ctx: PluginContext, rawConfig: unknown): void {
+  // Live config references (see `config.ts` `VOLATILE_FIELDS`) must be resolved before
+  // `normalizeConfig` sees them: a reference is an object, so leaving it wrapped would make
+  // every marked field fail its `typeof` check and silently fall back to the default.
+  const unwrapped = unwrapConfig(rawConfig)
   // Explicit config wins; MARVIS_GATEWAY_* only supplies defaults when a field is absent.
-  const merged = { ...envDefaults(process.env), ...(rawConfig && typeof rawConfig === 'object' ? rawConfig : {}) }
+  const merged = { ...envDefaults(process.env), ...unwrapped }
   const config = normalizeConfig(merged)
+  // The adapters read their config at call time, so hand them a view that re-reads the live
+  // reference for each volatile field. Without this a settings write is only visible after a
+  // plugin reload, which is exactly what the settings card promises it is not.
+  const live = liveConfig(config, rawConfig)
   // `cloudEnabled` is deliberately NOT part of the frozen normalizeConfig field table, so the
   // normalised object never carries it — reading the switch from `config` would silently ignore
   // the documented `cloudEnabled: false` and only the env var would work. Read it from the
@@ -74,9 +93,13 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
   // registering it would put a "Marvis (local)" entry in the model picker whose every call
   // fails until the desktop client is running, which is the confusion this release removes.
   const only = cloudOnly(merged)
+  // v1.16: the host derives the settings namespace from the Loader entry id, so the plugin
+  // cannot name one. Announcing `marvis` / `marvis-cloud` made both providers invisible on
+  // "Settings → Models" -- see `settings-ns.ts`.
+  const settingsNs = settingsNamespaceOf(ctx)
   const home = dshHome()
   const locale = resolveLocale({ configLocale: config.locale, home })
-  const adapter = new MarvisAdapter({ config: config as AdapterCtorOptions['config'], home, locale })
+  const adapter = new MarvisAdapter({ config: live as AdapterCtorOptions['config'], home, locale })
 
   // DSH ties every registration to the LlmRuntime service fiber; returning the handles here
   // and releasing them in our own effect is what keeps plugin unload honest (M6 R1). The
@@ -99,52 +122,99 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
   }
 
   try {
+    // Second provider: cloud-only path. Constructed first because the shared discovery
+    // callback below dispatches to whichever providers actually registered.
+    // The NORMALISED config carries the frozen budget defaults (the raw input may not), so the
+    // cloud path honours the same local daily gate and writes the same usage ledger. v0.7.1:
+    // it used to bypass both.
+    const cloudAdapter = cloud
+      ? new CloudAdapter({
+          locale,
+          config: live as unknown as Record<string, unknown>,
+          home,
+          // v0.8: the vault is the source of truth once the user has logged in through the
+          // console, so a signed-out client no longer blanks the provider. With an empty
+          // vault this is byte-for-byte the old behaviour (read the live cookie jar).
+          credentials: () => {
+            const account = activeAccount({ home })
+            return account ? credentialsFromAccount(account) : readCredentials()
+          },
+          // v1.16 auto-switch. The bench (how long a refused account sits out) comes from the
+          // same pool policy the local gateway path uses, so the two paths cannot disagree
+          // about what a 429 costs.
+          rotate: (failed, error, tried) => {
+            if (live.autoSwitch === false) return null
+            const policy = readPolicy({ home })
+            try {
+              benchCloudAccount(failed.openid, cloudBenchMsFor(error.code, policy), error.code, { home })
+            } catch {
+              /* an unwritable bench is an optimisation loss, not a failed turn */
+            }
+            const next = pickCloudAccount({ home, exclude: tried })
+            if (!next) return null
+            try {
+              selectAccount(next.openid, { home })
+            } catch {
+              /* the vault may have become read-only; the call can still use `next` */
+            }
+            return credentialsFromAccount(next)
+          },
+          onSwitch: (from, to, error) => {
+            appendActivity(
+              home,
+              'switch',
+              { from: tailOf(from.openid), to: tailOf(to.openid), reason: error.code },
+              { env: process.env },
+            )
+          },
+        })
+      : null
+
+    // Both providers share ONE settings namespace: the host publishes one namespace per Loader
+    // entry, and `registerModelDiscovery` refuses a second registration on the same namespace.
+    // The callback therefore dispatches on `request.provider` — the shape workbuddy/trae use.
+    const discover = async (request?: { provider?: unknown }): Promise<Array<{ id: string; name: string; description?: string }>> => {
+      const wanted = typeof request?.provider === 'string' ? request.provider : ''
+      if (wanted === PROVIDER_ID) {
+        return listModels(config, locale, { home }).map((model) => ({
+          id: model.id,
+          name: model.name,
+          ...(model.description ? { description: model.description } : {}),
+        }))
+      }
+      if (!cloudAdapter) return []
+      // An unknown or absent provider means "this namespace's own catalogue": in a cloud-only
+      // install that is the cloud roster, which is the only one the UI can reach.
+      return (await cloudAdapter.listModels(CLOUD_PROVIDER_ID)).map((model) => ({
+        id: model.id,
+        name: model.name,
+        ...(model.description ? { description: model.description } : {}),
+      }))
+    }
+
     // v1.15: in cloud-only mode the gateway provider is deliberately not registered. The
     // adapter object itself is still constructed (describe() and the CLI use it), and the
     // adapters module is untouched, so a caller that flips `cloudOnly: false` gets exactly
     // the v1.14 behaviour back.
     if (!only) {
       track(ctx.llm.registerAdapter([PROVIDER_ID], adapter))
-
       track(
         ctx.llm.registerConfigurableProviders([
           {
             provider: PROVIDER_ID,
             displayName: adapter.providerInfo(PROVIDER_ID).name,
-            settingsNs: SETTINGS_NAMESPACE,
+            settingsNs,
             settingsPath: [],
+            // Adapter-driven, not "declared by the profile": the settings card must not treat
+            // this provider as a hand-written entry with its own API-key fields.
+            declared: false,
           },
         ]),
-      )
-
-      track(
-        ctx.llm.registerModelDiscovery(SETTINGS_NAMESPACE, async () =>
-          listModels(config, locale, { home }).map((model) => ({
-            id: model.id,
-            name: model.name,
-            ...(model.description ? { description: model.description } : {}),
-          })),
-        ),
       )
     }
     // Second provider: cloud-only path. Registered separately so a failure here can never
     // take down the local gateway provider above (and vice versa).
-    if (cloud) {
-      // Pass the NORMALISED config (it carries the frozen budget defaults — the raw input may
-      // not) plus home, so the cloud path honours the same daily budget gate and writes to the
-      // same usage ledger as the gateway path. v0.7.1: it used to bypass both.
-      const cloudAdapter = new CloudAdapter({
-        locale,
-        config: config as unknown as Record<string, unknown>,
-        home,
-        // v0.8: the vault is the source of truth once the user has logged in through the
-        // console, so a signed-out client no longer blanks the provider. With an empty
-        // vault this is byte-for-byte the old behaviour (read the live cookie jar).
-        credentials: () => {
-          const account = activeAccount({ home })
-          return account ? credentialsFromAccount(account) : readCredentials()
-        },
-      })
+    if (cloudAdapter) {
       try {
         track(ctx.llm.registerAdapter([CLOUD_PROVIDER_ID], cloudAdapter))
         track(
@@ -152,24 +222,24 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
             {
               provider: CLOUD_PROVIDER_ID,
               displayName: cloudAdapter.providerInfo(CLOUD_PROVIDER_ID).name,
-              settingsNs: CLOUD_SETTINGS_NAMESPACE,
+              settingsNs,
               settingsPath: [],
+              declared: false,
             },
           ]),
         )
-        track(
-          ctx.llm.registerModelDiscovery(CLOUD_SETTINGS_NAMESPACE, async () =>
-            (await cloudAdapter.listModels(CLOUD_PROVIDER_ID)).map((model) => ({
-              id: model.id,
-              name: model.name,
-              ...(model.description ? { description: model.description } : {}),
-            })),
-          ),
-        )
+        // ONE discovery registration serves both providers: `registerModelDiscovery` refuses a
+        // second registration on the same namespace, and both providers live in the namespace
+        // the host assigned to this entry. The callback dispatches on `request.provider`.
+        track(ctx.llm.registerModelDiscovery(settingsNs, discover as () => Promise<unknown>))
       } catch (err) {
-        // A duplicate namespace or a broken catalogue must not disable the gateway provider.
+        // A broken catalogue must not disable the gateway provider.
         ctx.logger?.debug?.('marvis-cloud registration failed', err instanceof Error ? err.message : String(err))
       }
+    } else if (!only) {
+      // Cloud switched off but the gateway registered: the namespace still needs a discovery
+      // callback or the model picker has nothing to list.
+      track(ctx.llm.registerModelDiscovery(settingsNs, discover as () => Promise<unknown>))
     }
   } catch (err) {
     disposeAll()
@@ -180,6 +250,26 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
     ctx.effect(() => disposeAll)
   } else if (typeof ctx.on === 'function') {
     ctx.on('dispose', disposeAll)
+  }
+
+  // v1.16 background renewal. Only for a real Loader-mounted instance: a bare test harness or a
+  // CLI invocation must never start a timer that touches the network. `ctx.fiber` is exactly
+  // what the Loader adds, so its presence is the condition.
+  if (cloud && ctx.fiber) {
+    try {
+      const stopRenewal = startRenewalLoop({
+        home,
+        onError: (err, openid) => {
+          ctx.logger?.debug?.(
+            `marvis renewal failed for ${tailOf(openid)}: ${err instanceof Error ? err.message : String(err)}`,
+          )
+        },
+      })
+      if (typeof ctx.effect === 'function') ctx.effect(() => stopRenewal)
+      else if (typeof ctx.on === 'function') ctx.on('dispose', stopRenewal)
+    } catch (err) {
+      ctx.logger?.debug?.('marvis renewal loop unavailable', err instanceof Error ? err.message : String(err))
+    }
   }
 
   // Web routes live behind an optional `webServer` dependency: headless profiles have no

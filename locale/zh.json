@@ -48,6 +48,7 @@
   "batchResult": "批量测试：{passed}/{tested} 通过",
   "batchTest": "测试勾选的账号",
   "batchTestPicked": "测试勾选的 {n} 个账号",
+  "benchPaused": "暂停 {n} 分钟",
   "benched": "已停用",
   "benchedUntil": "停用到 {at}",
   "budget": "本地预算余量",

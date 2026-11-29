@@ -48,6 +48,7 @@
   "batchResult": "Batch test: {passed}/{tested} passed",
   "batchTest": "Test selected",
   "batchTestPicked": "Test {n} selected",
+  "benchPaused": "paused {n} min",
   "benched": "Benched",
   "benchedUntil": "Benched until {at}",
   "budget": "Local budget left",

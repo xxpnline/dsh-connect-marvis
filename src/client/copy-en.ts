@@ -6,6 +6,7 @@ export const COPY_EN = {
   cloudNowUsing: "In use",
   cloudNowNone: "No account selected yet",
   cloudCredits: "Left / total",
+  benchPaused: "paused {n} min",
   cloudTotal: "Total",
   cloudUsableLabel: "usable",
   cloudEmpty: "No accounts yet. Import from the client, or scan a code below.",

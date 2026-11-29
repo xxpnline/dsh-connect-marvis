@@ -65,6 +65,11 @@ export const APPROVED_RUNTIME_MODULES = Object.freeze([
   'cloud-refresh',
   // --- v1.15 cloud credit balances (1) ---
   'cloud-wallet',
+  // --- v1.16 settings visibility, volatile refs, cloud switching, renewal (4) ---
+  'settings-ns',
+  'volatile',
+  'cloud-pool',
+  'cloud-renewer',
   // --- v1.15 cloud-only diagnostics (1) ---
   'cloud-checks',
   'cloud-models',

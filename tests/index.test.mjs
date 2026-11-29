@@ -1,5 +1,6 @@
 /**
- * U57–U59: plugin registration is released when the plugin fiber disposes (M6 R1).
+ * U57–U61: plugin registration is released when the plugin fiber disposes (M6 R1), and the
+ * settings namespace follows the Loader entry id (v1.16).
  *
  * DSH's `registerAdapter` / `registerConfigurableProviders` / `registerModelDiscovery` all
  * attach their cleanup to the LlmRuntime service fiber. `apply()` therefore tracks every
@@ -26,8 +27,8 @@ function makeCtx({ withEffect = true } = {}) {
         return handle
       },
       registerConfigurableProviders(entries) {
-        registered.push({ kind: 'providers', entries })
-        return Object.assign(() => disposed.push('providers'), { replace: () => {} })
+        registered.push({ kind: 'configurable', entries })
+        return Object.assign(() => disposed.push('configurable'), { replace: () => {} })
       },
       registerModelDiscovery(ns, discover) {
         registered.push({ kind: 'discovery', ns, discover })
@@ -50,13 +51,14 @@ function makeCtx({ withEffect = true } = {}) {
   return { ctx, disposed, effects, disposers, events, registered }
 }
 
-test('U57 apply releases all six registrations through ctx.effect', () => {
-  // Three registrations for the gateway provider plus three for the cloud provider
-  // (PLAN-CLOUD-V2 §1: the cloud path is a second provider, not a fallback inside the first).
+test('U57 apply releases all five registrations through ctx.effect', () => {
+  // v1.16: two adapters (gateway + cloud) and two configurable entries, but only ONE discovery
+  // registration — both providers live in the single namespace the host assigns to this Loader
+  // entry, and `registerModelDiscovery` rejects a second registration on that namespace.
   // v1.15: the default is cloud-only, so a test that wants both providers asks for gateway mode.
   const { ctx, disposed, disposers, registered } = makeCtx()
   apply(ctx, { cloudOnly: false })
-  assert.equal(registered.length, 6)
+  assert.equal(registered.length, 5, 'gateway mode registers both providers plus one shared discovery')
   assert.deepEqual(disposed, [], 'nothing disposed while the plugin is active')
   assert.equal(typeof ctx.effect, 'function')
 
@@ -64,32 +66,46 @@ test('U57 apply releases all six registrations through ctx.effect', () => {
   const disposer = disposers[0]
   assert.equal(typeof disposer, 'function')
   disposer()
-  assert.deepEqual(disposed.sort(), [
-    'adapter', 'adapter', 'discovery', 'discovery', 'providers', 'providers',
-  ])
+  assert.deepEqual(
+    disposed.sort(),
+    ['adapter', 'adapter', 'configurable', 'configurable', 'discovery'],
+    'every tracked handle must be released on teardown, or a plugin reload leaks LLM registrations',
+  )
   disposer()
-  assert.equal(disposed.length, 6, 'releasing twice is a no-op')
+  assert.equal(disposed.length, 5, 'releasing twice is a no-op')
 })
 
 test('U58 apply falls back to ctx.on("dispose") when ctx.effect is unavailable', () => {
   const { ctx, disposed, events } = makeCtx({ withEffect: false })
   apply(ctx, { cloudOnly: false })
-  assert.equal(events.length, 1)
+  assert.equal(events.length, 1, 'a harness without ctx.effect still gets exactly one dispose hook')
   assert.equal(events[0].event, 'dispose')
   events[0].cb()
-  assert.deepEqual(disposed.sort(), [
-    'adapter', 'adapter', 'discovery', 'discovery', 'providers', 'providers',
-  ])
+  assert.deepEqual(
+    disposed.sort(),
+    ['adapter', 'adapter', 'configurable', 'configurable', 'discovery'],
+    'the ctx.on("dispose") fallback must release the same five handles as ctx.effect',
+  )
 })
 
 test('U59 a failing later registration releases the earlier ones and rethrows', () => {
   const { ctx, disposed } = makeCtx()
-  ctx.llm.registerModelDiscovery = () => {
+  // v1.16 registration order is adapter(marvis) -> configurable(marvis) -> adapter(marvis-cloud)
+  // -> configurable(marvis-cloud) -> discovery. The gateway's configurable call is the first
+  // registration that can fail in the OUTER try, so only the gateway adapter was tracked then.
+  ctx.llm.registerConfigurableProviders = () => {
     throw new Error('boom')
   }
-  // Gateway mode, so the throwing discovery call is the gateway's own registration.
-  assert.throws(() => apply(ctx, { cloudOnly: false }), /boom/)
-  assert.deepEqual(disposed.sort(), ['adapter', 'providers'])
+  assert.throws(
+    () => apply(ctx, { cloudOnly: false }),
+    /boom/,
+    'a broken configurable registration must surface to the host instead of being swallowed',
+  )
+  assert.deepEqual(
+    disposed.sort(),
+    ['adapter'],
+    'the one handle tracked before the throwing registration is released before the error escapes',
+  )
 })
 
 test('U57b the default is cloud-only: one provider, three registrations', () => {
@@ -97,13 +113,18 @@ test('U57b the default is cloud-only: one provider, three registrations', () => 
   // so the model picker never offers an entry whose calls cannot succeed.
   const { ctx, registered } = makeCtx()
   apply(ctx, {})
-  assert.equal(registered.length, 3)
+  assert.equal(registered.length, 3, 'the default registers one provider')
   assert.deepEqual(
     registered.map((entry) => entry.kind),
-    ['adapter', 'providers', 'discovery'],
+    ['adapter', 'configurable', 'discovery'],
+    'the cloud adapter/configurable pair is followed by the single shared discovery call',
   )
-  assert.deepEqual(registered[0].providers, ['marvis-cloud'])
-  assert.equal(registered[2].ns, 'marvis-cloud')
+  assert.deepEqual(registered[0].providers, ['marvis-cloud'], 'cloudOnly defaults to true, so only the cloud adapter registers')
+  assert.equal(
+    registered[2].ns,
+    registered[1].entries[0].settingsNs,
+    'discovery must name the same namespace as the configurable entry: a second namespace on one Loader entry is exactly what the host rejects with DUPLICATE_DISCOVERY',
+  )
 
   // And the flag brings the pair back.
   const gateway = makeCtx()
@@ -111,6 +132,7 @@ test('U57b the default is cloud-only: one provider, three registrations', () => 
   assert.deepEqual(
     gateway.registered.filter((entry) => entry.kind === 'adapter').map((entry) => entry.providers),
     [['marvis'], ['marvis-cloud']],
+    'cloudOnly:false restores both adapters, gateway first',
   )
 })
 
@@ -125,16 +147,29 @@ test('U60 the documented cloudEnabled config switch actually disables the cloud 
   // `cloudEnabled: false` a no-op and left only the env var working — the docs promised both.
   const on = makeCtx()
   apply(on.ctx, { cloudOnly: false })
-  assert.equal(on.registered.length, 6, 'cloud provider registers by default')
+  assert.equal(on.registered.length, 5, 'cloud provider registers by default')
+  assert.deepEqual(
+    on.registered.filter((entry) => entry.kind === 'adapter').map((entry) => entry.providers),
+    [['marvis'], ['marvis-cloud']],
+    'the baseline count corresponds to two real adapters, not a changed discovery call',
+  )
 
   const off = makeCtx()
   apply(off.ctx, { cloudOnly: false, cloudEnabled: false })
   assert.equal(off.registered.length, 3, 'only the gateway provider registers when switched off')
   assert.deepEqual(
     off.registered.map((entry) => entry.kind),
-    ['adapter', 'providers', 'discovery'],
+    ['adapter', 'configurable', 'discovery'],
   )
-  assert.deepEqual(off.registered[0].providers, ['marvis'])
+  assert.deepEqual(off.registered[0].providers, ['marvis'], 'the surviving adapter is the gateway one, not the cloud one')
+
+  const neither = makeCtx()
+  apply(neither.ctx, { cloudEnabled: false, cloudOnly: true })
+  assert.equal(
+    neither.registered.length,
+    0,
+    'cloudEnabled:false in the default cloud-only mode leaves nothing registered — the gateway stays hidden',
+  )
 
   // The env var must keep working too, and the explicit field must beat it.
   const envOff = makeCtx()
@@ -147,6 +182,11 @@ test('U60 the documented cloudEnabled config switch actually disables the cloud 
     else process.env.MARVIS_CLOUD_ENABLED = saved
   }
   assert.equal(envOff.registered.length, 3, 'MARVIS_CLOUD_ENABLED=0 disables the cloud provider')
+  assert.deepEqual(
+    envOff.registered.filter((entry) => entry.kind === 'adapter').map((entry) => entry.providers),
+    [['marvis']],
+    'the env off-switch removes the cloud adapter rather than the gateway one',
+  )
 
   const explicitWins = makeCtx()
   process.env.MARVIS_CLOUD_ENABLED = '0'
@@ -156,5 +196,32 @@ test('U60 the documented cloudEnabled config switch actually disables the cloud 
     if (saved === undefined) delete process.env.MARVIS_CLOUD_ENABLED
     else process.env.MARVIS_CLOUD_ENABLED = saved
   }
-  assert.equal(explicitWins.registered.length, 6, 'explicit true beats the env off-switch')
+  assert.equal(explicitWins.registered.length, 5, 'explicit true beats the env off-switch')
+  assert.deepEqual(
+    explicitWins.registered.filter((entry) => entry.kind === 'adapter').map((entry) => entry.providers),
+    [['marvis'], ['marvis-cloud']],
+    'both adapters come back when the explicit field beats the env var',
+  )
+})
+
+test('U61 a Loader-mounted ctx publishes the entry id as the settings namespace for both providers', () => {
+  // v1.16: the host derives the settings namespace from the Loader entry id and the models page
+  // filters out every provider whose `settingsNs` is not a published namespace. A fiber-bearing
+  // ctx is the mounted shape; both entries must therefore name `dsh-connect-marvis`, or the
+  // plugin exists in the model picker but is invisible in Settings → Models.
+  const { ctx, disposers, registered } = makeCtx()
+  ctx.fiber = { entry: { options: { id: 'dsh-connect-marvis' } } }
+  apply(ctx, { cloudOnly: false })
+  const configurable = registered.filter((entry) => entry.kind === 'configurable')
+  assert.equal(configurable.length, 2, 'gateway mode registers both providers as configurable entries')
+  for (const entry of configurable) {
+    assert.equal(
+      entry.entries[0].settingsNs,
+      'dsh-connect-marvis',
+      'both providers must publish the namespace the Loader actually serves, or the plugin is invisible in Settings → Models',
+    )
+  }
+  // `cloud && ctx.fiber` also starts the renewal loop here; run the effect disposers so the
+  // test leaves no timer (and no interval) behind.
+  for (const dispose of disposers) dispose()
 })

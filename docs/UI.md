@@ -1097,3 +1097,55 @@ C25 第一段的 `data` 连 `models` 键都没有，两者都必须继续渲染 
 - 测试 1595 → **1629**（1628 pass / 0 fail / 1 skip），测试文件仍 69；地板两处 1626 → **1628**。
 - `/summary` 新增一个 `mode` 字段，其余字段一个没动。
 
+
+## §27 v1.16：设置页里的 Marvis、自己续期的账号、以及换号时的那枚徽标
+
+v1.15.1 之后用户在设置页翻了三张截图问：为什么 WorkBuddy 下面有一张卡片写着「其余字段在
+cordis.patch.yml 中」，而 Marvis 连一行都没有？
+
+### 模型设置页为什么整行消失
+
+宿主发布表单的条件写死在 `@deepseek-ai/dsh-settings` 的 `describe()` 里，三条缺一不可：
+
+1. `entry.fiber.runtime.Config` 有 `toJSON`（`"toJSON" in schema` 才算）；
+2. 该 schema 里至少一个字段带 `meta.volatile === true`（否则 `volatileForm` 返回 undefined，
+   整条 entry 被丢弃）；
+3. 模型页用 `namespaces.get(entry.settingsNs)` **精确匹配**，而 namespace 恒等于 Loader 条目的
+   `options.id`。
+
+本插件三条全不满足：`Config` 是手写的可调用校验函数（只有 `~standard`），没有 `toJSON`；
+没有 volatile 字段；宣告的是 `'marvis'` / `'marvis-cloud'`，而 Loader 条目 id 是
+`dsh-connect-marvis`。三条都 miss 的结果不是报错，是**那行不存在**——所以它沉默了三个版本。
+
+修法不是去猜一个名字，而是让宿主自己告诉我们：`settingsNamespaceOf(ctx)` 读
+`ctx.fiber.entry.options.id`，只有裸 harness（没有 Loader 条目）才回落到常量。
+workbuddy 的 `lib/index.js` 里有一段同样结论的中文注释，这次是照着它的结论做的。
+
+### 为什么表单能改、又为什么不用重载
+
+写在设置页里的值不是改文件再 reload，而是走 cosmokit 的 volatile 引用：Loader 在
+`_commitVolatile()` 里找带 `Symbol.for('cosmokit.volatile.write')` 的对象，把它写进 ref，
+然后 emit `loader/volatile-update`。所以插件拿到的 config 必须能"读到当前值"，而不是构造时的快照。
+
+`src/volatile.ts` 用 `Object.create(Object.getPrototypeOf(base))` + getter 做这件事，
+零依赖（结构闸禁止 `lib/*.js` 静态 import `@deepseek-ai/*`）。只有五个字段是 volatile 的：
+`showReasoning` / `autoSwitch` / `maxSwitchesPerCall` / `budgetEnabled` / `budgetDailyTokens`
+——它们都是**适配器每次调用时读**的标量。只被 `apply()` 读一次的字段（host、port、locale…）
+不能列进来，否则表单会给出一个"保存了但这次运行不生效"的开关，那比不显示更糟。
+
+### 续期与换号在界面上留下的痕迹
+
+- `src/cloud-renewer.ts` 是后台心跳（15 秒后首扫，之后每 5 分钟）。它不改变任何界面，
+  但会把账本里 `expiresAt` 往后推——这正是"我不是点了刷新才续期吗"的答案：以前确实只有按钮和对话前的预检。
+- `/marvis/cloud-pool`（第 31 条路由）把 bench 表曝给控制台。账号行第二格之外的第三格会在
+  被打入冷宫时多一枚 `dcm-badge-warn`：**「暂停 12 分钟」**。读的是轮询里已有的
+  `cloudPool` 字段，缺字段就当作"没有 bench"，行渲染与 v1.15 完全一致——这也是为什么
+  `readBench()` 允许 `payload.benched` 缺失而不抛错。
+
+### 验收要点（真机三条）
+
+1. 设置 → 模型：Marvis 应有一张卡片，展开后只有五个可编辑字段，标题下应有那行
+   「其余字段在 cordis.patch.yml 中」——**与 WorkBuddy 同形是正确状态**，不是缺陷。
+2. 关掉面板等 20 分钟再看云端账号页的到期时间：没有点过任何按钮，`expiresAt` 也应该前移了。
+3. 用一个积分耗尽的号发一句话：对话不应报错，活动记录里应出现 `switch` 行，
+   被换下的号在云端页显示「暂停 30 分钟」。

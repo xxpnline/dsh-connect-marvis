@@ -22,9 +22,9 @@
 ### C-R01 路由前缀、数量与顺序 [FROZEN]
 
 - 前缀：`/marvis`（`lib/web-routes.js:60`）。
-- **30 条 exact 路由 + 1 条 prefix `/marvis` 404 兜底**（`lib/web-routes.js:63-80`、`:540`）。
+- **31 条 exact 路由 + 1 条 prefix `/marvis` 404 兜底**（`lib/web-routes.js:63-80`、`:540`）。
   v0.4–v1.14 期间这张表分批长到 29 条；v1.15 追加第 30 条 `GET /marvis/cloud-wallets`
-  （逐账号积分，见 C-G14）。
+  （逐账号积分，见 C-G14）；v1.16 追加第 31 条 `GET /marvis/cloud-pool`（换号 bench 表，见 C-G15）。
 - 顺序是契约的一部分：`ROUTE_PATHS` 数组顺序被 `ACTION_INDEX`、测试与 `/routes` 输出依赖，**不得在中间插入**；新增只能追加（`lib/web-routes.js:55-58`）。
 - 所有 exact 路由均要求 loopback；prefix 兜底同样只对 loopback 返回 JSON 404（`lib/web-routes.js:422-433`、`:535-543`）。
 
@@ -354,6 +354,14 @@
 - 顺序与 C-R01 的 `ROUTE_PATHS` 完全一致；`methods` 是数组，如 `['GET']`/`['POST']`。
 
 ---
+
+### C-G15 GET /marvis/cloud-pool [v1.16, FROZEN]
+
+- 返回 `{ ok: true, checkedAt: number, benched: [{ openid, until, reason }] }`。
+- `until` 是 **unix 毫秒**，已过期的行不会出现（读取时就丢掉）。
+- `reason` 是导致 bench 的 provider code（`MARVIS_AUTH` / `QUOTA` / `MARVIS_RATE_LIMITED` / `MARVIS_COOLDOWN`）。
+- 数据源是 `<stateDir>/cloud-pool.json`，**不是**账号金库：金库丢了是身份丢失，这张表丢了只是多失败一次调用。
+- 无 token、无 openid 全文（只可能出现 openid 本身作为键；账号行上的展示走 `maskAccount()`）。
 
 ### C-G14 GET /marvis/cloud-wallets [v1.15, FROZEN]
 

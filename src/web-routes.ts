@@ -34,7 +34,7 @@ import { emptyUsageState, readUsage, summarizeUsage } from './usage.js'
 import { getWallet, peekWalletCache } from './wallet.js'
 import { ACTION_PATHS, runAction } from './web-routes-actions.js'
 import { handleSummary } from './web-routes-summary.js'
-import { cloudAccountsPayload, cloudAuthorizePayload, runCloudAction, type CloudRouteContext } from './web-routes-cloud.js'
+import { cloudAccountsPayload, cloudAuthorizePayload, cloudPoolPayload, runCloudAction, type CloudRouteContext } from './web-routes-cloud.js'
 import { cloudWalletReport } from './cloud-wallet.js'
 import { capabilitiesPayload, diagnosticsPayload, modelsPayload, poolPayload } from './web-routes-console.js'
 import { TRANSPORT_CODES, cacheStamp, errorObject, failure, isLoopback, parseDays, safeMessage, sanitizeParam, sendJson, warning } from './web-routes-util.js'
@@ -96,6 +96,7 @@ export const ROUTE_PATHS = Object.freeze([
   // v1.15: per-account credit readings. A read, not an action: it changes nothing on the
   // server, and the panel polls it next to `/cloud-accounts`.
   Object.freeze({ id: 'cloud-wallets', path: `${WEB_ROUTE_PREFIX}/cloud-wallets`, kind: 'exact', methods: Object.freeze(['GET']) }),
+  Object.freeze({ id: 'cloud-pool', path: `${WEB_ROUTE_PREFIX}/cloud-pool`, kind: 'exact', methods: Object.freeze(['GET']) }),
 ])
 
 const ACTION_IDS = new Set([
@@ -367,6 +368,7 @@ function readEndpoint(o: Context, spec: RouteSpec) {
         const force = url.searchParams.get('force') === '1'
         payload = { ...(await cloudWalletReport({ ...cloudContext(o), force })), ...cacheStamp(now, now, 0) }
       }
+      else if (spec.id === 'cloud-pool') payload = { ...cloudPoolPayload(cloudContext(o)), ...cacheStamp(now, now, 0) }
       else if (spec.id === 'cloud-authorize') payload = cloudAuthorizePayload(cloudContext(o), url.searchParams.get('type') ?? 'QC')
       else payload = routesPayload()
       return sendJson(res, 200, payload)

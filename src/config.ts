@@ -193,8 +193,17 @@ export interface StandardSchemaResult<T> {
 
 export interface ConfigCallable {
   (input: unknown): MarvisConfig
+  /**
+   * Root node shape, read directly by the host's `volatileForm()`, whose very first statement is
+   * `if (schema.meta.volatile)`. Without `meta` that call throws
+   * `Cannot read properties of undefined (reading 'volatile')` and the models page fails to load
+   * its whole provider directory — not just the Marvis row.
+   */
+  type: 'object'
+  meta: { default: Record<string, never> }
+  dict: ConfigDict
   toString: () => string
-  dict: () => Record<string, string>
+  toJSON: () => ConfigSchemaJson
   '~standard': {
     version: 1
     vendor: string
@@ -202,11 +211,73 @@ export interface ConfigCallable {
   }
 }
 
-/** Callable schema: kept for compatibility with older cordis, which invoked `Config(input)`. */
-export const Config = ((input: unknown) => normalizeConfig(input as RawConfig)) as ConfigCallable
+/**
+ * The field table. Callable for backwards compatibility (`Config.dict()` returns the legacy
+ * `Record<string, string>` type map the tests and older cordis builds read), and its enumerable
+ * own properties are the schema nodes the host walks with `Object.entries(schema.dict)`.
+ */
+export interface ConfigDict {
+  (): Record<string, string>
+  readonly [field: string]: ConfigSchemaNode | (() => Record<string, string>) | undefined
+}
 
-Config.toString = () => 'MarvisProviderConfig'
-Config.dict = () => ({
+/** One node of the plain schema JSON DSH's settings service rehydrates with schemastery. */
+export interface ConfigSchemaNode {
+  type: string
+  meta?: Record<string, unknown>
+  dict?: Record<string, ConfigSchemaNode>
+  inner?: ConfigSchemaNode
+  toJSON?: () => ConfigSchemaNode
+}
+
+/**
+ * The fields the settings card may edit without a plugin reload.
+ *
+ * Each one is a plain scalar the running adapters read at call time (`showReasoning` when a
+ * stream starts, `autoSwitch`/`maxSwitchesPerCall` when a call fails, the budget pair in
+ * `usage.ts`). Marking a field volatile is a promise that a write takes effect on the next
+ * request; a field that is only read in `apply()` must NOT be listed here, because a write
+ * would look accepted and do nothing.
+ */
+export const VOLATILE_FIELDS = Object.freeze([
+  'showReasoning',
+  'autoSwitch',
+  'maxSwitchesPerCall',
+  'budgetEnabled',
+  'budgetDailyTokens',
+] as const)
+
+/** Descriptions double as the settings card's help text, so they say what changes when. */
+const FIELD_META: Record<string, { type: 'boolean' | 'number'; default: boolean | number; description: string }> = {
+  showReasoning: {
+    type: 'boolean',
+    default: DEFAULTS.showReasoning,
+    description: 'Show the model\'s reasoning blocks in the conversation.',
+  },
+  autoSwitch: {
+    type: 'boolean',
+    default: DEFAULTS.autoSwitch,
+    description: 'Move to another cloud account when the current one refuses a call (auth, quota or rate limit) — before any output is produced.',
+  },
+  maxSwitchesPerCall: {
+    type: 'number',
+    default: DEFAULTS.maxSwitchesPerCall,
+    description: 'How many accounts one call may try before the original error is reported. 0 disables switching.',
+  },
+  budgetEnabled: {
+    type: 'boolean',
+    default: DEFAULTS.budgetEnabled,
+    description: 'Stop a runaway day at the local token budget below. This is a local guard, not a Marvis quota.',
+  },
+  budgetDailyTokens: {
+    type: 'number',
+    default: DEFAULTS.budgetDailyTokens,
+    description: 'Local daily token budget for this plugin (all accounts together).',
+  },
+}
+
+/** The legacy `Record<string, string>` type map, still read by tests and older cordis builds. */
+const DICT_TYPES: Record<string, string> = {
   gatewayHost: 'string',
   gatewayPort: 'number',
   gatewayToken: 'string',
@@ -237,7 +308,41 @@ Config.dict = () => ({
   maxSwitchesPerCall: 'integer 0..5',
   usageRefreshMs: 'number',
   quotaLowPct: 'number',
-})
+}
+
+function schemaNode(key: string): ConfigSchemaNode | undefined {
+  const field = FIELD_META[key]
+  if (!field) return undefined
+  const node: ConfigSchemaNode = {
+    type: field.type,
+    meta: { default: field.default, description: field.description, volatile: true },
+  }
+  // `plainSchema()` does `new z(schema.toJSON())` on the node it selects, so a node without its
+  // own `toJSON` would hit `Schema.prototype.toJSON`'s missing-uid path. Each node carries the
+  // identical plain-JSON projection instead.
+  node.toJSON = () => ({ type: field.type, meta: { ...node.meta } })
+  return node
+}
+
+/**
+ * The field table: callable (legacy `Config.dict()` contract) with one enumerable own property
+ * per schema node. `Object.entries(dict)` is exactly how the host's `volatileForm()` walks it.
+ */
+const DICT: ConfigDict = Object.assign(
+  () => DICT_TYPES,
+  Object.fromEntries(VOLATILE_FIELDS.flatMap((key) => {
+    const node = schemaNode(key)
+    return node === undefined ? [] : [[key, node]]
+  })),
+) as ConfigDict
+
+/** Callable schema: kept for compatibility with older cordis, which invoked `Config(input)`. */
+export const Config = ((input: unknown) => normalizeConfig(input as RawConfig)) as ConfigCallable
+
+Config.toString = () => 'MarvisProviderConfig'
+Config.dict = DICT
+Config.type = 'object'
+Config.meta = { default: {} }
 
 /** Standard Schema v1 surface — current cordis validates exclusively through this. */
 Config['~standard'] = {
@@ -255,6 +360,40 @@ Config['~standard'] = {
       return { issues: [{ message: err instanceof Error ? err.message : String(err), path: [] }] }
     }
   },
+}
+
+/**
+ * The schema DSH's settings service rehydrates and renders.
+ *
+ * Two host behaviours make this mandatory rather than cosmetic:
+ *  1. `SettingsForms.describe()` skips any entry whose `Config` lacks `toJSON`, so the plugin
+ *     never publishes a settings namespace at all.
+ *  2. The models page then resolves providers with `namespaces.get(entry.settingsNs)` and
+ *     filters out every provider whose namespace is missing — the provider vanishes from all
+ *     three lists (configured / configurable / addable) without an error anywhere. That is
+ *     why this plugin was invisible on "Settings → Models" while its neighbours were listed.
+ *
+ * The JSON is plain schemastery form (`{type, meta, dict}`); the host rebuilds it with
+ * `new Schema(json)`. It is hand-written on purpose: a real `@deepseek-ai/schemastery` import
+ * would break the "zero host imports" build rule, and the shape is 5 fixed scalars.
+ *
+ * The nodes are the same objects `Config.dict` carries, so `toJSON()` and the live table can
+ * never drift — the host walks the live table for volatility and the JSON for the form.
+ */
+Config.toJSON = (): ConfigSchemaJson => {
+  const dict: Record<string, ConfigSchemaNode> = {}
+  for (const key of VOLATILE_FIELDS) {
+    const node = schemaNode(key)
+    if (node) dict[key] = { type: node.type, meta: { ...node.meta } }
+  }
+  return { type: 'object', meta: { default: {} }, dict }
+}
+
+/** The JSON shape `Config.toJSON()` returns; named so tests can pin it. */
+export interface ConfigSchemaJson {
+  type: 'object'
+  meta: { default: Record<string, never> }
+  dict: Record<string, ConfigSchemaNode>
 }
 
 /** Environment defaults for the hosted plugin. Explicit config always wins. */

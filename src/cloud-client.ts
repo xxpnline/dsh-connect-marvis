@@ -124,6 +124,10 @@ export function classifyCloudError(status: number, body: CloudErrorBody | null):
   const detail = code ? `${code}: ${message}` : message || `http ${status}`
 
   if (status === 401 || code === 4100403) return new MarvisError(CODES.AUTH, { detail, status, raw: body })
+  // 402 is the wallet's "no credits left on this account". Until v1.16 it fell through to
+  // `codeForStatus(402)`, so the pool never recognised it as a quota event and never rotated
+  // to an account that still had credits.
+  if (status === 402 || code === 4100402) return new MarvisError(CODES.QUOTA, { detail, status, raw: body })
   // 4100406 is NOT an auth failure: the endpoint rejected the request because the system
   // prompt tripped its content filter (CLOUD-FACTS §18). Callers retry with the prompt folded
   // into the first user turn; if that fails too the request itself is the problem.
