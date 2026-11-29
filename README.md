@@ -193,7 +193,7 @@ node lib/bin.js version
 
 ## 状态
 
-当前版本 **`1.13.0`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1613 tests / 1612 pass / 0 fail / 1 skip**
+当前版本 **`1.14.0`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1613 tests / 1612 pass / 0 fail / 1 skip**
 （v0.7.1 首次落盘时为 1440/1439；随后修四个 Windows 文件锁缺陷与两处并发自伤新增 D122–D132 十一条、收紧 D130 与一批
 计时断言，两份通过数下限 1439→1441→1443→1447→1450→1452→1456→1461→1466→1467→1476→1481→1485（1456 是 R9 新增 B-CA09/B-CA10、T47 改写、密钥规则自测与两处临时文件权限测试后的值；1461 是 G5/G6 获得产品入口后的值；1466 是 R9e 补上 G5 成功路径与目录作用域三条测试后的值；1467 是 S25 把两个 HTTP 读取点钉到同一个 scope 后的值；1476 是修"字段存在但形状错误"五个测试并把三个把错误行为写成断言的旧测试改对之后的当前值；1481 是数组不算对象、快照日表损坏即拒绝之后的值；1485 是把锁的截止期从不跳变的单调时钟上量、并给"墙钟往前跳"和"墙钟冻结"各加一条测试之后的当前值。**注意：1444/1445/1448 只在早期草稿注释里出现过，1463 只是"新增了 R9-N2/R9-N3"的那个测试数，1470、1472、1483 是注释或工作区里写过而没有任何提交携带过的值，这些都从未作为常量提交**（`git log -S` 可查），历史数不追溯改写）；
 两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`SCANNED_NODE_FILES 46`）；
@@ -383,6 +383,35 @@ kind 列必须是定宽且无背景；外加一条通用规则：**任何设置�
 是一行无用的重复声明（它永远和 `.dcm-actions` 一起用，后者已经声明了 flex），顺手删掉。
 
 存储格式、写动作（18 个）、其余路由都没变。
+
+## v1.14.0：插件列表里终于有图标了
+
+设置 → 插件列表里，Marvis 那一行原来是纯文字（邻居 Trae / Qoder / WorkBuddy 都有彩色图标）。根因很直接：
+`package.json` 既没有顶层 `icon`，也没有 `exports["./icon"]`。
+
+**图标** `icons/dsh-connect-marvis.svg`：128×128，圆角方块 + 从 `#1D4ED8` 到 `#0EA5E9` 的对角渐变，
+中间一个圆肩的白色 `M`（与页头那个 `M` 徽标同源）。没走 Marvis 官方那套黑猫 + 红围巾：它缩到 20px
+会糊成一块，而且红黑两色在 DSH 邻居那排高饱和蓝紫里显得格格不入。
+
+**Host 怎么认这道图标**（从 `dsh-app-boot` 的 `iconOf()` 读出来的，写进 `docs/UI.md` §24）：
+读 `package.json` 的顶层 `icon`，相对路径、必须留在包目录内、必须普通文件、上限 **256 KiB**，
+扩展名限 `.svg/.png/.jpg/.jpeg/.webp`；然后**由 Host 读成字节、内联成 data URL** 交给前端，
+前端 `<img>` 加载失败才回退默认图。所以没有运行时请求，也没有相对路径解析的坑。
+
+**清单**：`files` 从 5 项变 6 项，`icons` 插在 `locale` 之后；`scripts/release-check.mjs` 的
+`EXPECTED_FILES` 同步——那条常量是逐项比对的，漏改就是 `manifest-files` 红。
+
+**列表文案**：`locale/zh.json` / `locale/en.json` 现在有了 `meta.title` / `meta.description`
+（「Marvis 连接器」/「Marvis Connector」），`dictionariesOf()` 读的正是这两项，缺了会回退到包名
+`dsh-connect-marvis`。因为 `meta` 不是内联字典的键，顺手改了两处配套：
+
+- `C05` 只比 `Object.keys(file).filter((key) => key !== 'meta')`；
+- `dump-copy.cjs --write` 写盘时把文件里已有的 `meta` 合并回去——否则下次同步文案会把标题抹掉。
+
+- 数值：测试 **1613 tests / 1612 pass / 0 fail / 1 skip**，通过数下限 **1592**；路由 29、写动作 18、
+  运行时模块 47、导出面 46 × 326 不变；内联文案仍是 **256** 键，`locale/*.json` 多了 `meta` 一项
+  （`release-check` 的 `locale-parity` 因此报 `keys=257`）。
+
 ## v1.13.0：状态行终于能分辨「本机不通」和「没有别的路」
 
 用户看到状态行写着「连接: gateway 不可达」，但明明能正常对话——因为他在用**云端**通道。

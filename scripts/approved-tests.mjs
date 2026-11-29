@@ -62,7 +62,7 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'bin.test.mjs', sha256: '8c31fdb8814a9e88bc2a94fc97e7333175ee15b4310255fd9784ae53409a434f' },
   { name: 'capabilities.test.mjs', sha256: '3c9c98a5d1f15d9935d88a416b12b6d14035f437e4f75e1948fa5b8df5391549' },
   { name: 'check-hints.test.mjs', sha256: '667d905652efe29b8d142443cc8568e46ab21a8ca37647c782c828555a956fde' },
-  { name: 'client.test.mjs', sha256: '887c49f41e7c3dbb5ab301e13b3db458047fb549efcad0bb8a21b90101f8011b' },
+  { name: 'client.test.mjs', sha256: '7e053fd48e007059fa050c14733da9924b6e39e47adde11cb7794f19dde0bd4d' },
   { name: 'cloud-accounts.test.mjs', sha256: '4bc63b84b34751da6d26b7b133b529a8f36d3cbbe79db6313fa5825de87cb29e' },
   { name: 'cloud-adapter.test.mjs', sha256: 'a0ef77fb1475ac1db64708f3d8bfb4df5b0f7de1f48e94af1fb22d6f08acc691' },
   { name: 'cloud-beacon.test.mjs', sha256: '96054d89cd696ef7daf8a2903fd92acdf4c546a9e0ecc0f8e74c329d193ab58b' },

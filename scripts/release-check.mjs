@@ -20,10 +20,12 @@ import { fileURLToPath } from 'node:url'
 const ROOT = fileURLToPath(new URL('../', import.meta.url))
 
 // package.json `files` is a whitelist. Keep this in sync deliberately: the
-// manifest currently ships 5 entries — `locale` is included on purpose so the
+// manifest currently ships 6 entries — `locale` is included on purpose so the
 // zh/en dictionaries that client.js mirrors (and that C05 compares) travel with
-// the package. The task brief said 4 entries; the real manifest wins.
-const EXPECTED_FILES = ['lib', 'locale', 'cordis.patch.yml', 'docs', 'README.md']
+// the package, and `icons` carries the plugin artwork the Host inlines into the
+// plugin list (see iconOf() in dsh-app-boot). The task brief said 4 entries; the
+// real manifest wins.
+const EXPECTED_FILES = ['lib', 'locale', 'icons', 'cordis.patch.yml', 'docs', 'README.md']
 const REQUIRED_INJECT = [
   '@deepseek-ai/dsh-client-ui-settings',
   '@deepseek-ai/dsh-client-ui-conversation',
