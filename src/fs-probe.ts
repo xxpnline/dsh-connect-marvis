@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Filesystem probes the diagnostics tab asks about (v1.9.0).
  *
  * These three used to live inside `web-routes-console.ts`, which is the largest module the

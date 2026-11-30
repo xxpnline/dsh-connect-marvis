@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Background renewal.
  *
  * Why this exists: renewal used to happen only when something else asked for it — a chat turn

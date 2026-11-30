@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Marvis error taxonomy: every failure the adapter/CLI can surface has a stable code,
  * a bilingual message, and a mapping to the DSH `LlmFailure` shape.
  *

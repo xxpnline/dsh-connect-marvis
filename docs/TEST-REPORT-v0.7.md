@@ -240,7 +240,7 @@ FINISH {"kind":"tool-calls"}
 ## 6. 泄漏扫描（A 类·真机，时点见本节开头）
 
 ```
-node audit/spikes/leak-scan.mjs "$S" lib docs locale cordis.patch.yml README.md package.json src
+node evidence/spikes/leak-scan.mjs "$S" lib docs locale cordis.patch.yml README.md package.json src
 # S 为该哨兵串，刻意不逐字写出：本文件在扫描根内，写出来扫描器就会命中自己。
 → FILES_SCANNED=212  TOKEN_VALUE_HITS=0  LEAK_SCAN_CLEAN=1  exit 0
 ```

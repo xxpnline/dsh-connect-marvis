@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Usage accounting (P3): gateway `token.usage_logs` normalization, per-turn budget
  * bookkeeping and the 7-day summary used by `stats` / `daily` / `doctor`.
  *

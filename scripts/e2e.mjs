@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { homedir } from 'node:os'
 /**
  * M4 E2E: install → dump-config → real Q&A → remove → reinstall → fresh-profile replay,
  * with desktop profile integrity checked before/after. Real gateway, no stubs.
@@ -13,7 +14,7 @@ import crypto from 'node:crypto'
 const DSH = process.env.DSH || 'H:/deepseek/DeepSeek Harness.exe'
 const BIN_JS = process.env.BIN || 'H:/deepseek/resources/app.asar/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js'
 const P = process.env.P || 'H:/DeepSeek Harness/plugins/dsh-connect-marvis'
-const HOME = process.env.DSH_HOME || 'C:/Users/NORMAN/.dsh'
+const HOME = process.env.DSH_HOME || path.join(homedir(), '.dsh')
 const A = process.env.A || 'H:/DeepSeek Harness/.dsh-tmp/marvis-plan/artifacts/e2e'
 const PROFILE = 'marvis-e2e'
 const PROFILE_DIR = path.join(HOME, 'profiles', PROFILE)

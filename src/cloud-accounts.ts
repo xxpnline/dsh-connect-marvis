@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * The cloud account vault: several Marvis logins kept on disk, one of them active.
  *
  * Why this exists (v0.8): reading the live cookie jar only ever exposes the account that the

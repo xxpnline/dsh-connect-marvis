@@ -72,10 +72,10 @@ C 加测（超出交付证据）：把脚本中 probe dist 换成 **SHIPPED `lib
 
 | 口径 | 命令 | C 实测输出摘要 | 退出 |
 | --- | --- | --- | --- |
-| 产品树（含三份新文档） | `node audit/spikes/leak-scan.mjs "$S" lib locale cordis.patch.yml README.md package.json docs/CAPABILITIES.md docs/TEST-REPORT-V2.md docs/VERDICT-V2.md` | `FILES_SCANNED=69` / `REVOKED_FINGERPRINTS=2` / `TOKEN_VALUE_HITS=0` / `IDENTITY_VALUES=0` / `ACCOUNT_STORE_MODE_OK=1` / `LEAK_SCAN_CLEAN=1` | 0 |
-| 最小产品树 | `node audit/spikes/leak-scan.mjs "$S" lib locale cordis.patch.yml README.md package.json` | `FILES_SCANNED=66` / `TOKEN_VALUE_HITS=0` / `LEAK_SCAN_CLEAN=1` | 0 |
-| 全 docs（自指口径） | `node audit/spikes/leak-scan.mjs "$S" lib docs locale cordis.patch.yml README.md package.json` | `FILES_SCANNED=139` / `TOKEN_VALUE_HITS=1` / `TOKEN_OFFENDER=live-token-value docs\V2-REVIEW.md` / `LEAK_SCAN_CLEAN=0` | 1 |
-| 负向对照 | `LEAK_SCAN_EXTRA_SHA256=<uuid-hash> node audit/spikes/leak-scan.mjs "$S" <negctl> lib locale ...` | UUID `c0ffee00-1234-4abc-8def-0123456789ab`，`sha256=041f1cb8113c30d336605e538493cfc3ed960ce97686eac25d97e95591045848`；`REVOKED_FINGERPRINTS=3` / `TOKEN_VALUE_HITS=1` / `TOKEN_OFFENDER=revoked-token-fingerprint .../g5-negctl/fixture.txt` / `LEAK_SCAN_CLEAN=0` | 1 |
+| 产品树（含三份新文档） | `node evidence/spikes/leak-scan.mjs "$S" lib locale cordis.patch.yml README.md package.json docs/CAPABILITIES.md docs/TEST-REPORT-V2.md docs/VERDICT-V2.md` | `FILES_SCANNED=69` / `REVOKED_FINGERPRINTS=2` / `TOKEN_VALUE_HITS=0` / `IDENTITY_VALUES=0` / `ACCOUNT_STORE_MODE_OK=1` / `LEAK_SCAN_CLEAN=1` | 0 |
+| 最小产品树 | `node evidence/spikes/leak-scan.mjs "$S" lib locale cordis.patch.yml README.md package.json` | `FILES_SCANNED=66` / `TOKEN_VALUE_HITS=0` / `LEAK_SCAN_CLEAN=1` | 0 |
+| 全 docs（自指口径） | `node evidence/spikes/leak-scan.mjs "$S" lib docs locale cordis.patch.yml README.md package.json` | `FILES_SCANNED=139` / `TOKEN_VALUE_HITS=1` / `TOKEN_OFFENDER=live-token-value docs\V2-REVIEW.md` / `LEAK_SCAN_CLEAN=0` | 1 |
+| 负向对照 | `LEAK_SCAN_EXTRA_SHA256=<uuid-hash> node evidence/spikes/leak-scan.mjs "$S" <negctl> lib locale ...` | UUID `c0ffee00-1234-4abc-8def-0123456789ab`，`sha256=041f1cb8113c30d336605e538493cfc3ed960ce97686eac25d97e95591045848`；`REVOKED_FINGERPRINTS=3` / `TOKEN_VALUE_HITS=1` / `TOKEN_OFFENDER=revoked-token-fingerprint .../g5-negctl/fixture.txt` / `LEAK_SCAN_CLEAN=0` | 1 |
 
 全 docs 口径唯一 offender 是 C 自己的上轮报告（复述判据时逐字引用命令），属**自指假阳性，非产品缺陷**；修复目标（`TEST-REPORT-V2.md:52` 命中）已消除。负控注入 revoked 指纹后变红，证明扫描器有牙。
 

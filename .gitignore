@@ -15,3 +15,7 @@ Thumbs.db
 lib/*.d.ts
 
 # 审计证据里的 .log / artifacts 是要提交的，故不忽略 *.log
+
+# 开发期评审证据（不进仓库、不发布）
+audit/
+evidence/

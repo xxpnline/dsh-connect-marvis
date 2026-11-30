@@ -1,3 +1,8 @@
+/**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
 /** Pure formatting helpers from lib/client.js:383-407,461-485,581-611,705-723,1081-1094. */
 import { isRecord } from './types.js'
 

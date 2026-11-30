@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Projections for `/marvis/summary` (PLAN-UI §2.2): wallet, budget, accounts and
  * limiter views. Kept separate from the route handlers so their line budgets hold
  * (U1-R6 split); all credential strings pass through `safeMessage` before leaving.

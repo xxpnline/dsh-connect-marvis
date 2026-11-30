@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { homedir } from 'node:os'
 /**
  * One v0.2 simulation scenario per process (P4).
  *
@@ -39,7 +40,7 @@ const PLUGIN_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const DSH_EXE = process.env.DSH || 'H:/deepseek/DeepSeek Harness.exe'
 const BIN_JS =
   process.env.BIN || 'H:/deepseek/resources/app.asar/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js'
-const DSH_HOME = process.env.DSH_HOME || 'C:/Users/NORMAN/.dsh'
+const DSH_HOME = process.env.DSH_HOME || join(homedir(), '.dsh')
 const SHIM = process.env.SHIM || 'H:/DeepSeek Harness/.dsh-tmp/marvis-gate0/pnpm-shim'
 
 const RAW_USAGE = {

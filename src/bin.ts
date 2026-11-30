@@ -1,5 +1,10 @@
 #!/usr/bin/env node
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * `dsh-connect-marvis` CLI: doctor | wallet | models | login | version.
  *
  * Exit codes: 0 success, 1 runtime failure (unreachable/auth/quota/gateway), 2 bad usage.

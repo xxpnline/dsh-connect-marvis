@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * QR sign-in: the console shows a scannable code, the phone approves, the account lands in the
  * vault — no copy-paste of callback URLs.
  *

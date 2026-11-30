@@ -180,10 +180,9 @@ function checkLocaleParity() {
 }
 
 // 5. No build/backup artefacts inside the PACKAGE tree (files whitelist).
-// Post-v2 the repo root also holds audit/ (committed review evidence, which
-// intentionally contains artifacts/), node_modules/ and .v*-out (gitignored build
-// output). Those are not shipped, so hygiene is asserted over the publish set —
-// this is stricter about what actually ships, not a relaxation of the gate.
+// The repo root also holds node_modules/ and .v*-out (gitignored build output).
+// Those are not shipped, so hygiene is asserted over the publish set — this is
+// stricter about what actually ships, not a relaxation of the gate.
 function checkTreeHygiene(pkg) {
   const publishPaths = [...(pkg.files || []), 'package.json', 'pnpm-lock.yaml']
   const bad = []

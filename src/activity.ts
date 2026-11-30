@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Account-pool activity log (`<stateDir>/activity.jsonl`).
  *
  * The console has no upstream history to show (Marvis publishes no account audit trail), so

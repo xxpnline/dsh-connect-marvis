@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { homedir } from 'node:os'
 /**
  * Real integration suite (no stubs): hits the live Marvis gateway on 127.0.0.1:10123.
  *
@@ -29,7 +30,7 @@ function flag(name, fallback) {
 }
 const OUT = resolve(flag('out', join(ROOT, '..', '..', '.dsh-tmp', 'marvis-plan', 'artifacts', 'm4')))
 const CASE = flag('case', 'all')
-const HOME = process.env.DSH_HOME || 'C:/Users/NORMAN/.dsh'
+const HOME = process.env.DSH_HOME || join(homedir(), '.dsh')
 
 // Keep the suite repeatable: budget/limiter state must not leak in from earlier runs
 // (otherwise a long-lived daily budget can reject the last case and make I06/I07 flaky).

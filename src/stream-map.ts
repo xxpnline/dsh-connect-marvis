@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Pure Marvis-frame → DSH-StreamChunk state machine.
  *
  * Contract (assembler.ts): indexes increase from 0; every block-start is closed by exactly

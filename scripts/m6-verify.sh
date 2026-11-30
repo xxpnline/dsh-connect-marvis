@@ -47,8 +47,8 @@ say "COOKIE_OPENID_FILES=$COOKIE"
 
 say "== desktop integrity"
 BASE="$P/../../.dsh-tmp/marvis-plan/artifacts/gate0/desktop-baseline.txt"
-D1=$(sha256sum "C:/Users/NORMAN/.dsh/profiles/desktop/package.json" | cut -d' ' -f1)
-D2=$(sha256sum "C:/Users/NORMAN/.dsh/profiles/desktop/cordis.patch.yml" | cut -d' ' -f1)
+D1=$(sha256sum "$HOME/.dsh/profiles/desktop/package.json" | cut -d' ' -f1)
+D2=$(sha256sum "$HOME/.dsh/profiles/desktop/cordis.patch.yml" | cut -d' ' -f1)
 EXP1=$(grep 'desktop/package.json' "$BASE" | awk '{print $1}')
 EXP2=$(grep 'desktop/cordis.patch.yml' "$BASE" | awk '{print $1}')
 [ "$D1" = "$EXP1" ] && say "DESKTOP_PKG=UNCHANGED" || say "DESKTOP_PKG=CHANGED"

@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Composer-side surfaces, shaped after what dsh-connect-workbuddy proved out:
  *
  * - `MailboxPanel` is the popover behind the capsule: a table of cloud accounts with a

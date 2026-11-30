@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Sliding token renewal for the cloud path.
  *
  * `POST /marvis_client_login/marvis_refresh_token` returns `expires_in: 7200` even when the

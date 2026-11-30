@@ -1,3 +1,8 @@
+/**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
 /** Verbatim zh copy from lib/client.js:60-198 (C05 inline dictionaries). */
 export const COPY_ZH = {
   tabCloud: "云端账号",

@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Pure helpers for the cloud panel: the wire shapes it trusts, the lookups it makes, and the
  * row renderer. Split out of `cloud.tsx` so both files stay inside the structure budget — the
  * panel keeps the state machine, this file keeps the shapes.

@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Account-pool switching policy (`<stateDir>/pool-policy.json`).
  *
  * v0.2 kept rotation deliberately narrow: only AUTH could rotate, once, and the config flag

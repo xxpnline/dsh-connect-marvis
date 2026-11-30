@@ -5,7 +5,7 @@ set -uo pipefail
 DSH="${DSH:-H:/deepseek/DeepSeek Harness.exe}"
 BIN="${BIN:-H:/deepseek/resources/app.asar/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js}"
 P="${P:-H:/DeepSeek Harness/plugins/dsh-connect-marvis}"
-H="${H:-C:/Users/NORMAN/.dsh}"
+H="${H:-$HOME/.dsh}"
 A="${A:-H:/DeepSeek Harness/.dsh-tmp/marvis-plan/artifacts/m5}"
 mkdir -p "$A"
 LOG="$A/m5.log"

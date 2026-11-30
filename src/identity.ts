@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Local account identity for the logged-in Marvis desktop app.
  *
  * workbuddy-style behaviour: the plugin notices you are already logged in and shows who you are,

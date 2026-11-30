@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Console read routes (v0.4): the three payloads the tabbed settings page needs but
  * `/summary` does not carry — the model directory, the gateway capability surface, and
  * the doctor report.

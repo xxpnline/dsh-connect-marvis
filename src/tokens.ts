@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Credential resolution and the user-level token cache.
  *
  * Precedence (SPEC MUST 5): config.gatewayToken → env MARVIS_GATEWAY_TOKEN →

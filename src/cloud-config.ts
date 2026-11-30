@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Cloud provider configuration: the switch and the namespace.
  *
  * Kept separate from `config.ts` on purpose. `normalizeConfig` is a frozen contract with a
