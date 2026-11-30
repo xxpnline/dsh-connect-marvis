@@ -138,8 +138,8 @@ const TEXT: Record<string, { en: string; zh: string }> = {
     zh: 'Marvis 在连续 429 后进入熔断冷却期；本次未发送请求，请等冷却结束。',
   },
   MARVIS_BUDGET_EXCEEDED: {
-    en: 'The plugin\'s own daily token budget is spent, so the call was refused before it reached Marvis — this is not a Marvis quota. It counts fresh input plus output; cache reads are recorded but not charged, so this should only trip on genuinely long work. Raise budgetDailyTokens (or set budgetEnabled: false) in the plugin config.',
-    zh: '这是插件自己的每日 token 预算用完了，请求在触达 Marvis 之前就被拒绝 —— 不是 Marvis 的额度用尽。本地预算只计新增输入 + 输出，缓存读取只记账不收费，所以只有真的很长的活儿才会撞上。可在插件配置里调大 budgetDailyTokens（或设 budgetEnabled: false）。',
+    en: 'The plugin\'s own daily token budget is spent, so the call was refused before it reached Marvis — this is not a Marvis quota. It counts fresh input plus output; cache reads are recorded but not charged. Raise budgetDailyTokens, set it to 0 to drop the local ceiling entirely, or set budgetEnabled: false in the plugin config.',
+    zh: '这是插件自己的每日 token 预算用完了，请求在触达 Marvis 之前就被拒绝 —— 不是 Marvis 的额度用尽。本地预算只计新增输入 + 输出，缓存读取只记账不收费。可在插件配置里调大 budgetDailyTokens、把它设成 0 彻底取消本地上限（跟着账号积分走），或设 budgetEnabled: false。',
   },
   MARVIS_NO_ACCOUNT: {
     en: 'No enabled Marvis account is available. Add one with `dsh-connect-marvis accounts add` (or `login`).',

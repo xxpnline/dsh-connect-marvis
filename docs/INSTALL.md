@@ -193,14 +193,20 @@ timeout 120 "$DSH" "$BIN" plugin --profile <profile> remove dsh-connect-marvis
 | 扫码后账号不出现 | 二维码过期（默认 3 分钟） | 点「取消」重来 |
 | 微信账号「当天就过期」 | 微信登录端点只发 **2 小时**租约（QQ 是 60 天） | 不用管：后台心跳会在过半时自动续；也可点「检查登录状态」手动续 |
 | `/plugins/dsh-connect-marvis/client.js` 返回 404 | 单包路径本来就不存在 | 真实地址是 `/plugins/??dsh-connect-marvis/client.js&rev=<rev>`，从 `__DSH_BOOT__.entries` 取 |
-| `QUOTA` / 「当前请求的额度已用尽」 | 插件**本地**日预算闸（默认 60,000,000 token，只计新增输入 + 输出），不是 Marvis 额度 | 调大 `budgetDailyTokens`，或换 `stateDir`；见下 |
+| `QUOTA` / 「当前请求的额度已用尽」 | 插件**本地**日预算闸（只计新增输入 + 输出），不是 Marvis 额度 | 默认值为 `0` = 不设上限；如果自己配过数字，调大它或改回 `0`；见下 |
 | 状态行说「本机 gateway 未运行」 | 装在 v1.15.1 之前的版本 | v1.15.1 起云端模式直接说「云端 N 个账号可用」 |
 
 ### 本地预算闸与状态目录
 
-默认预算是每天 60,000,000 token（`lib/config.js`），触顶后请求在本地就被拒，不会打到 Marvis。
+**默认没有本地上限**（`budgetDailyTokens: 0`，v1.18.0 起）。真正的上限是你的账号池里的积分：
+用光的时候云端会拒绝，插件随后按自动换号规则换下一个账号。本地计数器（`usage.json`）仍然每天记，
+只是不再替你决定"今天到此为止"——这样六本账各自独立的余额才对得上，任何写死的 token 数字都只会
+提前拦住你或让你冲过头。
+
 **只计新增输入 + 输出**：缓存读取只记账、不收费（v1.17.0 起）。所以长对话不会因为反复重发上下文
-而凭空烧掉预算——六个账号各 1000 万积分，60,000,000 正好覆盖一整池。
+而凭空烧掉预算。
+
+想自己设一个上限（例如只想每天用两百万），把它写成一个正数即可；写 `0` 就是取消。
 
 旧版本留下的 `usage.json` 会在第一次请求时自动迁移：预算计数器从当天的 `input + output` 重建，
 `days[date].total` 保持原值（那是真实流量）。迁移后 `budget.rule` 会写成 `"input+output"`。
@@ -209,7 +215,7 @@ timeout 120 "$DSH" "$BIN" plugin --profile <profile> remove dsh-connect-marvis
 # <profile>/cordis.patch.yml
 - id: dsh-connect-marvis
   config:
-    budgetDailyTokens: 50000000
+    budgetDailyTokens: 0      # 0 = 不设本地上限（默认）；正数 = 每天最多这么多 token
     autoSwitch: true          # 关闭自动换号设为 false
     maxSwitchesPerCall: 2     # 0..5
 ```

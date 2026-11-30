@@ -334,8 +334,15 @@ test("U133 checkBudget throws BUDGET_EXCEEDED when fail-closed", async () => {
 assert.throws(() => checkBudget({ state: { budget: { date: '2026-11-24', usedTokens: 100 } }, config: { budgetDailyTokens: 100 }, now: NOW }), (err) => err instanceof MarvisError && err.code === CODES.BUDGET_EXCEEDED)
 })
 
-test("U134 checkBudget treats a missing config limit as zero and fails closed", async () => {
-assert.throws(() => checkBudget({ state: {}, config: {}, now: NOW }), (err) => err.code === CODES.BUDGET_EXCEEDED)
+test("U134 checkBudget treats a missing limit as zero, which now means no local cap", async () => {
+  // v1.18: a limit of 0 stopped being "zero tokens allowed" and became "no local ceiling":
+  // the accounts' credits are what stops a turn. The old assertion here pinned the opposite
+  // reading, and it would have refused the very first request on a fresh install.
+  const r = checkBudget({ state: { budget: { date: '2026-11-24', usedTokens: 900 } }, config: {}, now: NOW })
+  assert.equal(r.ok, true)
+  assert.equal(r.unlimited, true)
+  assert.equal(r.remaining, 0)
+  assert.equal(checkBudget({ state: {}, config: { budgetDailyTokens: 0 }, now: NOW }).unlimited, true)
 })
 
 test("U135 checkBudget fails closed on a malformed budget field", async () => {

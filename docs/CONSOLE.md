@@ -205,7 +205,7 @@ function guard(req, res, spec) {
 
 **`token.wallet` 是唯一"积分"来源。** `wallet.js` 归一化后只有 `avail`、`total`、`used`、`frozen`、`saved`、`status`；`walletView`（`web-routes-views.js:49`）再加 `remainingPct`、`estimatedDaysLeft`、`observedDays`、`lowQuota`、`source(cache|live)`、`updatedAt`、`stale`。缓存键 `${host}:${port}:${token.slice(0, 8)}`，ttl 默认 60000ms。
 
-**预算默认值**（`lib/config.js:34-36`）：`budgetEnabled: true`、`budgetDailyTokens: 60000000`、`budgetFailClosed: true`。这是本地日闸门，不是 Marvis 的额度；改它只影响"哪一次调用被拒"。**v1.11 从 2,000,000 提到 20,000,000**（当时缓存按 1:1 计入），**v1.17.0 改为只计新增输入 + 输出并提到 60,000,000**（六个账号 × 1000 万）；`budget.over` 的 DSH 码仍是 `INVALID_CONFIG`，因为 DSH 会把 `QUOTA`/`ACCOUNT_QUOTA` 的文案整个换成"当前请求的额度已用尽"并弹出 frame 级 toast。
+**预算默认值**（`lib/config.js:34-36`）：`budgetEnabled: true`、`budgetDailyTokens: 0`、`budgetFailClosed: true`。这是本地日闸门，不是 Marvis 的额度；改它只影响"哪一次调用被拒"。**v1.11 从 2,000,000 提到 20,000,000**（当时缓存按 1:1 计入），**v1.17.0 改为只计新增输入 + 输出**，**v1.18.0 把默认值改成 0 = 不设本地上限**（六个账号的积分各自独立，任何写死的 token 数字都会对不上账）；`budget.over` 的 DSH 码仍是 `INVALID_CONFIG`，因为 DSH 会把 `QUOTA`/`ACCOUNT_QUOTA` 的文案整个换成"当前请求的额度已用尽"并弹出 frame 级 toast。
 
 **超预算发生在触达 Marvis 之前。** `adapter.js:196-201` 的顺序固定为：凭据 → `checkBudgetFile`（fail-closed）→ `limiter.acquire` → 健康检查 → `agentReady` → `quotaGuard.assertQuota` → 组 prompt → gateway；注释明确此时"零 `agent.run` 帧"。判定在 `usage.js:179-195`：当日 `used >= limit` 且 `budgetFailClosed !== false` 就抛 `MARVIS_BUDGET_EXCEEDED`。
 

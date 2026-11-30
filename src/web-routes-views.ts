@@ -73,6 +73,8 @@ interface LimiterContext {
 export function budgetView(state: unknown, config: Record<string, unknown>, now: number) {
   const enabled = config.budgetEnabled !== false
   const limit = Number(config.budgetDailyTokens) || 0
+  // v1.18: 0 means the local gate does not cap anything; the credits do.
+  const unlimited = limit <= 0
   const date = dayKey(now)
   // v1.17: read the counter through the same migration the gate uses. Reading the raw field
   // would report the pre-v1.17 cache-inclusive number on the very first call after upgrading,
@@ -101,7 +103,8 @@ export function budgetView(state: unknown, config: Record<string, unknown>, now:
     outputTokens: Number(day.output) || 0,
     cachedTokens: Number(day.cached) || 0,
     ledgerTokens: Number(day.total) || 0,
-    remainingTokens: Math.max(0, limit - used),
+    unlimited,
+    remainingTokens: unlimited ? 0 : Math.max(0, limit - used),
     over,
     failClosed: config.budgetFailClosed !== false,
     date,

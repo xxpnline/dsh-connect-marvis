@@ -58,6 +58,7 @@
   "budgetDaily": "Daily cap",
   "budgetEnabled": "Enabled",
   "budgetOver": "local budget spent, not a Marvis quota",
+  "budgetUnlimited": "cap: the pool's credits",
   "capabilitiesEmptyHint": "Connect the local gateway first: the header should say \"connected\". If it does not, hit refresh.",
   "capabilitiesIntro": "The local gateway exposes {n} actions, grouped by purpose below.",
   "capabilityAction": "action",

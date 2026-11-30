@@ -117,6 +117,7 @@ export const COPY_EN = {
   unknown: 'Unknown state',
   budgetOver: 'local budget spent, not a Marvis quota',
   budgetCap: 'Daily cap',
+  budgetUnlimited: 'cap: the pool\'s credits',
   budgetCharged: 'charged',
   budgetCached: 'cache (free)',
   percent: 'share',

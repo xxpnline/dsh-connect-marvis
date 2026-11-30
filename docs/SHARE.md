@@ -101,7 +101,7 @@ dsh plugin --profile <你的profile名> add "C:\Users\你的名字\Downloads\dsh
 | 扫码后说登录失败 | 回调地址已被用过（一次性）；重新生成二维码 |
 | 提示「云端没有可用账号」 | 去云端账号页扫码，或检查账号是否都过期了 |
 | 微信登录显示「当天就过期」 | 微信登录的租约本身就是 2 小时，会自动续；不是 bug |
-| 提示 `QUOTA` | 这是**本地**日预算闸（默认 6000 万 token/天，只计新增输入 + 输出，缓存不算），不是 Marvis 的额度。可在 `cordis.patch.yml` 里调 `budgetDailyTokens` |
+| 提示 `QUOTA` | 这是**本地**日预算闸，不是 Marvis 的额度。默认 `0` = 不设上限，由账号积分决定何时停；只有你自己配了正数才会提前拦住。只计新增输入 + 输出，缓存不算 |
 | `/plugins/dsh-connect-marvis/client.js` 404 | 正常，客户端脚本不是从这里加载的 |
 
 ---

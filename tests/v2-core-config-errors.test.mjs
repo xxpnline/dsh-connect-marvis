@@ -60,7 +60,7 @@ const c = normalizeConfig({})
   assert.equal(c.rateLimitCircuitThreshold, 3)
   assert.deepEqual(c.cooldownStepsMs, [60000, 300000, 900000])
   assert.equal(c.budgetEnabled, true)
-  assert.equal(c.budgetDailyTokens, 60000000)
+  assert.equal(c.budgetDailyTokens, 0)
   assert.equal(c.budgetFailClosed, true)
   assert.equal(c.stateDir, '')
   assert.equal(c.failoverOnAuth, true)
@@ -76,7 +76,7 @@ test("C02 null/undefined/non-object inputs never throw and use defaults", () => 
 for (const bad of [null, undefined, 42, 'x', [], true]) {
     const c = normalizeConfig(bad)
     assert.equal(c.gatewayHost, '127.0.0.1')
-    assert.equal(c.budgetDailyTokens, 60000000)
+    assert.equal(c.budgetDailyTokens, 0)
   }
 })
 
@@ -217,9 +217,10 @@ assert.deepEqual(normalizeConfig({ cooldownStepsMs: [0, -1, 'x', null] }).cooldo
   assert.deepEqual(normalizeConfig({ cooldownStepsMs: 'x' }).cooldownStepsMs, [60000, 300000, 900000])
 })
 
-test("C22 budgetDailyTokens clamps to 1..100000000", () => {
-assert.equal(normalizeConfig({ budgetDailyTokens: 0 }).budgetDailyTokens, 1)
-  assert.equal(normalizeConfig({ budgetDailyTokens: -10 }).budgetDailyTokens, 1)
+test("C22 budgetDailyTokens clamps to 0..100000000", () => {
+  // v1.18: 0 is the documented "no local ceiling" value, so it must survive normalisation.
+  assert.equal(normalizeConfig({ budgetDailyTokens: 0 }).budgetDailyTokens, 0)
+  assert.equal(normalizeConfig({ budgetDailyTokens: -10 }).budgetDailyTokens, 0)
   assert.equal(normalizeConfig({ budgetDailyTokens: 500 }).budgetDailyTokens, 500)
   assert.equal(normalizeConfig({ budgetDailyTokens: 1e9 }).budgetDailyTokens, 1e8)
 })
@@ -312,7 +313,7 @@ const c = normalizeConfig({ gatewayPort: NaN, cdpPort: Infinity, maxConcurrent: 
   assert.equal(c.cdpPort, 9222)
   assert.equal(c.maxConcurrent, 1)
   assert.equal(c.jitterMs, 400)
-  assert.equal(c.budgetDailyTokens, 60000000)
+  assert.equal(c.budgetDailyTokens, 0)
 })
 
 test("P01 gatewayUrl encodes the token and uses the default host/port", async () => {

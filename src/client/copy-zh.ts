@@ -117,6 +117,7 @@ export const COPY_ZH = {
   unknown: '未知状态',
   budgetOver: '本地预算已用完（非 Marvis 额度）',
   budgetCap: '每日上限',
+  budgetUnlimited: '上限：跟随账号积分',
   budgetCharged: '已计',
   budgetCached: '缓存（不收费）',
   percent: '占比',

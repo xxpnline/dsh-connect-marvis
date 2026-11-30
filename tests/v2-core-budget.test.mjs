@@ -62,10 +62,13 @@ test('B105 readBudget floors and clamps fractional and negative usage', () => {
   writeState(file, { budget: { date: '2026-11-24', usedTokens: -5 } })
   assert.equal(readBudget({ home: dir, config, env: {}, now: NOW }).usedTokens, 0)
 })
-test('B106 readBudget clamps the limit to at least one', () => {
+test('B106 readBudget keeps a zero limit and reports it as unlimited', () => {
+  // v1.18: 0 is not "a limit of one", it is "no local ceiling" — the credits are the ceiling.
   const dir = tmpDir()
   const r = readBudget({ home: dir, config: { ...budgetConfig({ stateDir: dir }), budgetDailyTokens: 0 }, env: {}, now: NOW })
-  assert.equal(r.limit, 1)
+  assert.equal(r.limit, 0)
+  assert.equal(r.unlimited, true)
+  assert.equal(r.remaining, 0)
 })
 test('B107 readBudget fails closed on corrupt state when configured', () => {
   const dir = tmpDir()
