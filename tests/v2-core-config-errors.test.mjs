@@ -60,7 +60,7 @@ const c = normalizeConfig({})
   assert.equal(c.rateLimitCircuitThreshold, 3)
   assert.deepEqual(c.cooldownStepsMs, [60000, 300000, 900000])
   assert.equal(c.budgetEnabled, true)
-  assert.equal(c.budgetDailyTokens, 20000000)
+  assert.equal(c.budgetDailyTokens, 60000000)
   assert.equal(c.budgetFailClosed, true)
   assert.equal(c.stateDir, '')
   assert.equal(c.failoverOnAuth, true)
@@ -76,7 +76,7 @@ test("C02 null/undefined/non-object inputs never throw and use defaults", () => 
 for (const bad of [null, undefined, 42, 'x', [], true]) {
     const c = normalizeConfig(bad)
     assert.equal(c.gatewayHost, '127.0.0.1')
-    assert.equal(c.budgetDailyTokens, 20000000)
+    assert.equal(c.budgetDailyTokens, 60000000)
   }
 })
 
@@ -312,7 +312,7 @@ const c = normalizeConfig({ gatewayPort: NaN, cdpPort: Infinity, maxConcurrent: 
   assert.equal(c.cdpPort, 9222)
   assert.equal(c.maxConcurrent, 1)
   assert.equal(c.jitterMs, 400)
-  assert.equal(c.budgetDailyTokens, 20000000)
+  assert.equal(c.budgetDailyTokens, 60000000)
 })
 
 test("P01 gatewayUrl encodes the token and uses the default host/port", async () => {

@@ -93,12 +93,13 @@ export const DEFAULTS = Object.freeze({
   rateLimitCircuitThreshold: 3,
   cooldownStepsMs: [60000, 300000, 900000],
   budgetEnabled: true,
-  // v1.11: was 2,000,000. A long conversation re-sends the whole prompt every turn, and
-  // `recordTurnUsage` charges cache reads at 1:1, so 2M is about four turns of a big context
-  // -- the gate then refuses with DSH `QUOTA` while the real Marvis wallet is still full.
-  // 20M keeps the runaway guard (a looping adapter still stops) without tripping on a
-  // normal working day.
-  budgetDailyTokens: 20000000,
+  // v1.17: the gate counts input + output only. Cache reads are still recorded in the
+  // ledger (the trend chart needs them) but are not charged, because they are the same
+  // prompt re-sent at a fraction of the price — charging them 1:1 reached ~97% cache in a
+  // long conversation while the upstream wallet had barely moved.
+  // 60M = six accounts' worth of the daily grant (6 x 10M): a pool user expects to be able
+  // to spend the whole pool before the local gate says stop.
+  budgetDailyTokens: 60000000,
   budgetFailClosed: true,
   stateDir: '',
   failoverOnAuth: true,

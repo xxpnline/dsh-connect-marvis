@@ -7,10 +7,14 @@
  * Usage accounting (P3): gateway `token.usage_logs` normalization, per-turn budget
  * bookkeeping and the 7-day summary used by `stats` / `daily` / `doctor`.
  *
- * Money rule (PLAN §2.9): a turn costs `input + cacheRead + output`. Cached input is
- * counted on purpose — it is still prompt the user paid for, and dropping it would make
- * the daily budget under-count long conversations. (This accounting rule is deliberately
- * distinct from the stream-map subtraction used to normalize raw gateway readings.)
+ * Money rule: the LEDGER records `input + cacheRead + output` — all three are real
+ * traffic and the trend chart must not lose the cached mass. The BUDGET gate counts
+ * `input + output` only: cache reads are the same prompt re-sent, they cost a fraction of
+ * fresh input upstream, and charging them at 1:1 grew the counter to ~97% cache in a long
+ * conversation while the wallet had barely moved (v1.17, measured below). A counter that
+ * refuses a turn Marvis would have served for pennies is a false limit, not a guard.
+ *
+ * The two numbers are computed separately and never derived from one another.
  *
  * Locking rule (PLAN §2.9): `recordTurnUsage` and the budget gate both go through the
  * SAME `usage.json.lock`. Two independent locks would let two concurrent turns each read
@@ -90,6 +94,8 @@ interface WalletBaseline {
 interface BudgetState {
   date: string
   usedTokens: number
+  /** Which rule wrote `usedTokens`. Absent means a pre-v1.17 file (cache charged at 1:1). */
+  rule?: string
 }
 
 /** Mutable usage state; `lastSource` is written by mergeUsageLogs only. */
@@ -131,6 +137,54 @@ type GatewayFactory = (options: GatewayFactoryOptions) => UsageGateway
 
 export function dayKey(now: number = Date.now()): string {
   return new Date(now).toISOString().slice(0, 10)
+}
+
+/**
+ * The budget rule this build writes. A stored counter without this marker was written by
+ * the old cache-inclusive rule and must be rebuilt once (see `migrateBudget`).
+ */
+export const BUDGET_RULE = 'input+output'
+
+export interface MigratedBudget {
+  date: string
+  usedTokens: number
+  rule: string
+  /** True when the value differs from what the file held — the caller should persist it. */
+  changed: boolean
+}
+
+/**
+ * The today-counter as the current rule would have counted it.
+ *
+ * A pre-v1.17 file has no `rule` marker and its number includes cache reads. Rebuilding it
+ * from `days[today].input + days[today].output` is exact, not an estimate: every turn that
+ * ever advanced the counter also wrote its input/output into that day entry. A file whose
+ * counter belongs to a different day is simply reset, exactly as `checkBudget` would.
+ */
+export function migrateBudget(state: unknown, now: number = Date.now()): MigratedBudget {
+  const today = dayKey(now)
+  const file = isPlainRecord(state) ? state : {}
+  const rawBudget = isPlainRecord(file.budget) ? file.budget : {}
+  const rawDays = isPlainRecord(file.days) ? file.days : {}
+  const sameDay = rawBudget.date === today
+  const stored = sameDay ? num(rawBudget.usedTokens) : 0
+  if (sameDay && rawBudget.rule === BUDGET_RULE) {
+    return { date: today, usedTokens: stored, rule: BUDGET_RULE, changed: false }
+  }
+  // Today's entry is the rebuild source whether or not the stored counter belongs to today:
+  // a counter left over from yesterday must still be able to see what today has spent.
+  const day = isPlainRecord(rawDays[today]) ? rawDays[today] : undefined
+  // Without a day entry there is nothing to rebuild from. Keep the stored number and stamp
+  // the rule: resetting to zero would hand back budget the user already spent, and a state
+  // file written by an older version is exactly the case this migration exists for.
+  const rebuilt = day === undefined ? stored : num(day.input) + num(day.output)
+  const kept = day === undefined && sameDay
+  return {
+    date: today,
+    usedTokens: rebuilt,
+    rule: BUDGET_RULE,
+    changed: !sameDay || (!kept && rebuilt !== stored) || rawBudget.rule !== BUDGET_RULE,
+  }
 }
 
 /**
@@ -287,7 +341,10 @@ interface RecordTurnUsageOptions {
 
 /**
  * Add one finished turn to `usage.json` and to today's budget, under the usage lock.
- * `cost = input + cached + output` (cached is counted on purpose).
+ *
+ * `cost = input + output` is what the budget gate is charged. `total = input + cached +
+ * output` is what the day entry records, so the trend chart keeps seeing the cached mass
+ * and the two numbers can no longer be confused for one another.
  */
 export async function recordTurnUsage({
   file,
@@ -299,7 +356,10 @@ export async function recordTurnUsage({
   const input = num(tokens.input ?? tokens.inputTokens)
   const cached = num(tokens.cacheRead ?? tokens.cacheReadTokens)
   const output = num(tokens.output ?? tokens.outputTokens)
-  const cost = input + cached + output
+  // What the gate is charged, and what the ledger records. Kept as two locals on purpose:
+  // reusing one for both is exactly the bug v1.17 removes.
+  const cost = input + output
+  const total = input + cached + output
   const date = dayKey(now)
   await updateState(
     file,
@@ -310,18 +370,23 @@ export async function recordTurnUsage({
       entry.input += input
       entry.cached += cached
       entry.output += output
-      entry.total += cost
+      entry.total += total
       if (accountId) entry.accountId = accountId
-      if (next.budget.date !== date) {
-        next.budget = { date, usedTokens: 0 }
-      }
-      next.budget.usedTokens = num(next.budget.usedTokens) + cost
+      // A day rollover also re-stamps the rule; a counter carried over from the old rule
+      // must not be incremented on top of (see `migrateBudget`).
+      const carried = next.budget.date === date ? next.budget : undefined
+      const base = carried !== undefined ? num(carried.usedTokens) : 0
+      const rule = carried !== undefined ? carried.rule : BUDGET_RULE
+      next.budget =
+        rule === BUDGET_RULE
+          ? { date, usedTokens: base + cost, rule: BUDGET_RULE }
+          : { date, usedTokens: num(next.days[date]?.input) + num(next.days[date]?.output), rule: BUDGET_RULE }
       next.updatedAt = new Date(now).toISOString()
       return next
     },
     { lockPath: `${file}.lock`, timeoutMs },
   )
-  return { date, cost, input, cached, output }
+  return { date, cost, total, input, cached, output }
 }
 
 /**
@@ -391,12 +456,9 @@ export function checkBudget({ state, config, now = Date.now() }: CheckBudgetOpti
   if (shape !== null && config?.budgetFailClosed !== false) {
     throw new MarvisError(CODES.STATE_CORRUPT, { detail: shape })
   }
-  const today = dayKey(now)
-  const budget: BudgetState =
-    isPlainRecord(state) && isPlainRecord(state.budget) && state.budget.date === today
-      ? (state.budget as unknown as BudgetState)
-      : { date: today, usedTokens: 0 }
-  const used = num(budget.usedTokens)
+  const budget = migrateBudget(state, now)
+  const today = budget.date
+  const used = budget.usedTokens
   const remaining = Math.max(0, limit - used)
   if (used >= limit) {
     if (config?.budgetFailClosed === false) {
@@ -422,9 +484,44 @@ export async function checkBudgetFile({ home, config, env = process.env, now = D
   await withStateLock(`${file}.lock`, () => {
     state = readState(file, emptyUsageState())
   })
+  // The shape check runs before the migration on purpose: a malformed budget is evidence of a
+  // corrupted file, and repairing it into a clean counter first would turn a fail-closed gate
+  // into a silent "nothing spent today".
   const shape = budgetShapeError(state)
   if (shape !== null && config?.budgetFailClosed !== false) {
     throw new MarvisError(CODES.STATE_CORRUPT, { detail: shape })
+  }
+  // v1.17 migration: a counter written by the cache-inclusive rule would keep refusing turns
+  // for the rest of the day, and a refused turn never reaches the writer that would fix it.
+  // Rebuild it under the lock here, then let the ordinary decision run against the new value.
+  if (isPlainRecord(state)) {
+    const migrated = migrateBudget(state, now)
+    const storedBudget = isPlainRecord(state.budget) ? state.budget : undefined
+    const stale =
+      storedBudget === undefined ||
+      storedBudget.date !== migrated.date ||
+      num(storedBudget.usedTokens) !== migrated.usedTokens ||
+      storedBudget.rule !== migrated.rule
+    if (stale) {
+      try {
+        await updateState(
+          file,
+          emptyUsageState(),
+          (current) => {
+            const next = ensureUsageState(current)
+            const value = migrateBudget(next, now)
+            next.budget = { date: value.date, usedTokens: value.usedTokens, rule: value.rule }
+            next.updatedAt = new Date(now).toISOString()
+            return next
+          },
+          { lockPath: `${file}.lock` },
+        )
+      } catch {
+        // A read-only state dir must not turn the gate into an error: the rebuilt number is
+        // already in `migrated` below, and the next writable turn persists it.
+      }
+      state = { ...state, budget: { date: migrated.date, usedTokens: migrated.usedTokens, rule: migrated.rule } }
+    }
   }
   // A broken `days` refuses here too: the cap cannot be counted when accounting writes fail, and a
   // cap that cannot be counted is not a cap. See `ensureUsageState`.

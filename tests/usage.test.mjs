@@ -73,10 +73,13 @@ test('U04 recordTurnUsage counts input + cacheRead + output into today and budge
     accountId: 'acc_test',
     now: NOW,
   })
-  assert.equal(result.cost, 18)
+  // v1.17: the gate charges fresh input + output only; the ledger still counts cache.
+  assert.equal(result.cost, 13)
+  assert.equal(result.total, 18)
   const state = readUsage({ home: dir, config })
   assert.equal(state.budget.date, dayKey(NOW))
-  assert.equal(state.budget.usedTokens, 18)
+  assert.equal(state.budget.usedTokens, 13)
+  assert.equal(state.budget.rule, 'input+output')
   assert.equal(state.days[dayKey(NOW)].total, 18)
   assert.equal(state.days[dayKey(NOW)].input, 10)
   assert.equal(state.days[dayKey(NOW)].cached, 5)

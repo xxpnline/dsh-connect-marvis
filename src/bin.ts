@@ -656,6 +656,13 @@ export interface DoctorReport {
     usedTokens: number
     remaining: number
     date: string | null
+    /** Which accounting rule wrote `usedTokens`; null before the first v1.17 migration. */
+    rule: string | null
+    /** Today's ledger components: what was charged (input, output) and what was only recorded. */
+    inputTokens: number
+    outputTokens: number
+    cachedTokens: number
+    ledgerTokens: number
   }
   gateway: {
     host: string
@@ -701,6 +708,11 @@ export async function doctorReport({ config, home, locale, env = process.env }: 
       usedTokens: 0,
       remaining: config.budgetDailyTokens,
       date: null,
+      rule: null,
+      inputTokens: 0,
+      outputTokens: 0,
+      cachedTokens: 0,
+      ledgerTokens: 0,
     },
     gateway: { host: config.gatewayHost, port: config.gatewayPort, reachable: false, agentReady: false, authSource: null, maskedToken: null },
     identity: null,
@@ -727,6 +739,11 @@ export async function doctorReport({ config, home, locale, env = process.env }: 
     report.budget.usedTokens = budget.usedTokens
     report.budget.remaining = budget.remaining
     report.budget.date = budget.date
+    report.budget.rule = budget.rule
+    report.budget.inputTokens = budget.inputTokens
+    report.budget.outputTokens = budget.outputTokens
+    report.budget.cachedTokens = budget.cachedTokens
+    report.budget.ledgerTokens = budget.ledgerTokens
   } catch (e) {
     report.errors.push({ ...toFailure(e, locale), where: 'budget' })
   }

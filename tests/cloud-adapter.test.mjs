@@ -605,7 +605,8 @@ test('C-ADP45 a successful cloud turn is written to the shared usage ledger', as
     assert.equal(state.days[today].input, 18, 'input = prompt_tokens - cached_tokens')
     assert.equal(state.days[today].cached, 256)
     assert.equal(state.days[today].output, 42)
-    assert.equal(state.budget.usedTokens, 18 + 256 + 42)
+    // v1.17: cache reads are ledger-only, so the gate counted 18 + 42.
+    assert.equal(state.budget.usedTokens, 18 + 42)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

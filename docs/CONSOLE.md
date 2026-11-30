@@ -205,11 +205,11 @@ function guard(req, res, spec) {
 
 **`token.wallet` 是唯一"积分"来源。** `wallet.js` 归一化后只有 `avail`、`total`、`used`、`frozen`、`saved`、`status`；`walletView`（`web-routes-views.js:49`）再加 `remainingPct`、`estimatedDaysLeft`、`observedDays`、`lowQuota`、`source(cache|live)`、`updatedAt`、`stale`。缓存键 `${host}:${port}:${token.slice(0, 8)}`，ttl 默认 60000ms。
 
-**预算默认值**（`config.js:42-52`）：`budgetEnabled: true`、`budgetDailyTokens: 20000000`、`budgetFailClosed: true`。这是本地日闸门，不是 Marvis 的额度；改它只影响"哪一次调用被拒"。**v1.11 从 2,000,000 提到 20,000,000**：`recordTurnUsage` 把缓存读取按 1:1 计入（长对话里 cached 常占九成），2M 只够四个 turn；同时 `budget.over` 的 DSH 码从 `QUOTA` 改成 `INVALID_CONFIG`，因为 DSH 会把 `QUOTA`/`ACCOUNT_QUOTA` 的文案整个换成"当前请求的额度已用尽"并弹出 frame 级 toast。
+**预算默认值**（`lib/config.js:34-36`）：`budgetEnabled: true`、`budgetDailyTokens: 60000000`、`budgetFailClosed: true`。这是本地日闸门，不是 Marvis 的额度；改它只影响"哪一次调用被拒"。**v1.11 从 2,000,000 提到 20,000,000**（当时缓存按 1:1 计入），**v1.17.0 改为只计新增输入 + 输出并提到 60,000,000**（六个账号 × 1000 万）；`budget.over` 的 DSH 码仍是 `INVALID_CONFIG`，因为 DSH 会把 `QUOTA`/`ACCOUNT_QUOTA` 的文案整个换成"当前请求的额度已用尽"并弹出 frame 级 toast。
 
 **超预算发生在触达 Marvis 之前。** `adapter.js:196-201` 的顺序固定为：凭据 → `checkBudgetFile`（fail-closed）→ `limiter.acquire` → 健康检查 → `agentReady` → `quotaGuard.assertQuota` → 组 prompt → gateway；注释明确此时"零 `agent.run` 帧"。判定在 `usage.js:179-195`：当日 `used >= limit` 且 `budgetFailClosed !== false` 就抛 `MARVIS_BUDGET_EXCEEDED`。
 
-**这个错误最终是 QUOTA。** `errors.js:43` 把它映射到 DSH 的 `QUOTA`，中文文案在 `errors.js:123-126`："本地每日 token 预算已用完，调用在触达 Marvis 前被拒绝。可调大 budgetDailyTokens 或关闭 budgetEnabled。"余额不足走另一条：`wallet.js:125` 抛 `CODES.QUOTA`，在健康检查之后、`agent.run` 之前。`/summary` 的 `budget` 来自 `budgetView`（`web-routes-views.js:13`）：`enabled/dailyTokens/usedTokens/remainingTokens/over/failClosed/date/source`。
+**这个错误的 DSH 码是 `INVALID_CONFIG`，不是 QUOTA**（v1.11 起；`errors.js` 的 `DSH_CODES.MARVIS_BUDGET_EXCEEDED`）。中文文案："这是插件自己的每日 token 预算用完了，请求在触达 Marvis 之前就被拒绝 —— 不是 Marvis 的额度用尽。"余额不足走另一条：`wallet.js:125` 抛 `CODES.QUOTA`，在健康检查之后、`agent.run` 之前，那一条才是真的 Marvis 额度。`/summary` 的 `budget` 来自 `budgetView`（`web-routes-views.js:13`）：`enabled/dailyTokens/usedTokens/remainingTokens/over/failClosed/date/source`。
 
 ## 7. 手工验收
 
