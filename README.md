@@ -204,7 +204,7 @@ node lib/bin.js version
 
 ## 状态
 
-当前版本 **`1.18.0`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1731 tests / 1730 pass / 0 fail / 1 skip**
+当前版本 **`1.19.0`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1736 tests / 1735 pass / 0 fail / 1 skip**
 （v0.7.1 首次落盘时为 1440/1439；随后修四个 Windows 文件锁缺陷与两处并发自伤新增 D122–D132 十一条、收紧 D130 与一批
 计时断言，两份通过数下限 1439→1441→1443→1447→1450→1452→1456→1461→1466→1467→1476→1481→1485（1456 是 R9 新增 B-CA09/B-CA10、T47 改写、密钥规则自测与两处临时文件权限测试后的值；1461 是 G5/G6 获得产品入口后的值；1466 是 R9e 补上 G5 成功路径与目录作用域三条测试后的值；1467 是 S25 把两个 HTTP 读取点钉到同一个 scope 后的值；1476 是修"字段存在但形状错误"五个测试并把三个把错误行为写成断言的旧测试改对之后的当前值；1481 是数组不算对象、快照日表损坏即拒绝之后的值；1485 是把锁的截止期从不跳变的单调时钟上量、并给"墙钟往前跳"和"墙钟冻结"各加一条测试之后的当前值。**注意：1444/1445/1448 只在早期草稿注释里出现过，1463 只是"新增了 R9-N2/R9-N3"的那个测试数，1470、1472、1483 是注释或工作区里写过而没有任何提交携带过的值，这些都从未作为常量提交**（`git log -S` 可查），历史数不追溯改写）；
 两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`PILOT_MODULES 3/3`、`SCANNED_NODE_FILES 52`）；
@@ -394,6 +394,52 @@ kind 列必须是定宽且无背景；外加一条通用规则：**任何设置�
 是一行无用的重复声明（它永远和 `.dcm-actions` 一起用，后者已经声明了 flex），顺手删掉。
 
 存储格式、写动作（18 个）、其余路由都没变。
+
+## v1.19.0：模型行不再复读账号尾号，装在哪都能找到出票组件
+
+两件事都来自别人装上之后的真实反馈（截图里的模型清单和那句 `beacon_napi.node not found`）。
+
+### 一、账号尾号只留在输入框那一条
+
+模型选择栏的标签槽位叫 `conversation.input.model.label`，宿主 schema 里写的是 `kind: 'single'`，
+但它**不是渲染一次**：输入框按钮（`placement: 'trigger'`）、菜单里的当前项（`'menu'`）、
+下拉列表里的每一个模型（`'option'`）都调这一个组件。v1.0.0 为了让「当前模型标签带账号尾号」，
+在组件里无条件拼了 ` · <尾号>`，于是六个模型名后面各挂了同一个四字母。
+
+现在只在 `placement === 'trigger'` 时画尾号——那才是「这一次请求由谁付钱」的位置。
+C65 钉住四件事：trigger 有尾号且取的是 active 账号、`option`/`menu`/无 placement 一律没有、
+非 marvis 的 provider 不出现尾号、账号表为空时 trigger 也不编一个出来。
+
+### 二、出票组件不再只认一个目录
+
+`defaultAddonRoots()` 过去只有一条猜测：`<盘符>:\Program Files\Tencent\Marvis\Application`。
+官方安装器其实提供机器级和用户级两种装法，还能选 `Program Files (x86)`；客户端换版本时
+`win32-native` 这个目录名也没有契约保证。用户报「装了客户端却说出票组件不存在」，就是这条猜测
+落空——而错误文案还在劝他「重新安装客户端」。
+
+v1.19 的搜索范围：
+
+| 顺序 | 位置 | 覆盖什么 |
+| --- | --- | --- |
+| 1 | `%ProgramFiles%\Tencent\Marvis\Application` | Windows 自己给的那个（不管装到哪个盘） |
+| 2 | 每个盘符 `\Program Files\` 与 `\Program Files (x86)\` | 机器级安装，盘符不再硬编码到 H |
+| 3 | `%LOCALAPPDATA%\Programs\Tencent\Marvis\Application` | 用户级安装 |
+| 4 | 每个版本目录先 `win32-native\beacon_napi.node`，再向下找三层 | 目录改名也不至于失明 |
+
+大范围扫描有一个副作用：`mintTicket()` 的默认参数就是 `findBeaconAddon()`，51 个根目录
+每次请求都 stat 一遍就是 syscall 风暴，一个断线的网络驱动器还会卡住整轮对话。所以默认扫描
+结果按进程缓存（客户端在 DSH 运行期间不会搬家），显式传候选列表的调用不走缓存（那是在问
+另一个问题），`MARVIS_BEACON_ADDON` 始终优先。新导出 `resetBeaconAddonCache()` 是测试口子。
+
+兜底手段也写进了错误文案和文档：把 `MARVIS_BEACON_ADDON` 指向 `beacon_napi.node`
+（或它上面的 `Application` 目录）。这句话比「重新安装客户端」有用得多。
+
+### 数值
+
+- 版本 `1.18.0` → **`1.19.0`**
+- 测试 1731 → **1736**（1735 pass / 1 skip），新增 C65 与 C-CRD26…29
+- 导出面 `52 模块 × 369` → **`52 模块 × 372`**（`BEACON_FILE`、`beaconAddonOverride`、`resetBeaconAddonCache`）
+- 环境读取白名单 12 → **15**（`MARVIS_BEACON_ADDON`、`ProgramFiles`、`LOCALAPPDATA`）
 
 ## v1.18.0：上限就是没有上限
 
@@ -844,7 +890,7 @@ DSH 又把 `QUOTA` 的文案整句换成「当前请求的额度已用尽」—�
 
 防假绿闸（v0.7.1 起，v0.8.0/v0.9.x/v1.0/v1.1/v1.2/v1.3/v1.5/v1.6/v1.7/v1.8/v1.9/v1.10 抬下限）：`verify:map`（批准集合锚定在 `scripts/approved-modules.mjs` 代码里）、
 `verify:coverage`（每个批准模块必须有直测或声明的可达间接测试）、`verify:surface`
-（52 模块 × 369 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1730、
+（52 模块 × 369 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1735、
 测试文件数 ≥76——删测试只会让套件变小而不会变红，下限才是让它变红的东西；测试文件另有一份
 逐字节摘要锚在 `scripts/approved-tests.mjs`）、**`verify:env`**（三层：环境名白名单 + `process` 成员白名单 + 11 种禁用标识符；
 `src/*.ts` 的 AST 形状检查——环境名必须在读取点写字面量，禁计算键/枚举/运行时拼装；

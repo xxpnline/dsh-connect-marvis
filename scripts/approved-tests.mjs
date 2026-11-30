@@ -62,14 +62,14 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'bin.test.mjs', sha256: '8c31fdb8814a9e88bc2a94fc97e7333175ee15b4310255fd9784ae53409a434f' },
   { name: 'capabilities.test.mjs', sha256: '3be5e18cb3d13c027f3d3841c2e69fc8e0552428ac44bbb7b6f929399c093678' },
   { name: 'check-hints.test.mjs', sha256: '70520aa44150f044b35ece16991c90a5e42047e076fbcbfcad786a88d281fe10' },
-  { name: 'client.test.mjs', sha256: '7280bcc201635661a80780c83bf656d5a00b319db926476e1044972a55e527bf' },
+  { name: 'client.test.mjs', sha256: '64f9889c7a3f0e3f458e847961b36919032cd558b07e0f0da892ee64a1c84810' },
   { name: 'cloud-accounts.test.mjs', sha256: '662b22619355bdc603e8abdf419e83994207848907ed523ab5cfb8515f6d15a8' },
   { name: 'cloud-adapter.test.mjs', sha256: '9ceb5896f1bca589cd548e02ec746f5ed7bb8e2b51e2a609664e3fe7229d3a85' },
   { name: 'cloud-beacon.test.mjs', sha256: '96054d89cd696ef7daf8a2903fd92acdf4c546a9e0ecc0f8e74c329d193ab58b' },
   { name: 'cloud-checks.test.mjs', sha256: 'afdd90809c6409ad78667f9b518a331b83f358a44bece243ee7c1727c47907ff' },
   { name: 'cloud-client.test.mjs', sha256: 'f845903f71569c63458983aa4501bc4b9d8c22fd420b6f37882485df527cfa59' },
   { name: 'cloud-config.test.mjs', sha256: '832034ea95b75778ab39935ae549f93985c58a1c9b856229e8e505ef2af0ca41' },
-  { name: 'cloud-credentials.test.mjs', sha256: 'eb6910535f9f369ff40292aa789e9e8234a3f87bb8f6f1347efb2da93e4ba089' },
+  { name: 'cloud-credentials.test.mjs', sha256: 'bba17a65e350a26f3716d682cfcd35c3cc6d6e463f0c365dae5cb11c720bd24c' },
   { name: 'cloud-models.test.mjs', sha256: 'd0e23c2a26067bbe506eb47353687008438fb7326669b41810779b2028371c30' },
   { name: 'cloud-pool.test.mjs', sha256: '8c58312d832b90ed1c6c1a5335b43eb1876be9f6829557984f4b9de3b014a2ca' },
   { name: 'cloud-refresh.test.mjs', sha256: '1fb8e9ff7b75fc19f8dd74e3164379a3161ee80b8921f47f50d4490bf92ab3f0' },
@@ -142,7 +142,7 @@ export const APPROVED_TEST_FILES = Object.freeze([
  * and a one-sided edit is red. Neither copy is privileged — the PAIR is the anchor, which is why
  * the failure message says "the two copies disagree" rather than "you edited the wrong file".
  */
-export const ANCHOR_MIN_PASS = 1730
+export const ANCHOR_MIN_PASS = 1735
 
 /** Second anchor for the minimum test-file count. See `ANCHOR_MIN_PASS`. */
 export const ANCHOR_MIN_TEST_FILES = 77

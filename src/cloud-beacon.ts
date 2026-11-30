@@ -87,7 +87,10 @@ const requireFromHere = createRequire(import.meta.url)
 export function loadBeaconAddon(addon: BeaconAddon | null = findBeaconAddon()): { api: BeaconAddonApi; addon: BeaconAddon } {
   if (!addon) {
     throw new MarvisError(CODES.CLOUD_UNAVAILABLE, {
-      detail: 'beacon_napi.node not found under any Marvis version directory; install or repair the Marvis client',
+      detail:
+        'beacon_napi.node not found: looked under Program Files / Program Files (x86) on every drive and under ' +
+        '%LOCALAPPDATA%\\Programs (v1.19). If the client is installed somewhere else, point MARVIS_BEACON_ADDON at ' +
+        'the file or at its Application directory and restart DSH.',
     })
   }
   let api: BeaconAddonApi

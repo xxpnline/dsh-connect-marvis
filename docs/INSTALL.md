@@ -47,6 +47,22 @@ sha256sum dsh-connect-marvis-<version>.tgz   # 一起发过去，对方可以核
 N-API 模块；这是该方案的已知限制（见 `CAPABILITIES-v0.7.md` 的 N1 / N7）。扫码登录本身只需要
 浏览器，但**扫码换来的 token 仍然要靠那个 addon 出票**才能发请求。
 
+**v1.19 起，装在哪都能找到。** 出票组件的搜索范围是：`%ProgramFiles%\Tencent\Marvis\Application`、
+每个盘符的 `Program Files` 与 `Program Files (x86)`、以及 `%LOCALAPPDATA%\Programs\Tencent\Marvis\Application`
+（覆盖官方安装器提供的机器级与用户级两种装法）；每个版本目录下先看 `win32-native\beacon_napi.node`，
+找不到就在该版本目录内再向下找三层（客户端换过目录名也不至于失明）。首次扫描结果会缓存到进程退出。
+
+如果还是报 `beacon_napi.node not found`，把环境变量 `MARVIS_BEACON_ADDON` 指向那个文件
+（或指向它上面的 `Application` 目录）再重启 DSH：
+
+```powershell
+# 例：装在别的盘或别的目录
+$env:MARVIS_BEACON_ADDON = 'E:\Apps\Tencent\Marvis\Application\1.60.3600.59\win32-native\beacon_napi.node'
+```
+
+桌面版要写进系统环境变量（`setx MARVIS_BEACON_ADDON "..."`）后重启 DSH，因为 Electron 进程
+继承的是启动时的环境。
+
 ## 安装到 DSH Desktop
 
 桌面版的 `desktop` profile 由 Electron 独占，CLI 改不了它（`profile "desktop" is managed

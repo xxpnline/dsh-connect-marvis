@@ -21,6 +21,7 @@ import {
   findBeaconAddon,
   maskSecret,
   readCredentials,
+  resetBeaconAddonCache,
   summarizeCredentials,
 } from '../.v2-test/targets/cloud-credentials.js'
 import { CODES } from '../.v2-test/targets/errors.js'
@@ -307,10 +308,89 @@ test('C-CRD20 an unknown expiry is never reported as expired', () => {
   }
 })
 
-test('C-CRD21 the addon roots cover the standard Tencent install path', () => {
+test('C-CRD21 the addon roots cover every shape the official installer offers', () => {
   const roots = defaultAddonRoots()
   assert.ok(roots.length >= 1)
-  for (const root of roots) assert.match(root, /Program Files[\\/]Tencent[\\/]Marvis[\\/]Application$/)
+  // v1.19: the old assertion demanded `Program Files` and nothing else — the same single guess
+  // that made a per-machine install on a second drive, or the (x86) folder, invisible.
+  for (const root of roots) assert.match(root, /Tencent[\\/]Marvis[\\/]Application$/)
+  const joined = roots.join('\n')
+  assert.match(joined, /Program Files \(x86\)[\\/]Tencent[\\/]Marvis[\\/]Application/)
+  assert.match(joined, /AppData[\\/]Local[\\/]Programs[\\/]Tencent[\\/]Marvis[\\/]Application|Local[\\/]Programs[\\/]Tencent[\\/]Marvis[\\/]Application/)
+})
+
+test('C-CRD26 a non-standard install root is found when the caller names it', () => {
+  const dir = tempDir()
+  try {
+    const root = join(dir, 'Anywhere', 'Marvis', 'Application')
+    mkdirSync(join(root, '1.70.1.1', 'win32-native'), { recursive: true })
+    writeFileSync(join(root, '1.70.1.1', 'win32-native', 'beacon_napi.node'), '')
+    const found = findBeaconAddon([root])
+    assert.ok(found)
+    assert.equal(found.version, '1.70.1.1')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('C-CRD27 a build that moved the addon out of win32-native is still found', () => {
+  // The folder name is an implementation detail of the client build; a missing canonical path
+  // must not read as "this machine has no client".
+  const dir = tempDir()
+  try {
+    const root = join(dir, 'Application')
+    const moved = join(root, '1.70.2.2', 'native', 'bin')
+    mkdirSync(moved, { recursive: true })
+    writeFileSync(join(moved, 'beacon_napi.node'), '')
+    const found = findBeaconAddon([root])
+    assert.ok(found, 'the fallback walk must reach a nested addon')
+    assert.equal(found.version, '1.70.2.2')
+    assert.match(found.file, /beacon_napi\.node$/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('C-CRD28 MARVIS_BEACON_ADDON wins over every scanned root', () => {
+  const dir = tempDir()
+  try {
+    const odd = join(dir, 'Somewhere', 'beacon_napi.node')
+    mkdirSync(join(dir, 'Somewhere'), { recursive: true })
+    writeFileSync(odd, '')
+    const found = findBeaconAddon([join(dir, 'no-such-root')], { MARVIS_BEACON_ADDON: odd })
+    assert.ok(found)
+    assert.equal(found.file, odd)
+    assert.equal(found.version, 'unknown', 'a path with no version segment still loads')
+    // Pointing at the Application directory (not the file) is the other documented form.
+    const rootDir = join(dir, 'Application')
+    mkdirSync(join(rootDir, '1.70.3.3', 'win32-native'), { recursive: true })
+    writeFileSync(join(rootDir, '1.70.3.3', 'win32-native', 'beacon_napi.node'), '')
+    const viaDir = findBeaconAddon(undefined, { MARVIS_BEACON_ADDON: rootDir })
+    assert.ok(viaDir)
+    assert.equal(viaDir.version, '1.70.3.3')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('C-CRD29 the default scan is memoised, an explicit list is not', () => {
+  // 51 roots times one stat per request would be a syscall storm; the addon cannot move while
+  // this process runs. An explicit candidate list answers a different question and must re-scan.
+  resetBeaconAddonCache()
+  const dir = tempDir()
+  try {
+    const root = join(dir, 'Application')
+    mkdirSync(join(root, '1.70.4.4', 'win32-native'), { recursive: true })
+    writeFileSync(join(root, '1.70.4.4', 'win32-native', 'beacon_napi.node'), '')
+    const first = findBeaconAddon([root])
+    assert.ok(first)
+    mkdirSync(join(root, '1.70.5.5', 'win32-native'), { recursive: true })
+    writeFileSync(join(root, '1.70.5.5', 'win32-native', 'beacon_napi.node'), '')
+    const second = findBeaconAddon([root])
+    assert.equal(second.version, '1.70.5.5', 'an explicit list is not cached')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('C-CRD22 addon discovery returns null when no candidate root exists', () => {

@@ -182,7 +182,11 @@ export function ModelLabel(props: ModelLabelProps): React.ReactElement {
   // The host renders `model.name` as a plain string, so the only place a plugin can add a
   // second reading is this cell. The tail names the cloud account that will pay for the
   // call; it stays absent until a vault read has told us which account is active.
-  var tail = activeAccountTail()
+  //
+  // v1.19: only the composer trigger gets it. This slot is rendered once per row — the
+  // trigger, the menu cell and every option in the picker — so painting the tail
+  // unconditionally put the same four letters after all six model names.
+  var tail = props && props.placement === 'trigger' ? activeAccountTail() : ''
   if (!tail) {
     return React.createElement(
       'span',

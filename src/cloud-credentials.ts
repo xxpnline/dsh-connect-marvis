@@ -18,7 +18,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { copyFileSync, existsSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { CODES, MarvisError } from './errors.js'
 
@@ -223,14 +223,106 @@ export interface BeaconAddon {
   nativeDir: string
 }
 
-const DRIVE_LETTERS = ['C:', 'D:', 'E:', 'F:', 'G:', 'H:']
+const DRIVE_LETTERS = ['C:', 'D:', 'E:', 'F:', 'G:', 'H:', 'I:', 'J:', 'K:', 'L:', 'M:', 'N:', 'O:', 'P:', 'Q:', 'R:', 'S:', 'T:', 'U:', 'V:', 'W:', 'X:', 'Y:', 'Z:']
+
+/** The file name the beacon loader needs; kept in one place so the probe and the error agree. */
+export const BEACON_FILE = 'beacon_napi.node'
+
+/**
+ * `MARVIS_BEACON_ADDON` — an explicit absolute path to `beacon_napi.node` (or to the
+ * `Application` directory above it). This exists because no scanner can guess every install
+ * layout, and a wrong guess used to leave the user with "reinstall the client" when the client
+ * was installed correctly, just somewhere else.
+ */
+export function beaconAddonOverride(env: Record<string, string | undefined> = process.env): string {
+  const raw = env.MARVIS_BEACON_ADDON
+  if (typeof raw !== 'string') return ''
+  const trimmed = raw.trim()
+  return trimmed.length > 0 ? trimmed : ''
+}
+
+/** `1.60.3600.59` out of an addon path, so the beacon `appver` still has a version. */
+function versionOfPath(file: string): string {
+  const parts = file.split(/[\\/]/)
+  for (const part of parts) {
+    if (/^\d+\.\d+/.test(part)) return part
+  }
+  return 'unknown'
+}
+
+/**
+ * Bounded depth-first search for the addon under one version directory.
+ *
+ * The canonical location is `<version>\win32-native\beacon_napi.node`, but the folder name is an
+ * implementation detail of the client build. A missing canonical file should not mean "no addon"
+ * when the same file sits one directory over. Depth is capped and `node_modules` is skipped so a
+ * stray tree cannot turn a probe into a filesystem walk.
+ */
+function searchAddonUnder(dir: string, depth: number): string | null {
+  if (depth < 0) return null
+  let names: string[]
+  try {
+    names = readdirSync(dir)
+  } catch {
+    return null
+  }
+  if (names.indexOf(BEACON_FILE) >= 0) {
+    const direct = join(dir, BEACON_FILE)
+    try {
+      if (statSync(direct).isFile()) return direct
+    } catch {
+      /* a directory named like the addon: keep walking */
+    }
+  }
+  for (const name of names) {
+    if (name === 'node_modules' || name === 'offline-pack') continue
+    const child = join(dir, name)
+    let isDir = false
+    try {
+      isDir = statSync(child).isDirectory()
+    } catch {
+      isDir = false
+    }
+    if (!isDir) continue
+    const found = searchAddonUnder(child, depth - 1)
+    if (found) return found
+  }
+  return null
+}
+
+/** Memoised default scan: the addon cannot move while this process runs. */
+let cachedAddon: BeaconAddon | null | undefined
+
+/** Test seam: forget the memoised default scan. */
+export function resetBeaconAddonCache(): void {
+  cachedAddon = undefined
+}
 
 /**
  * Find `beacon_napi.node`. Only some version directories ship it (CLOUD-FACTS §17 probe8),
  * so probe every version directory newest-first instead of assuming the newest has it.
  */
-export function findBeaconAddon(candidates: string[] = defaultAddonRoots()): BeaconAddon | null {
-  for (const root of candidates) {
+export function findBeaconAddon(candidates?: string[], env: Record<string, string | undefined> = process.env): BeaconAddon | null {
+  const memoised = candidates === undefined && beaconAddonOverride(env) === ''
+  if (memoised && cachedAddon !== undefined) return cachedAddon
+  const result = scanBeaconAddon(candidates, env)
+  if (memoised) cachedAddon = result
+  return result
+}
+
+function scanBeaconAddon(candidates: string[] | undefined, env: Record<string, string | undefined>): BeaconAddon | null {
+  const override = beaconAddonOverride(env)
+  if (override) {
+    try {
+      if (statSync(override).isFile()) {
+        return { file: override, version: versionOfPath(override), nativeDir: dirname(override) }
+      }
+    } catch {
+      /* not a file: treat it as a root below */
+    }
+  }
+  const roots = override ? [override, ...defaultAddonRoots(env)] : candidates ?? defaultAddonRoots(env)
+  for (const root of roots) {
     if (!existsSync(root)) continue
     let versions: string[]
     try {
@@ -241,20 +333,40 @@ export function findBeaconAddon(candidates: string[] = defaultAddonRoots()): Bea
     versions.sort(compareVersionsDesc)
     for (const version of versions) {
       const nativeDir = join(root, version, 'win32-native')
-      const file = join(nativeDir, 'beacon_napi.node')
+      const file = join(nativeDir, BEACON_FILE)
       try {
         if (statSync(file).isFile()) return { file, version, nativeDir }
       } catch {
-        /* missing in this version dir; keep probing */
+        /* missing in this version dir; try the fallback walk */
       }
+      const deep = searchAddonUnder(join(root, version), 3)
+      if (deep) return { file: deep, version, nativeDir: dirname(deep) }
     }
   }
   return null
 }
 
-/** Default install roots to scan: every drive, the standard Tencent path. */
-export function defaultAddonRoots(): string[] {
-  return DRIVE_LETTERS.map((drive) => join(`${drive}\\`, 'Program Files', 'Tencent', 'Marvis', 'Application'))
+/**
+ * Default install roots, in the order a normal machine finds the client.
+ *
+ * The official installer offers `Program Files` and `Program Files (x86)` on every drive for
+ * a machine-wide install, and `%LOCALAPPDATA%\Programs` for a per-user one. `%ProgramFiles%`
+ * is asked first because it is the one location Windows itself will not let us get wrong.
+ */
+export function defaultAddonRoots(env: Record<string, string | undefined> = process.env): string[] {
+  const roots: string[] = []
+  const programFiles = typeof env.ProgramFiles === 'string' ? env.ProgramFiles.trim() : ''
+  if (programFiles.length > 0) roots.push(join(programFiles, 'Tencent', 'Marvis', 'Application'))
+  for (const drive of DRIVE_LETTERS) {
+    roots.push(join(`${drive}\\`, 'Program Files', 'Tencent', 'Marvis', 'Application'))
+    roots.push(join(`${drive}\\`, 'Program Files (x86)', 'Tencent', 'Marvis', 'Application'))
+  }
+  const local = typeof env.LOCALAPPDATA === 'string' ? env.LOCALAPPDATA.trim() : ''
+  if (local.length > 0) {
+    roots.push(join(local, 'Programs', 'Tencent', 'Marvis', 'Application'))
+    roots.push(join(local, 'Tencent', 'Marvis', 'Application'))
+  }
+  return roots
 }
 
 /** Numeric component-wise descending compare so `1.60.3200.327` sorts above `1.60.2100.152`. */

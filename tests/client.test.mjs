@@ -2268,6 +2268,40 @@ test('C63 the console names the half it runs on, and the model card reads the cl
   assert.ok(findByMarker(gatewayDiag, 'marvis-diag-limiter'), 'the limiter rows remain on a gateway install')
   assert.equal(findByMarker(gatewayDiag, 'marvis-diag-cloud-accounts'), null)
 })
+test('C65 the account tail is painted on the composer trigger only, never on the option rows', () => {
+  // The regression the user photographed: six calls to the label slot — one per model in the
+  // picker — each wearing the same `· S1dM`. The slot is declared `kind: 'single'`, but a single
+  // slot is still a component the host may render once per row; only `placement` says which.
+  const { module } = loadBundle()
+  const t = module.__test
+  t.resetSelection()
+  t.publishAccounts([
+    { openid: 'oAN1i2example0000000000000000', label: 'A', tail: 'S1dM', loginType: 'WX', expiresAt: 0, savedAt: 0, expired: false, hasRefresh: true, active: false },
+    { openid: 'oAN1i2example1111111111111111', label: 'B', tail: 'AbCd', loginType: 'QC', expiresAt: 0, savedAt: 0, expired: false, hasRefresh: true, active: true },
+  ])
+  const props = { provider: { id: 'marvis-cloud' }, model: { id: 'main-auto', name: '省心组合' }, selected: true }
+
+  const trigger = render(t.ModelLabel, { ...props, placement: 'trigger' })
+  const triggerTail = findByMarker(trigger, 'marvis-model-tail')
+  assert.ok(triggerTail, 'the trigger names the paying account')
+  assert.match(JSON.stringify(triggerTail), /AbCd/)
+
+  for (const placement of ['option', 'menu', undefined]) {
+    const row = render(t.ModelLabel, { ...props, placement })
+    assert.equal(findByMarker(row, 'marvis-model-tail'), null, 'placement ' + String(placement) + ' must carry no tail')
+  }
+
+  // A provider that is not ours keeps the host's plain text and never gains a tail.
+  const foreign = render(t.ModelLabel, { provider: { id: 'deepseek-official' }, model: { name: 'DeepSeek-V4.1-Flash' }, placement: 'trigger' })
+  assert.equal(findByMarker(foreign, 'marvis-model-tail'), null)
+
+  // With no active account there is nothing to name, and the trigger must stay clean too.
+  t.publishAccounts([])
+  const bare = render(t.ModelLabel, { ...props, placement: 'trigger' })
+  assert.equal(findByMarker(bare, 'marvis-model-tail'), null)
+  t.resetSelection()
+})
+
 test('C64 the settings nav glyph is the plugin brand tile, not a host-looking stroke icon', () => {
   const { module } = loadBundle()
   const t = module.__test
