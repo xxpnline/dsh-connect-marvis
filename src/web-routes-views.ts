@@ -10,13 +10,10 @@
  */
 import { CODES, MarvisError, messageFor, type Locale } from './errors.js'
 import { Limiter } from './limiter.js'
-import { checkBudget, dayKey } from './usage.js'
+import { checkBudget, dayKey, migrateBudget } from './usage.js'
 import { normalizeWallet, summarizeWallet } from './wallet.js'
 import { safeMessage, warning } from './web-routes-util.js'
 
-interface BudgetState {
-  budget?: { date?: unknown; usedTokens?: unknown }
-}
 interface WalletUsage {
   window?: { days?: unknown }
   last7?: unknown
@@ -77,8 +74,11 @@ export function budgetView(state: unknown, config: Record<string, unknown>, now:
   const enabled = config.budgetEnabled !== false
   const limit = Number(config.budgetDailyTokens) || 0
   const date = dayKey(now)
-  const budget: { date?: unknown; usedTokens?: unknown } = (state as BudgetState | null | undefined)?.budget ?? {}
-  const used = budget.date === date ? Number(budget.usedTokens) || 0 : 0
+  // v1.17: read the counter through the same migration the gate uses. Reading the raw field
+  // would report the pre-v1.17 cache-inclusive number on the very first call after upgrading,
+  // while the gate had already accepted the turn against the rebuilt one.
+  const migrated = migrateBudget(state, now)
+  const used = migrated.date === date ? migrated.usedTokens : 0
   let over = false
   if (enabled) {
     try {
@@ -88,10 +88,19 @@ export function budgetView(state: unknown, config: Record<string, unknown>, now:
       else throw err
     }
   }
+  // v1.17: the counter charges input+output, while the ledger row keeps the cache-inclusive
+  // total. Both are reported so the console can show why the number is what it is, instead of
+  // leaving a user to guess whether the gate is lying about their usage.
+  const day: { input?: unknown; output?: unknown; cached?: unknown; total?: unknown } =
+    (state as { days?: Record<string, unknown> } | null | undefined)?.days?.[date] ?? {}
   return {
     enabled,
     dailyTokens: limit,
     usedTokens: used,
+    inputTokens: Number(day.input) || 0,
+    outputTokens: Number(day.output) || 0,
+    cachedTokens: Number(day.cached) || 0,
+    ledgerTokens: Number(day.total) || 0,
     remainingTokens: Math.max(0, limit - used),
     over,
     failClosed: config.budgetFailClosed !== false,

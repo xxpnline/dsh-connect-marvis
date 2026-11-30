@@ -64,8 +64,8 @@ export const CHECK_HINTS: Record<string, CheckHint> = {
     en: 'Open the overview tab and refresh (fresh=1) to force a new balance read.',
   },
   'budget.over': {
-    zh: '这是插件自己的日预算，不是 Marvis 额度。缓存读取的 token 也按原价计入，所以长对话里涨得很快；调大 budgetDailyTokens、设 budgetEnabled: false，或等明日重置。',
-    en: 'This is the plugin\'s own daily cap, not a Marvis quota. Cached prompt tokens count at full price, so a long conversation fills it fast; raise budgetDailyTokens, set budgetEnabled: false, or wait for the daily reset.',
+    zh: '这是插件自己的日预算，不是 Marvis 额度。只有新增输入与输出计入，缓存读取只记账不收费；调大 budgetDailyTokens、设 budgetEnabled: false，或等明日重置。',
+    en: 'This is the plugin\'s own daily cap, not a Marvis quota. Only fresh input and output are charged — cache reads are recorded but not counted. Raise budgetDailyTokens, set budgetEnabled: false, or wait for the daily reset.',
   },
   'limiter.consecutiveRateLimits': {
     zh: '降低 maxConcurrent 或调大 minIntervalMs，等冷却结束再继续。',

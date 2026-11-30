@@ -215,11 +215,12 @@ const n = normalizeUsageLogs([{ log_date: '2026-11-24', input_tokens: 1 }], { no
   assert.equal(n.version, 1)
 })
 
-test("U121 recordTurnUsage counts cached input into cost", async () => {
+test("U121 recordTurnUsage charges fresh input only, and still tallies the cache", async () => {
 const dir = tmpDir('marvis-usage-')
   const config = normalizeConfig({ stateDir: dir, budgetDailyTokens: 1000, ...{} })
   const r = await recordTurnUsage({ file: usagePath({ home: dir, config }), tokens: { inputTokens: 10, cacheReadTokens: 5, outputTokens: 3 }, now: NOW })
-  assert.equal(r.cost, 18)
+  assert.equal(r.cost, 13)
+  assert.equal(r.total, 18)
   assert.equal(r.input, 10)
   assert.equal(r.cached, 5)
   assert.equal(r.output, 3)
@@ -238,7 +239,8 @@ const dir = tmpDir('marvis-usage-')
   assert.equal(day.output, 3)
   assert.equal(day.cached, 3)
   assert.equal(day.total, 21)
-  assert.equal(state.budget.usedTokens, 21)
+  // v1.17: 15 + 3 charged, the 3 cached tokens are recorded but not billed.
+  assert.equal(state.budget.usedTokens, 18)
 })
 
 test("U123 recordTurnUsage resets budget when the date changes", async () => {

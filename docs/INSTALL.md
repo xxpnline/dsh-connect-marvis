@@ -193,13 +193,17 @@ timeout 120 "$DSH" "$BIN" plugin --profile <profile> remove dsh-connect-marvis
 | 扫码后账号不出现 | 二维码过期（默认 3 分钟） | 点「取消」重来 |
 | 微信账号「当天就过期」 | 微信登录端点只发 **2 小时**租约（QQ 是 60 天） | 不用管：后台心跳会在过半时自动续；也可点「检查登录状态」手动续 |
 | `/plugins/dsh-connect-marvis/client.js` 返回 404 | 单包路径本来就不存在 | 真实地址是 `/plugins/??dsh-connect-marvis/client.js&rev=<rev>`，从 `__DSH_BOOT__.entries` 取 |
-| `QUOTA` / 「当前请求的额度已用尽」 | 插件**本地**日预算闸（默认 20,000,000 token），不是 Marvis 额度 | 调大 `budgetDailyTokens`，或换 `stateDir`；见下 |
+| `QUOTA` / 「当前请求的额度已用尽」 | 插件**本地**日预算闸（默认 60,000,000 token，只计新增输入 + 输出），不是 Marvis 额度 | 调大 `budgetDailyTokens`，或换 `stateDir`；见下 |
 | 状态行说「本机 gateway 未运行」 | 装在 v1.15.1 之前的版本 | v1.15.1 起云端模式直接说「云端 N 个账号可用」 |
 
 ### 本地预算闸与状态目录
 
-默认预算是每天 20,000,000 token（`lib/config.js`），触顶后请求在本地就被拒，不会打到 Marvis。
-**缓存读取也计入预算**——长对话每轮都重发整个上下文，其中大部分命中缓存。
+默认预算是每天 60,000,000 token（`lib/config.js`），触顶后请求在本地就被拒，不会打到 Marvis。
+**只计新增输入 + 输出**：缓存读取只记账、不收费（v1.17.0 起）。所以长对话不会因为反复重发上下文
+而凭空烧掉预算——六个账号各 1000 万积分，60,000,000 正好覆盖一整池。
+
+旧版本留下的 `usage.json` 会在第一次请求时自动迁移：预算计数器从当天的 `input + output` 重建，
+`days[date].total` 保持原值（那是真实流量）。迁移后 `budget.rule` 会写成 `"input+output"`。
 
 ```yaml
 # <profile>/cordis.patch.yml

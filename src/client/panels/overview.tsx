@@ -22,6 +22,11 @@ interface Budget {
   usedTokens?: unknown
   remainingTokens?: unknown
   over?: unknown
+  dailyTokens?: unknown
+  inputTokens?: unknown
+  outputTokens?: unknown
+  cachedTokens?: unknown
+  ledgerTokens?: unknown
 }
 interface CloudView {
   accounts?: unknown
@@ -231,8 +236,14 @@ export function OverviewTab(props: OverviewTabProps): React.ReactElement {
         id: 'today',
         title: text.today,
         value: budget ? formatBalance(budget.usedTokens, localeId()) : '—',
+        // v1.17: name the cap and the arithmetic. The number is the gate's charge
+        // (input + output); cache reads are shown beside it because they are the reason a
+        // long conversation looks small here and huge in the ledger.
         hint: budget
-          ? text.budget + ': ' + formatBalance(budget.remainingTokens, localeId()) + (budget.over ? ' · ' + text.budgetOver : '')
+          ? (text.budgetCap || '') + ': ' + formatBalance(budget.dailyTokens, localeId()) +
+            ' · ' + (text.budgetCharged || '') + ' ' + formatBalance(budget.inputTokens, localeId()) + ' + ' + formatBalance(budget.outputTokens, localeId()) +
+            (budget.cachedTokens ? ' · ' + (text.budgetCached || '') + ' ' + formatBalance(budget.cachedTokens, localeId()) : '') +
+            (budget.over ? ' · ' + text.budgetOver : '')
           : text.noData,
       }),
       React.createElement(Card, {

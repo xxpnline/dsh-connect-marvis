@@ -18,7 +18,7 @@ import { join } from 'node:path'
 
 import { readState, STATE_DEFAULTS, stateDir } from './state-store.js'
 import { CODES, MarvisError } from './errors.js'
-import { checkBudget as checkUsageBudget } from './usage.js'
+import { BUDGET_RULE, checkBudget as checkUsageBudget, migrateBudget } from './usage.js'
 
 /** The only config fields this read-only gate consumes (real source: ./config.js). */
 interface BudgetConfig {
@@ -78,6 +78,13 @@ export function readBudget({ home, config, env = process.env, now = Date.now() }
   usedTokens: number
   limit: number
   remaining: number
+  /** The rule the counter was written under; `BUDGET_RULE` after the v1.17 migration. */
+  rule: string
+  /** Today's ledger components, so a caller can show why the counter is what it is. */
+  inputTokens: number
+  outputTokens: number
+  cachedTokens: number
+  ledgerTokens: number
 } {
   const file = usagePath({ home, config, env })
   let state: UsageStateShape
@@ -116,9 +123,25 @@ export function readBudget({ home, config, env = process.env, now = Date.now() }
     }
     budget = badDate || badUsed ? {} : raw
   }
-  const usedTokens = budget.date === date ? Math.max(0, Math.floor(Number(budget.usedTokens) || 0)) : 0
+  // v1.17: a counter written before the rule change is rebuilt from the day entry, exactly as
+  // the gate does — otherwise this reader would report a number the gate no longer honours.
+  const migrated = migrateBudget(state, now)
+  const usedTokens = Math.max(0, Math.floor(migrated.usedTokens))
   const limit = Math.max(1, Math.floor(Number(config.budgetDailyTokens) || 1))
-  return { path: file, date, usedTokens, limit, remaining: Math.max(0, limit - usedTokens) }
+  const day = (state as { days?: Record<string, { input?: number; output?: number; cached?: number; total?: number }> })
+    .days?.[date]
+  return {
+    path: file,
+    date,
+    usedTokens,
+    limit,
+    remaining: Math.max(0, limit - usedTokens),
+    rule: migrated.rule ?? BUDGET_RULE,
+    inputTokens: Number(day?.input) || 0,
+    outputTokens: Number(day?.output) || 0,
+    cachedTokens: Number(day?.cached) || 0,
+    ledgerTokens: Number(day?.total) || 0,
+  }
 }
 
 /**
