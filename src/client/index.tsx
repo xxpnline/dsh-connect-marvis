@@ -152,4 +152,6 @@ export const __test = {
   walletTotal, readCredits, creditText,
   // v1.15.1 seam: the cloud catalogue's default model, which the overview card falls back to.
   cloudDefaultModel,
+  // v1.16.2 seam: the settings nav glyph, which has no text of its own to assert on.
+  SectionIcon,
 }

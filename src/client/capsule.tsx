@@ -193,12 +193,50 @@ export function ModelLabel(props: ModelLabelProps): React.ReactElement {
   )
 }
 
-export function SectionIcon(): React.ReactElement {
+/**
+ * The settings nav glyph.
+ *
+ * The host paints this inside a 16px cell and passes `{size, active}`; a plain stroke glyph in
+ * `currentColor` is indistinguishable from the host's own fallback, which is exactly why the row
+ * looked iconless next to Trae/Qoder's coloured marks. This is the package icon
+ * (`icons/dsh-connect-marvis.svg`) redrawn at 16 units: the same rounded blue tile and the same
+ * white shoulder, so the nav row and the plugin list agree on what this plugin looks like.
+ *
+ * The gradient carries a `dcm-` prefix: SVG ids are document-global, and a second mount of this
+ * slot (two settings panels, or a dev reload that leaves the old node behind) would otherwise
+ * resolve `url(#marvis-tile)` to whichever element happened to come first.
+ */
+export function SectionIcon(props?: { size?: number; active?: boolean }): React.ReactElement {
+  const size = typeof props?.size === 'number' && props.size > 0 ? props.size : 16
   return React.createElement(
     'svg',
-    { viewBox: '0 0 16 16', width: '16', height: '16', 'aria-hidden': 'true', 'data-dsh-ui': 'marvis-icon' },
-    React.createElement('circle', { cx: '8', cy: '8', r: '6', fill: 'none', stroke: 'currentColor', strokeWidth: '1.5' }),
-    React.createElement('path', { d: 'M5 8.5l2 2 4-5', fill: 'none', stroke: 'currentColor', strokeWidth: '1.5' }),
+    {
+      viewBox: '0 0 128 128',
+      width: size,
+      height: size,
+      'aria-hidden': 'true',
+      'data-dsh-ui': 'marvis-icon',
+      style: { flexShrink: 0, opacity: props?.active === false ? 0.75 : 1 },
+    },
+    React.createElement(
+      'defs',
+      null,
+      React.createElement(
+        'linearGradient',
+        { id: 'dcm-marvis-tile', x1: '0', y1: '0', x2: '1', y2: '1' },
+        React.createElement('stop', { offset: '0', stopColor: '#1D4ED8' }),
+        React.createElement('stop', { offset: '1', stopColor: '#0EA5E9' }),
+      ),
+    ),
+    React.createElement('rect', { x: '0', y: '0', width: '128', height: '128', rx: '30', fill: 'url(#dcm-marvis-tile)' }),
+    React.createElement('path', {
+      d: 'M38 94V56c0-8 10-12 16-5l10 10 10-10c6-7 16-3 16 5v38',
+      fill: 'none',
+      stroke: '#FFFFFF',
+      strokeWidth: '14',
+      strokeLinecap: 'round',
+      strokeLinejoin: 'round',
+    }),
   )
 }
 

@@ -2268,6 +2268,51 @@ test('C63 the console names the half it runs on, and the model card reads the cl
   assert.ok(findByMarker(gatewayDiag, 'marvis-diag-limiter'), 'the limiter rows remain on a gateway install')
   assert.equal(findByMarker(gatewayDiag, 'marvis-diag-cloud-accounts'), null)
 })
+test('C64 the settings nav glyph is the plugin brand tile, not a host-looking stroke icon', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+
+  // 1. The mark itself: a 128-unit drawing scaled into the host's 16px cell.
+  const tree = render(t.SectionIcon, { size: 16 })
+  assert.equal(tree.type, 'svg', 'the glyph must be an svg element')
+  assert.equal(tree.props.viewBox, '0 0 128 128', 'the brand mark is authored at 128 units')
+  assert.equal(tree.props.width, 16)
+  assert.equal(tree.props.height, 16)
+  assert.equal(tree.props['data-dsh-ui'], 'marvis-icon')
+  assert.match(JSON.stringify(tree), /dcm-marvis-tile/, 'the gradient is namespaced so two mounts cannot collide')
+  assert.match(JSON.stringify(tree), /linearGradient/)
+  // A stroke-only mark in currentColor is what the host draws itself — that is the regression.
+  assert.doesNotMatch(JSON.stringify(tree), /currentColor/, 'a currentColor stroke glyph reads as "no icon"')
+
+  // 2. The two shapes that make it the package icon: the rounded tile and the white shoulder.
+  const shapes = collect(tree, (node) => node.type === 'rect' || node.type === 'path')
+  const rect = shapes.find((node) => node.type === 'rect')
+  const shoulder = shapes.find((node) => node.type === 'path')
+  assert.ok(rect, 'the rounded tile is drawn')
+  assert.equal(rect.props.rx, '30', 'the tile is rounded, like icons/dsh-connect-marvis.svg')
+  assert.equal(rect.props.fill, 'url(#dcm-marvis-tile)')
+  assert.ok(shoulder, 'the M shoulder is drawn')
+  assert.equal(shoulder.props.stroke, '#FFFFFF')
+  assert.equal(shoulder.props.strokeWidth, '14')
+  assert.equal(shoulder.props.fill, 'none')
+
+  // 3. Host contract: it passes {size, active}; both must be honoured without throwing.
+  const big = render(t.SectionIcon, { size: 24 })
+  assert.equal(big.props.width, 24)
+  assert.equal(big.props.height, 24)
+  const inactive = render(t.SectionIcon, { size: 16, active: false })
+  assert.equal(inactive.props.style.opacity, 0.75, 'an inactive row dims rather than disappears')
+  const active = render(t.SectionIcon, { size: 16, active: true })
+  assert.equal(active.props.style.opacity, 1)
+
+  // 4. Degenerate props still render: the host has been seen to pass no props at all.
+  for (const props of [undefined, null, {}, { size: 0 }, { size: -3 }, { size: Number.NaN }]) {
+    const fallback = render(t.SectionIcon, props)
+    assert.equal(fallback.props.width, 16, `size fallback for ${JSON.stringify(props)}`)
+    assert.equal(fallback.props.height, 16)
+  }
+})
+
 function shouldShow(module) {
   return module.__test.shouldShowPill()
 }

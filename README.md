@@ -199,11 +199,11 @@ node lib/bin.js version
 
 ## 状态
 
-当前版本 **`1.16.1`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1708 tests / 1707 pass / 0 fail / 1 skip**
+当前版本 **`1.16.2`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1709 tests / 1708 pass / 0 fail / 1 skip**
 （v0.7.1 首次落盘时为 1440/1439；随后修四个 Windows 文件锁缺陷与两处并发自伤新增 D122–D132 十一条、收紧 D130 与一批
 计时断言，两份通过数下限 1439→1441→1443→1447→1450→1452→1456→1461→1466→1467→1476→1481→1485（1456 是 R9 新增 B-CA09/B-CA10、T47 改写、密钥规则自测与两处临时文件权限测试后的值；1461 是 G5/G6 获得产品入口后的值；1466 是 R9e 补上 G5 成功路径与目录作用域三条测试后的值；1467 是 S25 把两个 HTTP 读取点钉到同一个 scope 后的值；1476 是修"字段存在但形状错误"五个测试并把三个把错误行为写成断言的旧测试改对之后的当前值；1481 是数组不算对象、快照日表损坏即拒绝之后的值；1485 是把锁的截止期从不跳变的单调时钟上量、并给"墙钟往前跳"和"墙钟冻结"各加一条测试之后的当前值。**注意：1444/1445/1448 只在早期草稿注释里出现过，1463 只是"新增了 R9-N2/R9-N3"的那个测试数，1470、1472、1483 是注释或工作区里写过而没有任何提交携带过的值，这些都从未作为常量提交**（`git log -S` 可查），历史数不追溯改写）；
-两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`SCANNED_NODE_FILES 48`）；
-`verify:entries --wave lib` → `RUNTIME_TOTAL 49/49`、`ENTRIES_OK 3/3`。
+两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`PILOT_MODULES 3/3`、`SCANNED_NODE_FILES 52`）；
+`verify:entries --wave lib` → `RUNTIME_TOTAL 53/53`、`ENTRIES_OK 3/3`。
 
 版本沿革：v0.1 M1–M6（unit 70）；v0.2 P1–P5（限流/预算/状态文件、多账号、用量/快照、6 场景仿真）；
 v0.3 U1–U4（只读路由、输入框胶囊、模型标签槽、额度快照与 SVG 趋势）；v0.4 五 tab 控制台 +
@@ -389,6 +389,52 @@ kind 列必须是定宽且无背景；外加一条通用规则：**任何设置�
 是一行无用的重复声明（它永远和 `.dcm-actions` 一起用，后者已经声明了 flex），顺手删掉。
 
 存储格式、写动作（18 个）、其余路由都没变。
+
+## v1.16.2：左栏终于有自己的脸，安装文档终于说的是这一版
+
+两件事凑在一个版本里，都很小，但都是别人第一次接触这个插件时最先看到的东西。
+
+### 一、设置左栏的图标不是「没有」，而是画了宿主的兜底
+
+截图里 Marvis 那行是**圆圈打勾**，Trae / Qoder / WorkBuddy 都是彩色品牌方块——看起来就像这行没配图标。
+
+根因在 `src/client/capsule.tsx` 的 `SectionIcon`：它画的是一个 16 单位描边圆圈加一条勾，颜色是
+`currentColor`。宿主对 `settings.section.icon` 的兜底（`navIcon()` 未命中时）正好也是同一种线条
+单色图标，于是"画了但看起来像没画"。宿主传给这个槽位的参数是
+`renderSlot('settings.section.icon', { size, active }, { only: row.id })`——16px 的格子里，
+**彩色方块**才是能被一眼认出来的东西。
+
+现在它画的是包内真正的品牌图标（`icons/dsh-connect-marvis.svg` 的同一套形状）：128 单位画布、
+`#1D4ED8 → #0EA5E9` 渐变圆角方块、白色 M 肩线，按 `size` 缩放，`active === false` 时降到 0.75 透明度。
+
+两个细节是踩过的：
+
+- **渐变 id 必须带前缀**（`dcm-marvis-tile`）。SVG 的 id 是文档级全局的，同一刻挂两次这个槽位
+  （两个设置面板、或者开发期旧节点还没摘干净），`url(#marvis-tile)` 会解析到先出现的那个元素上。
+- **不能再用 `currentColor`**。C64 直接把这条钉进断言：渲染树里出现 `currentColor` 就红——
+  那是"看起来像没图标"的形态，正是这一版要修的东西。
+
+### 二、`docs/INSTALL.md` 从 v0.7 时代重写
+
+旧文件写的是六个 tab、必须本机运行 Marvis gateway、`node lib/bin.js version` 输出 `0.4.0`。
+照它操作，别人会以为自己装错了。新文件按 v1.16.2 的真实形态写，重点补了三件旧文档没有的事：
+
+- **谁能装**：必须**装过一次** Marvis 客户端（要 `%APPDATA%\Tencent\Marvis\electron_data\Network\Cookies`
+  和安装目录里的 `win32-native\beacon_napi.node`），且当前只在 Windows 上能发现这两样东西
+  （`src/cloud-credentials.ts` 的 `DRIVE_LETTERS` 是硬编码盘符）。从没装过客户端的机器用不了云端通道——
+  出票算法未公开，这不是配置问题。
+- **怎么装**：桌面版走「插件 → 添加插件 → 安装第三方插件」，填 **tgz 的绝对路径**
+  （宿主的 `parseInstallSpec()` 只接受绝对路径，`.tgz`/`.tar.gz` 才当压缩包，相对路径直接拒绝）；
+  命令行版重申 `dsh plugin --profile <p> add <spec>` 的参数顺序——写反会**静默 exit 0 假成功**。
+- **装完怎么自证**：`/marvis/summary` 里有 `"mode":"cloud"`、左栏图标是蓝色方块、总览模型卡显示
+  「Marvis 省心组合」而不是 `—`；并说明「设置 → 模型」的编辑卡片只有一句
+  「其余字段在 cordis.patch.yml 中」是宿主对非内置 provider 的既有设计，WorkBuddy 也一样。
+
+### 数值
+
+- 测试 **1708 → 1709**（1708 pass / 1 skip），测试文件 75 不变，两处下限 1707 → **1708**。
+- 文案键 266（=`meta` + 265 内联）、路由 31 条、写动作 18 个、运行时模块 53、导出面 52 模块 × 367 绑定——都没动。
+- 版本 `1.16.2`，桌面安装后 `DESKTOP_LIB_MATCH files=53 mismatched=0`。
 
 ## v1.16.1：设置页那行出现了，代价是把整个目录弄挂了
 
@@ -665,7 +711,7 @@ DSH 又把 `QUOTA` 的文案整句换成「当前请求的额度已用尽」—�
 
 防假绿闸（v0.7.1 起，v0.8.0/v0.9.x/v1.0/v1.1/v1.2/v1.3/v1.5/v1.6/v1.7/v1.8/v1.9/v1.10 抬下限）：`verify:map`（批准集合锚定在 `scripts/approved-modules.mjs` 代码里）、
 `verify:coverage`（每个批准模块必须有直测或声明的可达间接测试）、`verify:surface`
-（52 模块 × 367 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1707、
+（52 模块 × 367 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1708、
 测试文件数 ≥67——删测试只会让套件变小而不会变红，下限才是让它变红的东西；测试文件另有一份
 逐字节摘要锚在 `scripts/approved-tests.mjs`）、**`verify:env`**（三层：环境名白名单 + `process` 成员白名单 + 11 种禁用标识符；
 `src/*.ts` 的 AST 形状检查——环境名必须在读取点写字面量，禁计算键/枚举/运行时拼装；
