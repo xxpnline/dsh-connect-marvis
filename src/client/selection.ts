@@ -11,6 +11,11 @@ export interface ModelLabelProps {
   provider?: unknown
   session?: unknown
   model?: unknown
+  /**
+   * Where the host is painting this label: `trigger` (the composer button), `menu` (the
+   * compact row) or `option` (one line per model in the picker). Only `trigger` names a
+   * single choice, so it is the only placement where a per-account suffix is truthful.
+   */
   placement?: unknown
   selected?: unknown
 }

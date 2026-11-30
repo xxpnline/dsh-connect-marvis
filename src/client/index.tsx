@@ -15,7 +15,7 @@ import { TabBar, Card, Row, Section, ActionResult, LoadError, PanelBoundary, Mod
 import { UsageTrend, ProgressBar, Sparkline, trendTicks } from './charts.js'
 import { TABS, SettingsPage, connectionState } from './shell.js'
 import { Pill, PillPanel, ModelLabel, SectionIcon, neighbourOrder, pillText, pillTitle } from './capsule.js'
-import { ComposerDock, ModelMenuAccounts, MailboxPanel, MailboxBody, readAccounts, readHealth, healthLine, badgeText, dateText, clockText, useCloudVault } from './composer.js'
+import { ComposerDock, ModelMenuAccounts, MailboxPanel, MailboxBody, readAccounts, readHealth, healthLine, badgeText, dateText, clockText, publishAccounts, useCloudVault } from './composer.js'
 import { OverviewTab, cloudDefaultModel, healthView, walletTotal } from './panels/overview.js'
 import { AccountsTab } from './panels/accounts.js'
 import { AccountTable, AddAccountForm, addAccountPayload, draftReady, DEFAULT_GATEWAY_PORT } from './panels/accounts-parts.js'
@@ -159,4 +159,7 @@ export const __test = {
   cloudDefaultModel,
   // v1.16.2 seam: the settings nav glyph, which has no text of its own to assert on.
   SectionIcon,
+  // v1.19 seam: the vault cache behind the model-label tail. Normally written by useCloudVault;
+  // the harness has no effects, so the tests fill it through the same function the live path uses.
+  publishAccounts,
 }

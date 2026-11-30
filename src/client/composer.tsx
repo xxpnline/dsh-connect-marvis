@@ -155,7 +155,7 @@ export interface VaultSnapshot {
 let lastAccounts: CloudAccount[] = []
 const vaultListeners: Array<() => void> = []
 
-function publishAccounts(next: CloudAccount[]): void {
+export function publishAccounts(next: CloudAccount[]): void {
   lastAccounts = next
   for (const listener of vaultListeners) {
     try {

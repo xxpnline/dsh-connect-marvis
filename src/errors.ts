@@ -154,8 +154,8 @@ const TEXT: Record<string, { en: string; zh: string }> = {
     zh: 'Marvis 状态文件损坏或不可读。请检查详情中的路径并修复；在此之前适配器按 fail-closed 处理。',
   },
   MARVIS_CLOUD_UNAVAILABLE: {
-    en: 'The Marvis cloud path is unavailable: no readable login on this machine, no beacon addon, or the endpoint is unreachable. Start Marvis once to sign in, or reinstall the client.',
-    zh: 'Marvis 云端通道不可用：本机没有可读的登录凭据、缺少 beacon 组件，或端点不可达。请启动一次 Marvis 完成登录，或重新安装客户端。',
+    en: 'The Marvis cloud path is unavailable: no readable login on this machine, no beacon addon, or the endpoint is unreachable. Sign in by scanning a QR code on the Cloud tab of this plugin, or point MARVIS_BEACON_ADDON at the client\'s beacon_napi.node if it is installed outside the standard folders.',
+    zh: 'Marvis 云端通道不可用：本机没有可读的登录凭据、缺少 beacon 组件，或端点不可达。可以在本插件「云端账号」页扫码登录；如果客户端装在非标准目录，请把 MARVIS_BEACON_ADDON 指向它的 beacon_napi.node。',
   },
   MARVIS_USAGE_UNAVAILABLE: {
     en: 'Usage statistics are temporarily unavailable from Marvis.',

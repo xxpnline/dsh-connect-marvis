@@ -103,6 +103,7 @@ dsh plugin --profile <你的profile名> add "C:\Users\你的名字\Downloads\dsh
 | 微信登录显示「当天就过期」 | 微信登录的租约本身就是 2 小时，会自动续；不是 bug |
 | 提示 `QUOTA` | 这是**本地**日预算闸，不是 Marvis 的额度。默认 `0` = 不设上限，由账号积分决定何时停；只有你自己配了正数才会提前拦住。只计新增输入 + 输出，缓存不算 |
 | `/plugins/dsh-connect-marvis/client.js` 404 | 正常，客户端脚本不是从这里加载的 |
+| 报 `beacon_napi.node not found`（但客户端明明装了） | v1.19 起会自动找 `Program Files`、`Program Files (x86)`、`%LOCALAPPDATA%\Programs` 以及每个盘符；如果装在别处，设 `MARVIS_BEACON_ADDON` 指向那个文件或它上面的 `Application` 目录，重启 DSH |
 
 ---
 

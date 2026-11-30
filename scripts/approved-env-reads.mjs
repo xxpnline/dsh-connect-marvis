@@ -51,6 +51,12 @@ export const APPROVED_ENV_READS = Object.freeze([
   },
   { name: 'MARVIS_REFRESH_ACCESS_KEY', why: 'overrides the upstream protocol signing constant if it rotates' },
   {
+    name: 'MARVIS_BEACON_ADDON',
+    why: 'v1.19: absolute path to beacon_napi.node (or its Application directory) when the client is installed somewhere the scanner cannot guess — read once at src/cloud-credentials.ts in beaconAddonOverride()',
+  },
+  { name: 'ProgramFiles', why: 'v1.19: the Windows-provided Program Files root, asked before guessing drive letters' },
+  { name: 'LOCALAPPDATA', why: 'v1.19: per-user installs land under %LOCALAPPDATA%\\Programs\\Tencent\\Marvis' },
+  {
     name: 'MARVIS_ACCESS_KEY',
     why: 'the REST key that models refresh needs; documented in README.md:130 and docs/CAPABILITIES.md:45, read once at src/models.ts:235 as options.env?.MARVIS_ACCESS_KEY (the optional chain is why gate 7 could not see it for two rounds)',
   },

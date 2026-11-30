@@ -38,7 +38,7 @@ export const APPROVED_EXPORT_SURFACE = Object.freeze({
   "cloud-checks": Object.freeze(["STRANDED_WINDOW_MS", "cloudFacts", "cloudVerdicts"]),
   "cloud-client": Object.freeze(["CLOUD_BASE_URL", "CLOUD_CHAT_PATH", "CLOUD_MAX_OUTPUT_TOKENS", "CLOUD_MIN_OUTPUT_TOKENS", "CLOUD_USER_AGENT", "CloudClient", "buildBusInfo", "buildHeaders", "classifyCloudError", "foldSystemIntoUser", "parseSseLine", "readSse", "toCloudUsage"]),
   "cloud-config": Object.freeze(["CLOUD_PROVIDER", "CLOUD_SETTINGS_NAMESPACE", "cloudEnabled", "cloudOnly"]),
-  "cloud-credentials": Object.freeze(["COOKIE_NAMES", "copyCookieDbToTemp", "defaultAddonRoots", "defaultCookieDb", "findBeaconAddon", "maskSecret", "readCredentials", "summarizeCredentials"]),
+  "cloud-credentials": Object.freeze(["BEACON_FILE", "COOKIE_NAMES", "beaconAddonOverride", "copyCookieDbToTemp", "defaultAddonRoots", "defaultCookieDb", "findBeaconAddon", "maskSecret", "readCredentials", "resetBeaconAddonCache", "summarizeCredentials"]),
   "cloud-models": Object.freeze(["CLOUD_DEFAULT_MODEL_ID", "CLOUD_MODELS", "CLOUD_MODEL_MAX_TOKENS", "REJECTED_UPSTREAM_IDS", "findCloudModel", "resolveCloudModel"]),
   "cloud-pool": Object.freeze(["CLOUD_POOL_FILE", "assertCloudPoolReadable", "benchCloudAccount", "benchOf", "clearCloudBench", "cloudBenchMsFor", "cloudPoolPath", "cloudSwitchableOn", "pickCloudAccount", "readCloudPool", "writeCloudPool"]),
   "cloud-refresh": Object.freeze(["CHECK_LOGIN_PATH", "REFRESH_ACCESS_KEY", "REFRESH_BUSINESS_ID", "REFRESH_PATH", "checkLogin", "parseRefreshResponse", "refreshAccessKey", "refreshBody", "refreshHeaders", "refreshNonce", "refreshSignature", "refreshToken", "renewedExpiry", "shouldRefresh"]),
