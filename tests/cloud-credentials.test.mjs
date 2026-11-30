@@ -314,6 +314,9 @@ test('C-CRD21 the addon roots cover every shape the official installer offers', 
   // v1.19: the old assertion demanded `Program Files` and nothing else — the same single guess
   // that made a per-machine install on a second drive, or the (x86) folder, invisible.
   for (const root of roots) assert.match(root, /Tencent[\\/]Marvis[\\/]Application$/)
+  // `%ProgramFiles%` is normally `C:\Program Files`, so it repeats the first drive entry; a scan
+  // should not walk one directory twice.
+  assert.equal(roots.length, new Set(roots).size, 'no duplicate roots')
   const joined = roots.join('\n')
   assert.match(joined, /Program Files \(x86\)[\\/]Tencent[\\/]Marvis[\\/]Application/)
   assert.match(joined, /AppData[\\/]Local[\\/]Programs[\\/]Tencent[\\/]Marvis[\\/]Application|Local[\\/]Programs[\\/]Tencent[\\/]Marvis[\\/]Application/)

@@ -34,9 +34,11 @@ import { cloudEnabled, cloudOnly, CLOUD_SETTINGS_NAMESPACE } from './cloud-confi
 import { settingsNamespaceOf } from './settings-ns.js'
 import { liveConfig, unwrapConfig } from './volatile.js'
 import { appendActivity } from './activity.js'
-import { benchCloudAccount, cloudBenchMsFor, pickCloudAccount } from './cloud-pool.js'
+import { benchCloudAccount, cloudBenchMsFor, cloudSwitchableOn, pickCloudAccount } from './cloud-pool.js'
 import { startRenewalLoop } from './cloud-renewer.js'
 import { readPolicy } from './pool.js'
+import { attachmentStoreOf, createImageResolver } from './cloud-images.js'
+import { setConfiguredStateDir } from './state-store.js'
 
 export const name = 'dsh-connect-marvis'
 export const inject = ['llm']
@@ -70,6 +72,11 @@ interface PluginContext {
   on?: (event: 'dispose', cb: () => void) => void
   inject?: (deps: string[], cb: (ctx: InjectedWebCtx) => void) => void
   /**
+   * Cordis' service registry. Read lazily per request, never at apply time: the attachment
+   * store may be mounted after this plugin and returns `undefined` until then.
+   */
+  get?: (name: string) => unknown
+  /**
    * Added by the DSH Loader, not by Cordis, so it is absent on a bare test harness. Read only
    * by {@link settingsNamespaceOf} — the host publishes settings under the Loader entry id.
    */
@@ -84,6 +91,11 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
   // Explicit config wins; MARVIS_GATEWAY_* only supplies defaults when a field is absent.
   const merged = { ...envDefaults(process.env), ...unwrapped }
   const config = normalizeConfig(merged)
+  // v1.20: the identity files (`cloud-accounts.json`, `pool-policy.json`, `models.json`,
+  // `activity.jsonl`, `cloud-pool.json`) resolve their directory through `stateDir()`, which
+  // cannot see the config. Install it once here so "change stateDir" moves *everything*, which
+  // is what the console's own hint promises.
+  setConfiguredStateDir(config.stateDir)
   // The adapters read their config at call time, so hand them a view that re-reads the live
   // reference for each volatile field. Without this a settings write is only visible after a
   // plugin reload, which is exactly what the settings card promises it is not.
@@ -137,6 +149,10 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
           locale,
           config: live as unknown as Record<string, unknown>,
           home,
+          // v1.20: DSH image blocks reference the durable attachment store instead of carrying
+          // base64. Without this hook the adapter could only see inline payloads, so a real
+          // screenshot silently vanished from the request.
+          resolveImage: createImageResolver(() => attachmentStoreOf(ctx)),
           // v0.8: the vault is the source of truth once the user has logged in through the
           // console, so a signed-out client no longer blanks the provider. With an empty
           // vault this is byte-for-byte the old behaviour (read the live cookie jar).
@@ -147,6 +163,16 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
           // v1.16 auto-switch. The bench (how long a refused account sits out) comes from the
           // same pool policy the local gateway path uses, so the two paths cannot disagree
           // about what a 429 costs.
+          switchableOn: (code) => {
+            // Read per call: the console rewrites pool-policy.json without restarting DSH, and a
+            // switch that ignores a toggle the user just flipped is worse than no switch at all.
+            try {
+              return cloudSwitchableOn(code, readPolicy({ home }))
+            } catch {
+              /* an unreadable policy must not block a turn; fall back to the code list */
+              return cloudSwitchableOn(code)
+            }
+          },
           rotate: (failed, error, tried) => {
             if (live.autoSwitch === false) return null
             const policy = readPolicy({ home })

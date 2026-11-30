@@ -95,9 +95,17 @@ export async function renewDueAccounts(options: RenewerOptions = {}): Promise<Re
       // writing `now + 7200` over a 60-day lease is what made a healthy account show up as
       // "expires in two hours" right after a successful renewal.
       const expiresAt = renewedExpiry(credentials.expiresAt, result.expiresInSeconds, now())
+      // The lease start only moves when the server actually granted a later expiry. When the
+      // reply is the usual two hours but the account already holds sixty days, the lease we
+      // keep started when it started — moving the marker would make the next `shouldRefresh`
+      // measure the *new* expiry against a *newer* start and shorten the window every time.
+      const leaseStart = expiresAt > credentials.expiresAt ? now() : credentials.savedAt
       updateAccountTokens(
         record.openid,
-        { accessToken: result.accessToken || credentials.accessToken, expiresAt, savedAt: now() },
+        // v1.20: `savedAt` is the START of the lease, not "when we last touched it". Writing
+        // now() here made `shouldRefresh` recompute a shorter lifetime on every renewal, so a
+        // 60-day lease decayed 30 → 15 → 7.5 days until the 2-hour floor took over.
+        { accessToken: result.accessToken || credentials.accessToken, expiresAt, savedAt: leaseStart },
         options,
       )
       sweep.renewed.push(record.openid)

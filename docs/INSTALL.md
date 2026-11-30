@@ -205,7 +205,8 @@ timeout 120 "$DSH" "$BIN" plugin --profile <profile> remove dsh-connect-marvis
 | 装完 `--dump-config` 里数不到 | `plugin` 参数顺序写反了（假成功） | 改成 `dsh plugin --profile <p> add <spec>` |
 | **设置 → 模型 里看不到 Marvis** | 装的是 v1.16.0 或更早 | v1.16.0 的 `Config` 形状会让宿主整个目录报「加载提供商目录失败」；升到 v1.16.1+ |
 | 点「编辑」卡片是空的，只有一句提示 | 宿主对非内置 provider 只渲染 `advancedHint`（`layoutOf()` 只认 `llm-deepseek` / `llm-pi-ai`） | 正常。WorkBuddy / Qoder 也一样。开关写在 `cordis.patch.yml` 的 `- id: dsh-connect-marvis` 段 |
-| `MARVIS_CLOUD_UNAVAILABLE`（提示没有 beacon 组件） | 本机没装过 Marvis，或安装目录被删 | 装一次 Marvis 客户端并登录 |
+| `MARVIS_CLOUD_UNAVAILABLE`（提示没有 beacon 组件） | 本机没装过 Marvis，或安装目录被删 | 装一次 Marvis 客户端并登录。装在别处就用 `MARVIS_BEACON_ADDON` 指向 `beacon_napi.node` 或它的 `Application` 目录，然后重启 DSH（v1.19 起会自动扫 `%ProgramFiles%`、各盘的 `Program Files (x86)`、`%LOCALAPPDATA%\Programs`） |
+| 诊断页「出票组件」是红的 | v1.20 起新增的一项检查：找不到 `beacon_napi.node` 时，健康检查不再全绿 | 同上；这一项出现的意义就是不让「八个绿勾配一条发不出去的请求」 |
 | 扫码后账号不出现 | 二维码过期（默认 3 分钟） | 点「取消」重来 |
 | 微信账号「当天就过期」 | 微信登录端点只发 **2 小时**租约（QQ 是 60 天） | 不用管：后台心跳会在过半时自动续；也可点「检查登录状态」手动续 |
 | `/plugins/dsh-connect-marvis/client.js` 返回 404 | 单包路径本来就不存在 | 真实地址是 `/plugins/??dsh-connect-marvis/client.js&rev=<rev>`，从 `__DSH_BOOT__.entries` 取 |

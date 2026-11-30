@@ -1,6 +1,6 @@
 {
   "name": "dsh-connect-marvis",
-  "version": "1.19.0",
+  "version": "1.20.0",
   "icon": "icons/dsh-connect-marvis.svg",
   "description": "Marvis (local gateway at 127.0.0.1:10123) as a DeepSeek Harness LLM provider.",
   "type": "module",
@@ -19,7 +19,8 @@
   ],
   "dsh": {
     "bundle": {
-      "patch": "./cordis.patch.yml"
+      "patch": "./cordis.patch.yml",
+      "platforms": ["win32"]
     },
     "client": {
       "platform": "web",
@@ -36,7 +37,8 @@
     "llm-provider"
   ],
   "engines": {
-    "node": "^22.19 || >=24"
+    "node": "^22.19 || >=24",
+    "dsh": ">=0.2.2-rc.5"
   },
   "license": "MIT",
   "exports": {

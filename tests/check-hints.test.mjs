@@ -41,7 +41,7 @@ test('H03 every check the server emits has a hint, and every hint has a check', 
     modelCount: 0,
     // v1.15: BuildFacts carries the cloud vault. An empty vault is still a read, which is what
     // this fixture means by "nothing configured"; null would mean the read threw.
-    cloud: { accounts: 0, usable: 0, active: null, renewing: 0, stranded: 0, expired: 0, nearestDays: null },
+    cloud: { accounts: 0, usable: 0, active: null, renewing: 0, stranded: 0, expired: 0, nearestDays: null, addon: { found: true, version: '1.0.0' } },
   }
   const report = {
     gateway: { host: '127.0.0.1', port: 10123, reachable: false, agentReady: false, authSource: '', maskedToken: '' },

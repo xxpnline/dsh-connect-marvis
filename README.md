@@ -204,11 +204,11 @@ node lib/bin.js version
 
 ## 状态
 
-当前版本 **`1.19.0`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1736 tests / 1735 pass / 0 fail / 1 skip**
+当前版本 **`1.20.0`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1762 tests / 1761 pass / 0 fail / 1 skip**
 （v0.7.1 首次落盘时为 1440/1439；随后修四个 Windows 文件锁缺陷与两处并发自伤新增 D122–D132 十一条、收紧 D130 与一批
 计时断言，两份通过数下限 1439→1441→1443→1447→1450→1452→1456→1461→1466→1467→1476→1481→1485（1456 是 R9 新增 B-CA09/B-CA10、T47 改写、密钥规则自测与两处临时文件权限测试后的值；1461 是 G5/G6 获得产品入口后的值；1466 是 R9e 补上 G5 成功路径与目录作用域三条测试后的值；1467 是 S25 把两个 HTTP 读取点钉到同一个 scope 后的值；1476 是修"字段存在但形状错误"五个测试并把三个把错误行为写成断言的旧测试改对之后的当前值；1481 是数组不算对象、快照日表损坏即拒绝之后的值；1485 是把锁的截止期从不跳变的单调时钟上量、并给"墙钟往前跳"和"墙钟冻结"各加一条测试之后的当前值。**注意：1444/1445/1448 只在早期草稿注释里出现过，1463 只是"新增了 R9-N2/R9-N3"的那个测试数，1470、1472、1483 是注释或工作区里写过而没有任何提交携带过的值，这些都从未作为常量提交**（`git log -S` 可查），历史数不追溯改写）；
-两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`PILOT_MODULES 3/3`、`SCANNED_NODE_FILES 52`）；
-`verify:entries --wave lib` → `RUNTIME_TOTAL 53/53`、`ENTRIES_OK 3/3`。
+两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`PILOT_MODULES 3/3`、`SCANNED_NODE_FILES 53`）；
+`verify:entries --wave lib` → `RUNTIME_TOTAL 54/54`、`ENTRIES_OK 3/3`、`PILOT_MODULES 3/3`。
 
 版本沿革：v0.1 M1–M6（unit 70）；v0.2 P1–P5（限流/预算/状态文件、多账号、用量/快照、6 场景仿真）；
 v0.3 U1–U4（只读路由、输入框胶囊、模型标签槽、额度快照与 SVG 趋势）；v0.4 五 tab 控制台 +
@@ -394,6 +394,103 @@ kind 列必须是定宽且无背景；外加一条通用规则：**任何设置�
 是一行无用的重复声明（它永远和 `.dcm-actions` 一起用，后者已经声明了 flex），顺手删掉。
 
 存储格式、写动作（18 个）、其余路由都没变。
+
+## v1.20.0：把一次真实会话拆开看，修掉它暴露的十七个缺陷
+
+这一版没有新功能。做法是：把一次真实的、跑到 753 步的会话（21.8 MB 的 `session.v4.jsonl`，
+753 条 assistant 消息、750 次工具调用）解出来逐项对账，再让八个互不通气的审计员各查一个维度
+（token、图片、推理、错误、流、换号、上下文、可移植性）。下面每一条都有会话里的数字或代码行号支撑，
+并且都按「换一台电脑会不会同样发生」筛过一遍——只留通用的。
+
+### 一、发出去的消息里，工具结果是「用户说的话」
+
+DSH 的工具结果是一条独立消息：`{ role: 'tool', toolCallId, content, isError }`。云端适配器把
+不是 assistant/system 的一律当 user，并且只在内容块里找 `type: 'tool-result'` 的旧形状
+（`toCloudMessages` 第 314–329 行）。真实会话里 750 条工具结果**全部**走的是新形状，于是每一条
+都变成了一句「用户」的话，`tool_call_id` 丢掉。严格的 OpenAI 兼容端点会直接 400；宽容的端点则
+让模型失去「哪句话是工具返回」的边界。
+
+现在有显式的 `role: 'tool'` 分支，带上 `tool_call_id`，`isError === true` 时再带 `is_error`。
+会话里 64 条失败的工具结果（28,744 字符）今后会明确标成失败。
+
+### 二、图片从来没有真正发出去过
+
+DSH 不给适配器像素：图片块是 `{ type: 'image', attachment: { attachmentId, mediaType,
+width, height, bytes } }`，字节在宿主的附件仓库里。适配器只找内联的 `data`/`source.data`/
+`image`，找不到就 `break`——**不报错，不置 `hasImage`，直接把图丢掉**。宿主那边则因为插件
+从不声明 `inputModalities`，对「能力未知」的模型一律提前拒绝（`read-image.ts:73`：
+`=== undefined` 也拒），于是用户看到的是另外一句话。
+
+三处一起改：
+
+- 新增 `src/cloud-images.ts`：按宿主的 `requestImageTarget` 算出投影尺寸（逐字复刻它的
+  `requestImageDimensions`，因为仓库的缓存键由目标尺寸派生，四舍五入不同就会次次重编码），
+  经 `ctx.get('attachments').readImageRequest(ref, target, signal)` 取字节再 base64。
+- `listModels()` / `resolveModel()` 每个模型都带 `inputModalities`：`vision ? ['text','image'] : ['text']`。
+  这是宿主认的正式字段，缺了就是「未知」。
+- 读不出来的图不再无声消失：`droppedImage` 会让这一轮以 `CODES.CONFIG` 明确失败，并提示
+  「图丢了，请重新附加」。
+
+### 三、`showReasoning` 在云端路径上是个死开关
+
+网关路径的 `createStreamMapper({ showReasoning })` 三个分支都受它管；云端路径 `grep` 一次，
+**零命中**——753 条消息里 705 条带推理块，1,366,927 字符，正文只有 18,019 字符（1.3%）。
+用户在设置里关掉推理，云端照发不误。
+
+现在构造时读一次配置，两处发射点都受控；但 `reasoningParts` 仍然照收（否则「上游只回了推理、
+没回正文」会被误判成空响应，也会让块关不上）。
+
+### 四、上游在流里发的错误被当成「空增量」
+
+`SseFrame` 只认 `choices` 和 `usage`。HTTP 200 之后到达的 `{"code":4100402,"msg":"额度用尽"}`
+被解析成「没有 delta」，流正常收尾，**用户拿到半截回答，界面上写着成功**。现在帧里的
+`error`（或顶层 `code`）命中即抛，交给换号和重试；收尾前还有一道「没有 finish_reason 且没有
+工具调用」的降级。
+
+### 五、换号的三个开关是死开关
+
+自动换号只读 `autoSwitch`，`switchOnQuota` / `switchOnRateLimit` / `switchOnAuth` 从来不读——
+而注释里写着「和本机 gateway 用同一套策略」。现在 `cloudSwitchableOn(code, policy)` 委托给
+`switchableOn`，与 gateway 路径同源；取不到策略时退回原来的四个码。
+
+### 六、续期会把 60 天的租约越续越短
+
+`savedAt` 是**租约的起点**。两条续期路径都把它写成「现在」，于是租期从 60 天算成 30 天、再
+续成 15 天、7.5 天……最后被 7200 秒的兜底接住，退化成每小时刷新一次。现在只有
+`expiresAt` 真的往后推时才移动起点，其余情况沿用原值（`shouldRefresh` 因此重新拿到真实租期）。
+
+### 七、记账挡在终止信号前面，失败的一轮则一分不记
+
+`await this.recordUsage(usage)` 排在 `yield { type: 'usage' }` 之前，而 `recordUsage` 会去抢状态
+文件锁（上限 5 秒）。实测持锁时 `usage` 和 `finish` 在同一毫秒到达，正常时 p90 是 16 ms。现在
+先发 `usage` 再异步落账；上游已经计费、本地却记成 0 的那条失败路径也一并补上。
+
+### 八、其他六处
+
+- `hasImage` 用「content 是数组」当判据——system 提示折叠、或一条消息里有多个文本块，都会被
+  当成「这轮有图」，模型的 `vision: false` 时纯文字请求被拒。改用 `toCloudContent` 自己算出的
+  布尔值。
+- `cached > prompt` 时 `Math.max(0, prompt - cached)` 把输入压成 0，预算少记。先把 cached 夹紧。
+- 两处「减半重试」的 `await fetch` 在 `try` 之外，网络错误会变成裸 `TypeError` 而不是可重试的
+  传输错误；也补了 180 秒请求超时与 60 秒空闲超时（云端路径此前完全没有超时）。
+- `providerRetryPolicy()` 返回 `undefined`，四个可重试错误码进不了 DSH 的重试门；会话 753 步里
+  重试事件 **0 条**。现在返回一份显式策略。
+- `config.stateDir` 过去只有一半模块尊重（凭据、池策略、活动、模型目录都还写默认目录）。现在
+  六个身份文件统一跟随；显式传入的 `home` 仍然优先（测试与「看另一个 profile」都靠它）。
+- 安装期没有任何平台/版本闸：`bundle.platforms` 缺失、`engines.dsh` 缺失，mac/Linux 上装得上、
+  选得了模型、发第一条消息才炸。现在 `platforms: ['win32']` + `engines.dsh: '>=0.2.2-rc.5'`；
+  诊断页新增 `cloud.addon` 一项——**出票组件找不到时，健康检查不会再全绿**。
+- 出票组件的候选根目录里 `%ProgramFiles%` 与盘符循环的 `C:` 会撞车，同一个目录被扫两遍；去重后
+  51 个根变 50 个。
+
+### 数值
+
+- 版本 `1.19.0` → **`1.20.0`**
+- 测试 1736 → **1762**（1761 pass / 1 skip），测试文件 77 → **78**（新增 `tests/cloud-images.test.mjs` 25 条）
+- 运行时模块 53 → **54**（`cloud-images`）
+- 导出面 `52 模块 × 372` → **`53 模块 × 381`**
+- 两处通过数下限 1735 → **1761**，文件下限 77 → **78**
+- 体检项：云端模式 8 → **9**（新增 `cloud.addon`）
 
 ## v1.19.0：模型行不再复读账号尾号，装在哪都能找到出票组件
 
@@ -890,7 +987,7 @@ DSH 又把 `QUOTA` 的文案整句换成「当前请求的额度已用尽」—�
 
 防假绿闸（v0.7.1 起，v0.8.0/v0.9.x/v1.0/v1.1/v1.2/v1.3/v1.5/v1.6/v1.7/v1.8/v1.9/v1.10 抬下限）：`verify:map`（批准集合锚定在 `scripts/approved-modules.mjs` 代码里）、
 `verify:coverage`（每个批准模块必须有直测或声明的可达间接测试）、`verify:surface`
-（52 模块 × 369 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1735、
+（52 模块 × 369 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1761、
 测试文件数 ≥76——删测试只会让套件变小而不会变红，下限才是让它变红的东西；测试文件另有一份
 逐字节摘要锚在 `scripts/approved-tests.mjs`）、**`verify:env`**（三层：环境名白名单 + `process` 成员白名单 + 11 种禁用标识符；
 `src/*.ts` 的 AST 形状检查——环境名必须在读取点写字面量，禁计算键/枚举/运行时拼装；

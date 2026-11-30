@@ -40,6 +40,7 @@ import { cloudOnly } from './cloud-config.js'
 import { cloudFacts, cloudVerdicts, type CloudFacts } from './cloud-checks.js'
 import { describeCandidates, policyPath, readPolicy } from './pool.js'
 import { canWrite, newestSnapshotAt } from './fs-probe.js'
+import { findBeaconAddon } from './cloud-credentials.js'
 import type { MarvisConfig } from './config.js'
 
 /** Compile-time view of the shared request context; runtime logic is untouched. */
@@ -399,6 +400,16 @@ export async function diagnosticsPayload(o: ConsoleContext) {
     cloud = cloudFacts({ home: o.home, env: o.env, now })
   } catch {
     cloud = null
+  }
+  if (cloud !== null) {
+    // Passive scan of a memoised candidate list: no addon is loaded here. A miss is reported as
+    // a failed check instead of letting the tab stay green until the first message dies.
+    try {
+      const addon = findBeaconAddon(undefined, o.env)
+      cloud.addon = { found: addon !== null, version: addon?.version ?? null }
+    } catch {
+      cloud.addon = null
+    }
   }
 
   const checks = buildChecks(o, report, {

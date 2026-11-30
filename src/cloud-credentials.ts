@@ -366,7 +366,9 @@ export function defaultAddonRoots(env: Record<string, string | undefined> = proc
     roots.push(join(local, 'Programs', 'Tencent', 'Marvis', 'Application'))
     roots.push(join(local, 'Tencent', 'Marvis', 'Application'))
   }
-  return roots
+  // `%ProgramFiles%` is usually `C:\Program Files`, so the drive loop repeats that one; a scan
+  // should not walk the same directory twice.
+  return [...new Set(roots)]
 }
 
 /** Numeric component-wise descending compare so `1.60.3200.327` sorts above `1.60.2100.152`. */

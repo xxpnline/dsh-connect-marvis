@@ -54,6 +54,9 @@ export interface CloudMessage {
   content: string | CloudContentPart[] | null
   tool_calls?: CloudToolCall[]
   tool_call_id?: string
+  /** OpenAI's `is_error` on a tool turn. DSH distinguishes a failed tool result; the field is
+   *  forwarded so the model can tell a crash from an empty answer (v1.20 audit, 64 turns). */
+  is_error?: boolean
 }
 
 export interface CloudContentPart {
@@ -220,6 +223,25 @@ export class CloudClient {
     return { headers: buildHeaders(credentials, ticket), ticket }
   }
 
+  /**
+   * Translate a rejected `fetch` into the error taxonomy.
+   *
+   * `AbortSignal.timeout()` rejects with a DOMException named `TimeoutError` whose signal also
+   * reports `aborted === true`, so the plain abort branch used to label a timeout as ABORTED —
+   * a code DSH treats as "the user cancelled" and never retries. The idle watchdog below relies
+   * on this distinction to surface a stalled stream as TIMEOUT.
+   */
+  #transportError(err: unknown, signal?: AbortSignal): MarvisError {
+    const name = err && typeof err === 'object' && 'name' in err ? String((err as { name?: unknown }).name) : ''
+    if (name === 'TimeoutError') {
+      return new MarvisError(CODES.TIMEOUT, { detail: 'request timed out', cause: err, retryable: true })
+    }
+    if (signal?.aborted) return new MarvisError(CODES.ABORTED)
+    const reason = err instanceof Error ? err.message : String(err)
+    // The endpoint occasionally drops the socket (10054); one retry is handled upstream.
+    return new MarvisError(CODES.TRANSPORT, { detail: reason, cause: err, retryable: true })
+  }
+
   /** POST the chat request. Returns the raw Response so callers choose json vs stream. */
   async post(request: ChatRequest, headers: Record<string, string>): Promise<Response> {
     const body: Record<string, unknown> = {
@@ -249,10 +271,7 @@ export class CloudClient {
         ...(request.signal ? { signal: request.signal } : {}),
       })
     } catch (err) {
-      if (request.signal?.aborted) throw new MarvisError(CODES.ABORTED)
-      const reason = err instanceof Error ? err.message : String(err)
-      // The endpoint occasionally drops the socket (10054); one retry is handled upstream.
-      throw new MarvisError(CODES.TRANSPORT, { detail: reason, cause: err, retryable: true })
+      throw this.#transportError(err, request.signal)
     }
 
     if (!response.ok) {
@@ -269,12 +288,19 @@ export class CloudClient {
       // than failing a session the host cannot change (CLOUD-FACTS §18).
       const folded = Number(parsed?.code ?? 0) === 4100406 ? foldSystemIntoUser(body) : null
       if (folded && !request.signal?.aborted) {
-        const retried = await this.#fetch(`${this.#baseUrl}${CLOUD_CHAT_PATH}`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(folded),
-          ...(request.signal ? { signal: request.signal } : {}),
-        })
+        let retried: Response
+        try {
+          retried = await this.#fetch(`${this.#baseUrl}${CLOUD_CHAT_PATH}`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(folded),
+            ...(request.signal ? { signal: request.signal } : {}),
+          })
+        } catch (err) {
+          // The retry used to sit outside the guarded block, so a refused socket escaped as a
+          // bare TypeError and reached the caller as MARVIS_INTERNAL instead of TRANSPORT.
+          throw this.#transportError(err, request.signal)
+        }
         if (retried.ok) return retried
         let retriedBody: CloudErrorBody | null = null
         try {
@@ -294,12 +320,17 @@ export class CloudClient {
       const current = Number(body.max_completion_tokens)
       if (tooLong && !request.signal?.aborted && Number.isFinite(current) && current > CLOUD_MIN_OUTPUT_TOKENS) {
         const halved = Math.max(CLOUD_MIN_OUTPUT_TOKENS, Math.floor(current / 2))
-        const retried = await this.#fetch(`${this.#baseUrl}${CLOUD_CHAT_PATH}`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ ...body, max_completion_tokens: halved }),
-          ...(request.signal ? { signal: request.signal } : {}),
-        })
+        let retried: Response
+        try {
+          retried = await this.#fetch(`${this.#baseUrl}${CLOUD_CHAT_PATH}`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ ...body, max_completion_tokens: halved }),
+            ...(request.signal ? { signal: request.signal } : {}),
+          })
+        } catch (err) {
+          throw this.#transportError(err, request.signal)
+        }
         if (retried.ok) return retried
         let retriedBody: CloudErrorBody | null = null
         try {
@@ -344,7 +375,12 @@ export interface RawUsage {
 export function toCloudUsage(usage: RawUsage | null | undefined): DshTokenUsage | undefined {
   if (!usage || typeof usage !== 'object') return undefined
   const prompt = Number(usage.prompt_tokens ?? 0)
-  const cached = Number(usage.prompt_tokens_details?.cached_tokens ?? usage.prompt_tokens_details?.cache_read_tokens ?? 0)
+  const rawCached = Number(usage.prompt_tokens_details?.cached_tokens ?? usage.prompt_tokens_details?.cache_read_tokens ?? 0)
+  // v1.20: the endpoint has been seen reporting more cached tokens than prompt tokens. The old
+  // `Math.max(0, prompt - cached)` then hid the inconsistency by reporting an input count of 0 —
+  // which UNDER-counts the budget (input is the billable half) while inflating nothing else.
+  // Clamp the cache instead, so `input + cached === prompt` always holds.
+  const cached = Number.isFinite(rawCached) && Number.isFinite(prompt) ? Math.min(Math.max(0, rawCached), Math.max(0, prompt)) : 0
   const output = Number(usage.completion_tokens ?? 0)
   const reasoning = Number(usage.completion_tokens_details?.reasoning_tokens ?? 0)
   const input = Math.max(0, prompt - cached)
@@ -383,6 +419,16 @@ interface SseFrame {
     finish_reason?: string | null
   }>
   usage?: RawUsage
+  /**
+   * v1.20: the endpoint can return HTTP 200 and then report a failure *inside* the stream —
+   * quota exhausted mid-answer, rate limit, upstream RPC error. Those frames used to be decoded
+   * as "no delta", so the stream ended normally and a truncated answer was reported as a
+   * successful `stop`. Routing them through the error taxonomy lets the caller rotate or fail
+   * honestly.
+   */
+  error?: { code?: number | string; msg?: string; message?: string }
+  code?: number | string
+  msg?: string
 }
 
 /**
@@ -410,6 +456,14 @@ export function parseSseLine(line: string): SseDelta | null {
     return null
   }
 
+  // A frame that carries a failure is thrown, not decoded: the stream is over even though the
+  // socket still looks healthy (see SseFrame.error).
+  const failure = frame.error ?? (frame.code !== undefined && !frame.choices ? { code: frame.code, msg: frame.msg } : undefined)
+  if (failure !== undefined) {
+    const body = { code: failure.code, msg: failure.msg ?? failure.message }
+    if (Number(body.code ?? 0) !== 0) throw classifyCloudError(200, body)
+  }
+
   const delta: SseDelta = {}
   const choice = frame.choices?.[0]
   const inner = choice?.delta
@@ -434,8 +488,15 @@ export function parseSseLine(line: string): SseDelta | null {
   return delta
 }
 
-/** Read an SSE response body frame by frame, honouring `signal`. */
-export async function* readSse(response: Response, signal?: AbortSignal): AsyncGenerator<SseDelta> {
+/**
+ * Read an SSE response body frame by frame, honouring `signal` and an optional idle ceiling.
+ *
+ * v1.20: the cloud route had no timeout at all. A stalled socket held the turn open until the
+ * user killed DSH. `idleMs` bounds the gap between frames — an answer that is long but still
+ * arriving is never cut off, while a dead connection is reported as TIMEOUT (retryable) instead
+ * of hanging.
+ */
+export async function* readSse(response: Response, signal?: AbortSignal, idleMs = 0): AsyncGenerator<SseDelta> {
   const body = response.body
   if (!body) return
   const reader = body.getReader()
@@ -444,7 +505,37 @@ export async function* readSse(response: Response, signal?: AbortSignal): AsyncG
   try {
     for (;;) {
       if (signal?.aborted) return
-      const { value, done } = await reader.read()
+      let value: Uint8Array | undefined
+      let done = false
+      if (idleMs > 0) {
+        const read = reader.read()
+        // The losing promise keeps its rejection handled: `read` may still settle after the
+        // timer fires, and an unhandled rejection would take the process down.
+        read.catch(() => {})
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const idle = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new MarvisError(CODES.TIMEOUT, { detail: 'idle timeout', retryable: true })), idleMs)
+          timer.unref?.()
+        })
+        try {
+          const next = await Promise.race([read, idle])
+          value = next.value
+          done = next.done
+        } catch (err) {
+          try {
+            await reader.cancel()
+          } catch {
+            /* already closed */
+          }
+          throw err
+        } finally {
+          if (timer !== undefined) clearTimeout(timer)
+        }
+      } else {
+        const next = await reader.read()
+        value = next.value
+        done = next.done
+      }
       if (done) break
       buffer += decoder.decode(value, { stream: true })
       for (;;) {
