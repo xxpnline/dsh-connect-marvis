@@ -1149,3 +1149,71 @@ workbuddy 的 `lib/index.js` 里有一段同样结论的中文注释，这次是
 2. 关掉面板等 20 分钟再看云端账号页的到期时间：没有点过任何按钮，`expiresAt` 也应该前移了。
 3. 用一个积分耗尽的号发一句话：对话不应报错，活动记录里应出现 `switch` 行，
    被换下的号在云端页显示「暂停 30 分钟」。
+
+## §28 v1.16.2：左栏那个「没有图标」，其实是画了宿主的兜底图标
+
+v1.14 给 `package.json` 补了 `icon`（§24），插件**列表**里那行立刻有了蓝色方块 M。但**设置左栏**那行
+一直还是圆圈打勾——用户连着两次问「怎么还是没有图标」。两者走的是两条完全不同的通路：
+
+| 位置 | 谁画的 | 数据来源 |
+| --- | --- | --- |
+| 插件列表行、插件详情卡 | Host 的 `iconOf()` → `<img src="data:…">` | `package.json` 的 `icon` 字段 |
+| **设置左栏每一行** | 插件自己注册 `settings.section.icon` 槽位 | 我们写的 `SectionIcon` 组件 |
+
+所以 §24 补清单只会点亮列表，对左栏一点作用都没有。
+
+### 为什么画了还像没画
+
+原来 `src/client/capsule.tsx` 的 `SectionIcon` 是：
+
+```tsx
+svg viewBox="0 0 16 16" width=16 height=16
+  circle cx=8 cy=8 r=6  fill=none stroke=currentColor strokeWidth=1.5
+  path   d="M5 8.5l2 2 4-5"  fill=none stroke=currentColor strokeWidth=1.5
+```
+
+也就是说：**一条 16 单位描边圆圈加一个勾，颜色跟随文字**。而宿主自己的兜底图标
+（`dsh-client-ui-settings-general` 的 `navIcon(id)`，未命中
+`account/models/agent-presets/plugins/archived-sessions` 时返回 `IconSettingsOutlineMedium`）
+恰好也是同一种线条单色风格。于是这行在视觉上和"没配图标"无法区分。
+邻居 Trae / Qoder / WorkBuddy 都是**彩色实心方块**，对比之下更明显。
+
+### 宿主对这个槽位的契约
+
+```js
+renderSlot('settings.section.icon', { size: 16, active: row.id === active }, { only: row.id, fallback: navIcon(row.id) })
+```
+
+槽位声明是 `{ kind: 'list', scope: 'root', inline: true }`；`only: row.id` 意味着**每个设置行只会拿到自己 id 的那一个**。
+组件收到 `{ size, active }` 两个 prop。Trae 的写法可以直接照抄形状：
+
+```js
+const edge = typeof props.size === 'number' && props.size > 0 ? props.size : 16
+style: { opacity: props.active === false ? 0.75 : 1 }
+```
+
+### 现在的画法
+
+用包内品牌图标（`icons/dsh-connect-marvis.svg`）的同一套形状，只是搬进组件：
+
+- `viewBox="0 0 128 128"`，`width/height` 取 `size`（默认 16），`flexShrink: 0`。
+- `linearGradient id="dcm-marvis-tile"`，`#1D4ED8 → #0EA5E9`，对角。
+- `rect width=128 height=128 rx=30 fill="url(#dcm-marvis-tile)"`。
+- `path d="M38 94V56c0-8 10-12 16-5l10 10 10-10c6-7 16-3 16 5v38"`，`stroke="#FFFFFF"` `strokeWidth="14"`、
+  圆头圆角。
+- `active === false` → `opacity: 0.75`（变暗而不是消失）。
+
+### 两个坑
+
+1. **渐变 id 必须带前缀。** §24 里清单图标用的是 `marvis-tile`，那是**另一张独立的 SVG 文件**，不会撞；
+   但左栏组件是**内联进页面**的，同一个 id 在一个文档里出现两次时，`url(#marvis-tile)` 会解析到
+   先出现的那个元素——两个设置面板、或开发期旧节点尚未摘除时就会发生。所以这里用 `dcm-marvis-tile`。
+2. **不能回到 `currentColor`。** C64 直接断言渲染树里没有 `currentColor`：这正是"看起来像没图标"
+   的形态，是这一版要修掉的东西，必须让它以后改不回去。
+
+### 验收
+
+- 设置左栏「Marvis」那行：**蓝色渐变圆角方块 + 白色 M**，和 Trae / Qoder / WorkBuddy 同列可辨。
+- 缩到 16px 仍能看出是 M，不是一团糊；暗色主题下白 M 清楚。
+- 点进 Marvis 页面，左栏这行变成高亮态，图标**不变暗也不消失**（`active: true → opacity 1`）。
+- C64 绿；`node --test tests/client.test.mjs` 60/60。
