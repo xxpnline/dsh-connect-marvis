@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Cloud-path credentials: read the Marvis login straight off disk, with no client running.
  *
  * Marvis (Electron) stores its session cookies in a plain Chromium SQLite DB. On this

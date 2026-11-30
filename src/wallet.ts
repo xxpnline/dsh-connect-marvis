@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Credit balance (`token.wallet`) and the pre-flight quota guard.
  *
  * Marvis returns all numbers as strings, and the ack payload is nested one level deeper

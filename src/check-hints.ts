@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * What the operator can do about a health check.
  *
  * The detail sentence in `buildChecks()` says what was observed; this table says what to try.

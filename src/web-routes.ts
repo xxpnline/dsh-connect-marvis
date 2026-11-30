@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * `/marvis` HTTP routes for the settings console: 6 read routes, 4 POST actions, one
  * static self-description route and one JSON-404 catch-all for the rest of the namespace.
  *

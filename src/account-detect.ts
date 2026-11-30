@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Which pool account belongs to the Marvis instance already signed in on this machine?
  *
  * The gateway token is discoverable (cache / CDP / env) but the *identity* (nickname, openid)

@@ -44,7 +44,7 @@ function seed(box) {
   upsertAccount(
     {
       openid: 'openid-aaaa',
-      label: 'NORMAN',
+      label: '示例用户',
       loginType: 'WX',
       accessToken: 'mv_secret_token',
       refreshToken: 'rt_secret',
@@ -64,7 +64,7 @@ test('K-WRC01 the list payload is masked and names the active account', () => {
     assert.equal(payload.ok, true)
     assert.equal(payload.count, 1)
     assert.equal(payload.active, 'openid-aaaa')
-    assert.equal(payload.accounts[0].label, 'NORMAN')
+    assert.equal(payload.accounts[0].label, '示例用户')
     assert.ok(!JSON.stringify(payload).includes('mv_secret_token'))
   } finally {
     box.dispose()
@@ -142,7 +142,7 @@ function seedAged(box, expiresAt, savedAt) {
   upsertAccount(
     {
       openid: 'openid-aaaa',
-      label: 'NORMAN',
+      label: '示例用户',
       loginType: 'WX',
       accessToken: 'mv_secret_token',
       refreshToken: 'rt_secret',

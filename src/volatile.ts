@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * The Cordis "volatile config" protocol, implemented without importing cosmokit.
  *
  * Why this exists at all: DSH's settings service only publishes a namespace for a plugin entry

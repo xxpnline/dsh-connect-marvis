@@ -13,7 +13,7 @@ W3-APPROVED
   - `git status --porcelain` → **空**（工作区/暂存区均 clean）。
   - `git log -1 --format=%H` → `837db0cc9e2ded18f8ace0bf17282a57a652ae54`（与指定产品 HEAD 完全一致）。
   - `git log -1 --format='%s | %ci'` → `feat(w3): TS3 credentials/usage modules (tokens/wallet/usage/accounts) | 2026-11-24 00:02:00 +0800`。
-  - 残留扫描：仓库内确有 1 个 `*.orig`：`audit/artifacts/review-p2/plugin-mut/lib/accounts.js.orig`，但它 **TRACKED（git 已跟踪）**，最后一次修改为 `e69ec9d33e94363f606d70be2b31b42dac76a997 2026-11-23 20:18:19 +0800 release: v0.5.1 automatic account switching, archived`——即 W3 之前既有的审计固定装置，非本次集成引入，且工作区 clean。判据要求的“无 .bak/.orig/.tmp 残留”针对未跟踪残留，本项满足；该既有文件作为**非阻断观察**记录于文末。
+  - 残留扫描：仓库内确有 1 个 `*.orig`：`evidence/artifacts/review-p2/plugin-mut/lib/accounts.js.orig`，但它 **TRACKED（git 已跟踪）**，最后一次修改为 `e69ec9d33e94363f606d70be2b31b42dac76a997 2026-11-23 20:18:19 +0800 release: v0.5.1 automatic account switching, archived`——即 W3 之前既有的审计固定装置，非本次集成引入，且工作区 clean。判据要求的“无 .bak/.orig/.tmp 残留”针对未跟踪残留，本项满足；该既有文件作为**非阻断观察**记录于文末。
 - 证据：`git status` / `git log` 实时输出；MAP 初始基线 `sha256sum docs/MIGRATION-MAP.json` = `efe786ff434332b28fa38ca4dc12f06cf6d16374b46b71bc2b95974ac4873ee0`。
 - 结果：**PASS**。
 
@@ -145,7 +145,7 @@ W3-APPROVED
 | 11 | 运行时等价对拍 | PASS | `A/w3-review-parity.mjs` + `.out`（29/29） |
 
 ## 非阻断观察
-1. 判据 1：`audit/artifacts/review-p2/plugin-mut/lib/accounts.js.orig` 为仓库既有 TRACKED 审计装置（最后修改于 W3 之前 e69ec9d），非本次引入、工作区 clean，不影响验收。
+1. 判据 1：`evidence/artifacts/review-p2/plugin-mut/lib/accounts.js.orig` 为仓库既有 TRACKED 审计装置（最后修改于 W3 之前 e69ec9d），非本次引入、工作区 clean，不影响验收。
 2. 判据 6：外部负向对照采用“改 MAP status”路径，checker 报 `STATUS_MISMATCH tokens`（先于 target 校验触发）而非字面 `TARGET_STALE`；`TARGET_STALE` 对应 `--self-test` 的 manifest-target 路径。两种注入均成功触发非零退出，负向对照目的达成。
 3. 判据 11：为让原版模块与 transpile 版获得相同外部行为，对拍脚本通过显式参数/受控 stub 注入依赖（discover/identityProbe/gatewayFactory）；这是测试夹具技术，不涉及产品代码。对拍过程曾出现 1ms 的 `cachedAt` 时序差，属时钟采样差异，脚本对时间戳字段做归一化后两版完全等价（非行为分歧）。
 

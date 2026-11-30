@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Minimal Marvis gateway WebSocket client.
  *
  * One socket per request (measured: a fresh socket costs ~2 ms locally, and per-request

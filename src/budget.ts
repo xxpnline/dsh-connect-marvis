@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Local daily token budget gate (P1 slice of PLAN §2.9).
  *
  * P1 only needs the *read* side: the adapter must refuse a turn before contacting

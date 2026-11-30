@@ -63,7 +63,7 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'capabilities.test.mjs', sha256: '3be5e18cb3d13c027f3d3841c2e69fc8e0552428ac44bbb7b6f929399c093678' },
   { name: 'check-hints.test.mjs', sha256: '70520aa44150f044b35ece16991c90a5e42047e076fbcbfcad786a88d281fe10' },
   { name: 'client.test.mjs', sha256: '7280bcc201635661a80780c83bf656d5a00b319db926476e1044972a55e527bf' },
-  { name: 'cloud-accounts.test.mjs', sha256: '4bc63b84b34751da6d26b7b133b529a8f36d3cbbe79db6313fa5825de87cb29e' },
+  { name: 'cloud-accounts.test.mjs', sha256: '662b22619355bdc603e8abdf419e83994207848907ed523ab5cfb8515f6d15a8' },
   { name: 'cloud-adapter.test.mjs', sha256: 'a0ef77fb1475ac1db64708f3d8bfb4df5b0f7de1f48e94af1fb22d6f08acc691' },
   { name: 'cloud-beacon.test.mjs', sha256: '96054d89cd696ef7daf8a2903fd92acdf4c546a9e0ecc0f8e74c329d193ab58b' },
   { name: 'cloud-checks.test.mjs', sha256: 'afdd90809c6409ad78667f9b518a331b83f358a44bece243ee7c1727c47907ff' },
@@ -127,7 +127,7 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'v2-routes-validation.test.mjs', sha256: '4a0b1477244b309925221e25d62516d3ab95e319b09a465f0475d59f97a666a0' },
   { name: 'volatile.test.mjs', sha256: 'f69c8c58e086a147f415e30c490563899eb5c09d34fae9f1572f36b7fe9106d8' },
   { name: 'wallet.test.mjs', sha256: '6e8778e8768a1d511c57224a1bc16564876c0cd137a247d26294f59bce7dc8d0' },
-  { name: 'web-routes-cloud.test.mjs', sha256: 'a6f8a5702f0831ef4d0499ee78f3d8d0e78ee3590a340a202fb1c8b9a54e01c4' },
+  { name: 'web-routes-cloud.test.mjs', sha256: 'ad422322ca8501a1a5516f40c66480ad5cea46d7b2f20db90ea3ad8d5ae5ccee' },
   { name: 'web-routes.test.mjs', sha256: 'c366e66f10abaa76123e0a5e86a1dd022655c55fa62d0c69cbe225f6bb8ff1f3' },
 ])
 // --- END GENERATED ROWS -----------------------------------------------------

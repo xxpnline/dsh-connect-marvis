@@ -1,3 +1,8 @@
+/**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
 /** Locale singleton + COPY surface from lib/client.js:340-380 and :1932-1937. */
 import { COPY_ZH } from './copy-zh.js'
 import { COPY_EN } from './copy-en.js'

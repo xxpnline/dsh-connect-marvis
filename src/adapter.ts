@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * DSH `LlmAdapter` implementation for the local Marvis gateway.
  *
  * Running DSH (0.2.2-rc.5) dispatches every turn through

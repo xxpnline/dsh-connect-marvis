@@ -30,7 +30,7 @@ v2-develop
 ```
 环境：node v26.3.0 / pnpm 10.34.9。
 
-说明：审核中途出现未跟踪文件 `?? src/adapter.ts`，经 lead 确认（m00154）为 W5 WIP，非 W4 产物，按 lead 指示将"干净"判据限定为 W4 文件无未提交改动；W4 范围 status 实测为空，不据此打回。全仓仅有一处 `.orig`：`audit/artifacts/review-p2/plugin-mut/lib/accounts.js.orig`，系 e69ec9d 提交中的受跟踪夹具，非 W4 残留。
+说明：审核中途出现未跟踪文件 `?? src/adapter.ts`，经 lead 确认（m00154）为 W5 WIP，非 W4 产物，按 lead 指示将"干净"判据限定为 W4 文件无未提交改动；W4 范围 status 实测为空，不据此打回。全仓仅有一处 `.orig`：`evidence/artifacts/review-p2/plugin-mut/lib/accounts.js.orig`，系 e69ec9d 提交中的受跟踪夹具，非 W4 残留。
 
 证据路径：无单独文件（终端真实输出）。
 
@@ -250,7 +250,7 @@ W4 报告（`docs/W4-REPORT.md`）数字核对：报告所列 5 文件行数（4
 ## 非阻断观察（不构成打回）
 
 1. 未跟踪文件 `?? src/adapter.ts`：lead 确认为 W5 WIP（m00154），非 W4 产物，已按指示在"干净"判据中排出范围。
-2. 全仓唯一 `.orig` 为 `audit/artifacts/review-p2/plugin-mut/lib/accounts.js.orig`，系 e69ec9d 受跟踪夹具，非 W4 残留。
+2. 全仓唯一 `.orig` 为 `evidence/artifacts/review-p2/plugin-mut/lib/accounts.js.orig`，系 e69ec9d 受跟踪夹具，非 W4 残留。
 3. `--self-test` 负向对照会临时写入并还原 `.v2-test/manifest.json`；还原后工作区 clean，无残留。
 4. cost=input+cached+output（usage.js）与 stream-map 内部减法属两套语义，本人未混用；Windows modeBestEffort 按 AMENDMENT-1（未虚构 mode=666）。
 

@@ -52,11 +52,11 @@ tree-hygiene(publish set) / docs-reference-coverage / test-file-count=52 / entry
 
 ## 5. 安全与泄漏（A 类 + 负控）
 - 泄漏扫描（Marvis CDP 9222 本次不可用，用离线 sentinel 走指纹路径）：
-  `node audit/spikes/leak-scan.mjs "$S" lib docs locale cordis.patch.yml README.md package.json`（其中 `S` 由 shell 拼接得到：`S="__OFFLINE_""SENTINEL__"`，**刻意拆写**以避免 sentinel 字面量出现在被扫描文件里造成扫描器自指假阳性）。
+  `node evidence/spikes/leak-scan.mjs "$S" lib docs locale cordis.patch.yml README.md package.json`（其中 `S` 由 shell 拼接得到：`S="__OFFLINE_""SENTINEL__"`，**刻意拆写**以避免 sentinel 字面量出现在被扫描文件里造成扫描器自指假阳性）。
   → FILES_SCANNED=69 / REVOKED_FINGERPRINTS=2 / TOKEN_VALUE_HITS=0 / IDENTITY_VALUES=0 / LEAK_SCAN_CLEAN=1 / exit 0
   （V2-REWORK 2 修复轮复验，证据 `$A/v4-g3/g5-evidence.txt`；含三份新文档一并纳入扫描根）。
   > 证据口径说明：C 在 V2-REVIEW R2 中指出，若把 sentinel 以完整字面量逐字写进本报告，则扫描器扫到的是报告自身（自指假阳性），与产品源码无关。故此处改为拼接写法；复验时以「产品树口径 + 负向对照」为准。
-  > 修复后复跑：原样命令在 HEAD 含 C 的 `docs/V2-REVIEW.md`（该文件为复述 REWORK 判据而逐字引用了原命令）时，唯一 offender 变为该审核报告本身；`docs/TEST-REPORT-V2.md` 已不再命中。剔除两份评审报告后的产品树扫描 `node audit/spikes/leak-scan.mjs "$S" lib locale cordis.patch.yml README.md package.json` → FILES_SCANNED=66 / TOKEN_VALUE_HITS=0 / LEAK_SCAN_CLEAN=1 / exit 0。
+  > 修复后复跑：原样命令在 HEAD 含 C 的 `docs/V2-REVIEW.md`（该文件为复述 REWORK 判据而逐字引用了原命令）时，唯一 offender 变为该审核报告本身；`docs/TEST-REPORT-V2.md` 已不再命中。剔除两份评审报告后的产品树扫描 `node evidence/spikes/leak-scan.mjs "$S" lib locale cordis.patch.yml README.md package.json` → FILES_SCANNED=66 / TOKEN_VALUE_HITS=0 / LEAK_SCAN_CLEAN=1 / exit 0。
   > 负向对照（C 的 UUID `c0ffee00-…` 指纹 `041f1cb8…`，注入目录一并纳入扫描根）→ REVOKED_FINGERPRINTS=3 / TOKEN_VALUE_HITS=1 / TOKEN_OFFENDER=revoked-token-fingerprint / LEAK_SCAN_CLEAN=0 / exit 1，证明扫描器有牙。
 - 负向对照：注入 UUID 形状串并以其 sha256 作 `LEAK_SCAN_EXTRA_SHA256` → TOKEN_VALUE_HITS=1 /
   TOKEN_OFFENDER=revoked-token-fingerprint / LEAK_SCAN_CLEAN=0 / exit 1（证明扫描器非摆设）。

@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * The activity list (v1.7.0, filtering + paging in v1.9.0).
  *
  * Pulled out of `accounts-parts.tsx` because it is a different concern: that file renders the

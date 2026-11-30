@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Handler bodies for the account-pool and view-preference actions (v1.7.0).
  *
  * `web-routes-actions.ts` keeps the HTTP concerns — loopback gate, method gate, body cap,

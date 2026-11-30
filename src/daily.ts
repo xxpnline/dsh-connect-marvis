@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Daily snapshot (`<stateDir>/daily/<YYYY-MM-DD>.json`), PLAN §2.2/§2.9.
  *
  * Idempotent by design: the first `marvis daily` of a date creates the file; every later

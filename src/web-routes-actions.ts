@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Mutating `/marvis` actions for the settings console.
  *
  * This module is the HTTP shell: who may call (loopback), with which verb (POST), with what

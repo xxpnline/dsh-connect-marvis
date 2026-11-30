@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * uskey ticket minting via the client's own `beacon_napi.node`.
  *
  * The cloud chat endpoint rejects any request whose `Ual-Access-MarvisExt` header lacks a

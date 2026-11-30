@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Chrome DevTools Protocol client for the Marvis desktop app.
  *
  * We only ever READ `window.marvis.getServicePorts()` from Marvis' own page — no page

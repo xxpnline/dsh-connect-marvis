@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Plugin configuration: defaults, coercion and a schemastery-compatible `Config`.
  *
  * Zero-dependency by design (GATE0 D3): cordis only requires `Config` to be callable —

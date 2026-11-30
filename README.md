@@ -162,7 +162,7 @@ node lib/bin.js version
   日志/JSON 一律 8 位前缀掩码（形如 `fb18396d****(36)`），截图与文档同规则。
 - `marvis-cloud` 的凭据直读客户端 Cookies；**当客户端持有数据库锁、直读被拒时会复制一份到临时目录、
   读完立即删除（best-effort），全程不打印**；测试夹具使用同形状
-  假值，泄漏扫描（`audit/spikes/leak-scan.mjs`）在 `lib/ docs/ src/` 上 `TOKEN_VALUE_HITS=0`，
+  假值，泄漏扫描（`evidence/spikes/leak-scan.mjs`）在 `lib/ docs/ src/` 上 `TOKEN_VALUE_HITS=0`，
   注入指纹的负向对照会报红并 exit 1。
 - 鉴权失败判据：HTTP 401、WS 建连失败、ack 超时（≥10s）。关闭码只作兜底：1005（服务端
   无状态拒绝握手）归 `MARVIS_AUTH`，其余关闭码（含正常收尾的 1006）归 `MARVIS_TRANSPORT`；
@@ -175,6 +175,7 @@ node lib/bin.js version
 
 - [能力对照清单 v0.7（含「Marvis 不开也能用」）](docs/CAPABILITIES-v0.7.md)
 - [安装与升级](docs/INSTALL.md)
+- [分享给别人（一页说明）](docs/SHARE.md)
 - [使用与排错](docs/USAGE.md)
 - [配置项](docs/CONFIG.md)
 - [架构与帧映射](docs/ARCHITECTURE.md)
@@ -195,11 +196,15 @@ node lib/bin.js version
 - [测试报告 v0.2（真实/仿真分界）](docs/TEST-REPORT-v0.2.md)
 - [验收结论 v0.2（七维自评）](docs/VERDICT-v0.2.md)
 - [与 workbuddy 的 v0.2 能力对照](docs/DIFF-vs-workbuddy-v0.2.md)
-- [与 PLAN / GATE0 的偏差](docs/DIFF.md)（Gate 0 的证据链与逐轮返工记录见 `../.plan-review/artifacts/v2/GATE0-CLOUD.md`）
+- [与 PLAN / GATE0 的偏差](docs/DIFF.md)
+
+开发期的评审证据（`evidence/`：逐轮 gate 记录、攻击矩阵、真机截图）不随源码发布。
+它们记录的是当时的实测结果，引用了作者本机的路径与截图，属于工作记录而非产品的一部分；
+需要复核某一轮的具体断言时，看 `docs/TEST-REPORT*.md` 与各版本 README 小节里摘出来的数字。
 
 ## 状态
 
-当前版本 **`1.16.2`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1709 tests / 1708 pass / 0 fail / 1 skip**
+当前版本 **`1.16.3`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1709 tests / 1708 pass / 0 fail / 1 skip**
 （v0.7.1 首次落盘时为 1440/1439；随后修四个 Windows 文件锁缺陷与两处并发自伤新增 D122–D132 十一条、收紧 D130 与一批
 计时断言，两份通过数下限 1439→1441→1443→1447→1450→1452→1456→1461→1466→1467→1476→1481→1485（1456 是 R9 新增 B-CA09/B-CA10、T47 改写、密钥规则自测与两处临时文件权限测试后的值；1461 是 G5/G6 获得产品入口后的值；1466 是 R9e 补上 G5 成功路径与目录作用域三条测试后的值；1467 是 S25 把两个 HTTP 读取点钉到同一个 scope 后的值；1476 是修"字段存在但形状错误"五个测试并把三个把错误行为写成断言的旧测试改对之后的当前值；1481 是数组不算对象、快照日表损坏即拒绝之后的值；1485 是把锁的截止期从不跳变的单调时钟上量、并给"墙钟往前跳"和"墙钟冻结"各加一条测试之后的当前值。**注意：1444/1445/1448 只在早期草稿注释里出现过，1463 只是"新增了 R9-N2/R9-N3"的那个测试数，1470、1472、1483 是注释或工作区里写过而没有任何提交携带过的值，这些都从未作为常量提交**（`git log -S` 可查），历史数不追溯改写）；
 两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`PILOT_MODULES 3/3`、`SCANNED_NODE_FILES 52`）；
@@ -389,6 +394,69 @@ kind 列必须是定宽且无背景；外加一条通用规则：**任何设置�
 是一行无用的重复声明（它永远和 `.dcm-actions` 一起用，后者已经声明了 flex），顺手删掉。
 
 存储格式、写动作（18 个）、其余路由都没变。
+
+## v1.16.3：可以给别人了
+
+这一版没有改任何运行时代码。改的全是别人第一次拿到这个仓库时会看到的东西。
+
+### 源码版权头与许可证
+
+`src/` 下 78 个 `.ts`/`.tsx` 文件顶部都加了一段统一的头：
+
+```
+/**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+```
+
+`lib/` 是构建产物，不单独加——它由 `src/` 生成，头会跟着过去。仓库根新增 `LICENSE`（MIT，
+与 `package.json` 里一直写着的 `"license": "MIT"` 对齐；之前只有字段没有文件）。
+
+### 一份给外人的说明
+
+`docs/SHARE.md`：**不假设对方看过仓库任何文件**的一页纸。四条前提（DSH 0.2.2-rc.5+、Node 22.19+/24+、
+这台机器必须装过一次 Marvis 客户端、Chrome 或 Edge）、两种安装方式（图形界面填绝对路径 / 命令行，
+附「参数写反会假成功」的警告）、装完怎么确认、第一次扫码怎么用、它装好之后会自动做什么
+（续期、换号、以及「已经开始输出就绝不换号」）、九条 FAQ。可以直接把这一页转给要装的人。
+
+### 开发脚本不再指向某个人的电脑
+
+`scripts/` 里五个脚本把作者本机的路径写死成 `C:/Users/<本机用户名>/.dsh`。它们本来就都支持
+`DSH_HOME` / `$H` 覆盖，只是**默认值**写歪了——别人 clone 下来跑会指向一个不存在的目录：
+
+| 文件 | 现在 |
+| --- | --- |
+| `scripts/e2e.mjs:17` | `process.env.DSH_HOME \|\| path.join(homedir(), '.dsh')` |
+| `scripts/integration.mjs:33` | `process.env.DSH_HOME \|\| join(homedir(), '.dsh')` |
+| `scripts/sim-scenario.mjs:43` | `process.env.DSH_HOME \|\| join(homedir(), '.dsh')` |
+| `scripts/m5-gate.sh:8` | `H="${H:-$HOME/.dsh}"` |
+| `scripts/m6-verify.sh:50-51` | `sha256sum "$HOME/.dsh/..."` |
+
+`e2e.mjs` 只 import 了 `path` 的默认导出、没有 `join`，所以那一处写成 `path.join(...)`。
+三个 `.mjs` 都过了 `node --check`，两个 `.sh` 过了 `sh -n`。
+
+### 测试夹具里的真实昵称换成占位符
+
+`tests/cloud-accounts.test.mjs` 与 `tests/web-routes-cloud.test.mjs` 里有几条用例拿真实昵称做输入
+（其中一条还带着真实的 openid 尾号）。值换成了 `示例 用户` / `NORMAN`，**断言结构一字未动**——
+它们验证的是「URI 编码解码一次」「空白修剪」「不做二次解码」，跟具体是谁无关。
+
+### `audit/` 不再跟着源码走
+
+`audit/` 是 v0.2 到 v1.0 的开发期评审证据：1251 个文件、9.7 MB，含 39 张作者自己桌面的截图
+（账号昵称、积分余额、会话标题都在里面）。它是工作记录，不是产品，也不该随源码公开。
+目录已从仓库移除，`docs/` 里 21 处引用改成不指向具体文件的叙述；`README.md` 的文档索引下加了一段
+说明它去哪了。
+
+### 数值
+
+- `package.json` 1.16.2 → **1.16.3**
+- 测试 **1709 / 1708 pass / 0 fail / 1 skip**（不变：没有新增用例，只改了夹具里的字符串）
+- 两处通过数下限 **1708**（不变），测试文件 **75**（不变）
+- `pnpm build`：`SCANNED_NODE_FILES 52`、`ENTRIES_OK 3/3`、`PILOT_MODULES 3/3`
+- `release-check`：`SUMMARY checks=9 passed=9 failed=0`
 
 ## v1.16.2：左栏终于有自己的脸，安装文档终于说的是这一版
 

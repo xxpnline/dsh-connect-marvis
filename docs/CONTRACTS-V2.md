@@ -646,7 +646,7 @@
 
 ### C-C03 客户端 bundle 的 URL 形状 [FROZEN]
 
-来源：`audit/FACTS-UI.md:109-129`（实测）。
+来源：`evidence/FACTS-UI.md:109-129`（实测）。
 
 - 真实投递 URL 是 combo：`/plugins/??<pkg>/client.js&rev=<rev>`；多包时 `__DSH_BOOT__.batches[].url` 形如 `plugins/??@a/client.js,@b/client.js,...,dsh-connect-marvis/client.js&rev=<batchRev>`。
 - **`/plugins/dsh-connect-marvis/client.js` 恒 404 是正常现象**，不是“未安装”。健康判据：从 `__DSH_BOOT__` 找本包 entry，取其 `url`（相对文档）→ 200 且 body 含包标识；或 `GET /plugins/??dsh-connect-marvis/client.js&rev=<entry.rev>`。
@@ -687,7 +687,7 @@ window.__ModuleLoader__.load({
 
 ### C-C06 `ctx.slots.register` 的 name/id 语义 [FROZEN]
 
-来源：`audit/FACTS-UI.md:333-344`（实测）。
+来源：`evidence/FACTS-UI.md:333-344`（实测）。
 
 - `name` 必须是**真实槽位键**（如 `settings.section`、`conversation.input.right`、`conversation.input.model.label`），不是组件名。
 - `id` 是本贡献在该 slot 内的身份；同一 slot 内应唯一。
@@ -696,7 +696,7 @@ window.__ModuleLoader__.load({
 
 ### C-C07 `settings.section` 贡献 [FROZEN]
 
-来源：`lib/client.js:1890-1911`、`audit/FACTS-UI.md:346-352`。
+来源：`lib/client.js:1890-1911`、`evidence/FACTS-UI.md:346-352`。
 
 注册 spec：
 
@@ -723,7 +723,7 @@ ctx.slots.register({
 
 ### C-C09 `conversation.input.right` 胶囊 [FROZEN]
 
-来源：`lib/client.js:1915`、`:1714-1758`、`audit/FACTS-UI.md:351`。
+来源：`lib/client.js:1915`、`:1714-1758`、`evidence/FACTS-UI.md:351`。
 
 注册 spec：
 
@@ -741,7 +741,7 @@ ctx.slots.register({
 
 ### C-C10 `conversation.input.model.label` 注册 [FROZEN]
 
-来源：`lib/client.js:1917`、`audit/FACTS-UI.md:354-380`。
+来源：`lib/client.js:1917`、`evidence/FACTS-UI.md:354-380`。
 
 ```js
 { name: 'conversation.input.model.label',
@@ -755,7 +755,7 @@ ctx.slots.register({
 
 ### C-C11 `model.label` owner props 精确形状 [FROZEN]
 
-来源：`audit/FACTS-UI.md:354-380`（实测原值）。
+来源：`evidence/FACTS-UI.md:354-380`（实测原值）。
 
 ```json
 {
@@ -782,7 +782,7 @@ ctx.slots.register({
 
 ### C-C12 `model.label` 的渲染与“禁止 null” [FROZEN]
 
-来源：`lib/client.js:617-624`、`audit/FACTS-UI.md:412-446`（三态实验，已跑完）。
+来源：`lib/client.js:617-624`、`evidence/FACTS-UI.md:412-446`（三态实验，已跑完）。
 
 - 本插件行（`provider.id === 'marvis'`）：
   - 恒渲染 `Marvis · <model.name>`（`model.name` 缺失回退 `Marvis`）；**不渲染推理强度**：Marvis gateway 没有 effort 字段，源码 `labelText` 也从不读 `model.reasoning`；不得把别家 effort 元数据搬到 Marvis 行，也不得伪造 low/medium/high/max。
@@ -820,7 +820,7 @@ ctx.slots.register({
 ### C-C16 胶囊面板与刷新 [FROZEN]
 
 - 胶囊点击：记录按钮 `getBoundingClientRect()`，面板 `position:fixed`，`top = rect.bottom + 6`，`right = max(8, innerWidth - rect.right)`。
-- 面板必须 `createPortal(..., document.body)`；`conversation.input.*` 的 composer 是 fixed 后代 containing block，直接渲染会被裁剪（`audit/FACTS-UI.md:244-246`）。
+- 面板必须 `createPortal(..., document.body)`；`conversation.input.*` 的 composer 是 fixed 后代 containing block，直接渲染会被裁剪（`evidence/FACTS-UI.md:244-246`）。
 - 拉取：打开时立即 `/marvis/summary`（`fresh=1`），之后每 5 分钟一次；关闭即停。
 - 失败保留上次数据并显示轻量错误条；不得把余额归零或整块消失。
 - 面板内显示 U2 六项：额度/百分比、预算、预估天数、账号池、限流/冷却、模型+强度；模型/强度取 C-C15 的 selection，不取 `/summary.selection`。
@@ -892,7 +892,7 @@ ctx.slots.register({
 - 路由与 schema：`lib/web-routes.js`、`lib/web-routes-views.js`、`lib/web-routes-console.js`、`lib/web-routes-actions.js`、`lib/web-routes-util.js`。
 - 账号/pool：`lib/accounts.js`、`lib/pool.js`、`lib/adapter.js`、`lib/config.js`、`lib/errors.js`。
 - 快照/用量：`lib/snapshots.js`、`lib/usage.js`、`lib/activity.js`。
-- 客户端：`lib/client.js`、`package.json`、`audit/FACTS-UI.md`（§L/§N 实测）。
+- 客户端：`lib/client.js`、`package.json`、`evidence/FACTS-UI.md`（§L/§N 实测）。
 - 基线：`H:/DeepSeek Harness/.study/marvis-v051`，`HEAD e69ec9d`，v0.5.1。
 
 CONTRACTS_OK 54330

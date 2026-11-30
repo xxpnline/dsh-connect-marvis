@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Marvis rate limiter (PLAN §2.2 / §2.3, GATE0 v0.2 G0-2).
  *
  * The pure functions (`admit` / `recordSuccess` / `recordFailure`) own the scheduling

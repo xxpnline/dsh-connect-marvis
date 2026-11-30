@@ -1,3 +1,8 @@
+/**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
 /** Fetch layer + shared poller from lib/client.js:409-456,630-703. */
 import * as React from 'react'
 import { REFRESH_MS } from './types.js'

@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Shared plumbing for the `/marvis` HTTP routes: loopback guard, JSON responses,
  * query parsing/validation and the one failure envelope every route must emit.
  * Split out of `web-routes.js` (U1-R6) so the route/views files stay under the

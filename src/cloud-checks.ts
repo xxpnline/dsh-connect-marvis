@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * The cloud half of the diagnostics list (v1.15).
  *
  * The local checks in `web-routes-console.ts` answer "is the Marvis gateway healthy", which

@@ -289,7 +289,7 @@ test('K-ACC17 a URI-encoded nickname reads back as a name, not as percent escape
     // The Marvis cookie jar stores `nickname` URI-encoded, and the first capture script copied
     // that string into the vault verbatim. Rendering it raw is what put "%E5%BE%BD…" in the
     // console, so reading the vault decodes once and leaves an already-plain label alone.
-    upsertAccount(record('openid-eeee', { label: '%E5%BE%BD%E6%98%8C%E4%BC%9A%20%E5%B0%8F%E4%B8%87' }), box)
+    upsertAccount(record('openid-eeee', { label: '%E7%A4%BA%E4%BE%8B%20%E7%94%A8%E6%88%B7' }), box)
     upsertAccount(record('openid-ffff', { label: 'NORMAN（尾号 6874）…olkMt8' }), box)
     const listed = listAccounts(box).accounts
     assert.equal(listed.find((a) => a.openid === 'openid-eeee').label, '示例 用户')

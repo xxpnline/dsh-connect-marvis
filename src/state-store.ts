@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Cross-process state store for the v0.2 features (limiter / accounts / usage / budget).
  *
  * Everything lives under `stateDir()` and is JSON. Writes are atomic (same-directory

@@ -67,7 +67,7 @@ V2-REWORK 2
 - `src/client/index.tsx:108` __test 54 键（lib/client.js:1850 同）；`src/client/types.ts:5 SECTION_ORDER=34`；`src/client/index.tsx:100 LABEL_SLOT priority:-1`；`src/client/selection.ts:117-122` 非 marvis 返 `model.name` 禁 null（C07 实测）；fresh=0 双 poller 在 `docs/V3-REVIEW.md:39` R3 显式记账，非 V5 阻断。
 
 ### 8. G5 安全隐私（证据 `08-g5.txt`，A 类；指定命令自指 HITS=1）
-- 任务指定的原样命令是 `node audit/spikes/leak-scan.mjs <sentinel> lib docs locale cordis.patch.yml README.md package.json`，
+- 任务指定的原样命令是 `node evidence/spikes/leak-scan.mjs <sentinel> lib docs locale cordis.patch.yml README.md package.json`，
   其中 `<sentinel>` 为该哨兵串本身。**此处刻意不复述该字面量**：本文件在扫描根内，写出来扫描器就会命中这一行自己（这正是当初的假阳性）。
   在 db1b320 用真实字面量实测 → `TOKEN_VALUE_HITS=1`、`LEAK_SCAN_CLEAN=0`，offender=`docs/TEST-REPORT-V2.md:52`：lead 的报告逐字写了 sentinel 命令串，导致扫描器自指。**与 lead 宣称的 HITS=0 不符，以实测为准。**
   （2026-11-24 修：把 `docs/TEST-REPORT-V2.md` 与 `docs/V2-REVIEW.md` 里逐字出现的哨兵串改为 `$S` 变量形式后，同一条命令复跑 → `TOKEN_VALUE_HITS=0`、`LEAK_SCAN_CLEAN=1`、exit 0。改的是文档写法，不是扫描器的判据。）

@@ -1,3 +1,8 @@
+/**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
 import * as React from 'react'
 import { formatFull, formatDays, formatText } from './format.js'
 import { useMarvisData } from './data.js'

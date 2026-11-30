@@ -1,3 +1,8 @@
+/**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
 /** V3 client foundation: frozen constants + shared local types/guards. */
 export const PACKAGE_ID = 'dsh-connect-marvis'
 export const SECTION_SLOT = 'settings.section'

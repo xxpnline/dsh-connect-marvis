@@ -1,4 +1,4 @@
-# 安装与升级（v1.16.2）
+# 安装与升级（v1.16.3）
 
 本插件是 DSH bundle：一个 `package.json` + `cordis.patch.yml` + `lib/`，**没有运行时依赖**
 （`dependencies: {}`，只用 `node:` 内置模块 + 全局 `fetch`）。装完即用，不需要额外 `npm install`。
@@ -57,7 +57,7 @@ exclusively by the Electron application`）。三条路，任选：
 1. 侧栏 → **插件** → **添加插件**
 2. 选 **安装第三方插件**（说明文字：「支持 npm 包、Git 仓库和本地目录」）
 3. 输入框填 **tgz 的绝对路径**，例如
-   `C:\Users\张三\Downloads\dsh-connect-marvis-1.16.2.tgz`
+   `C:\Users\张三\Downloads\dsh-connect-marvis-1.16.3.tgz`
    - 也可以填一个**绝对路径的目录**（源码目录）。相对路径会被拒绝。
    - `.tgz` / `.tar.gz` 结尾会被识别为压缩包，其余绝对路径当作本地目录。
 4. 装完按提示重启 DSH，或刷新页面。
@@ -65,7 +65,7 @@ exclusively by the Electron application`）。三条路，任选：
 ### B. 让 agent 调插件管理器
 
 ```js
-plugin_manager({ action: "install_bundle", target: "C:/Users/张三/Downloads/dsh-connect-marvis-1.16.2.tgz" })
+plugin_manager({ action: "install_bundle", target: "C:/Users/张三/Downloads/dsh-connect-marvis-1.16.3.tgz" })
 ```
 
 插件管理器自带 pnpm，不需要 PATH 上有 pnpm。返回里 `application: failed` 且
@@ -89,7 +89,7 @@ DSH="H:/deepseek/DeepSeek Harness.exe"
 BIN="H:/deepseek/resources/app.asar/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js"
 
 # 顺序很重要：plugin 必须在 --profile 前面
-"$DSH" "$BIN" plugin --profile <profile> add "C:/path/to/dsh-connect-marvis-1.16.2.tgz"
+"$DSH" "$BIN" plugin --profile <profile> add "C:/path/to/dsh-connect-marvis-1.16.3.tgz"
 
 # 也可以直接指向源码目录（symlink 方式，改完源码重开进程即生效）
 "$DSH" "$BIN" plugin --profile <profile> add "H:/DeepSeek Harness/.study/marvis-v051"
@@ -161,7 +161,7 @@ profile 里必须有的 bundle：
 
 ```bash
 node lib/bin.js version
-# dsh-connect-marvis 1.16.2
+# dsh-connect-marvis 1.16.3
 ```
 
 ## 卸载 / 回退
@@ -224,7 +224,7 @@ timeout 120 "$DSH" "$BIN" plugin --profile <profile> remove dsh-connect-marvis
 ## 最小验证清单
 
 ```bash
-node lib/bin.js version      # dsh-connect-marvis 1.16.2
+node lib/bin.js version      # dsh-connect-marvis 1.16.3
 
 # 云端账号是否可用（不会打印 token）
 curl -sS http://127.0.0.1:10024/marvis/cloud-accounts | head -c 400

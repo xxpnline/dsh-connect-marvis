@@ -1,4 +1,9 @@
 /**
+ * dsh-connect-marvis — Marvis as a DeepSeek Harness LLM provider.
+ *
+ * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
+ */
+/**
  * Pure protocol helpers for the Marvis gateway (no I/O, no globals).
  *
  * Wire shape (measured in Gate 0, see GATE0.md §3.2):
