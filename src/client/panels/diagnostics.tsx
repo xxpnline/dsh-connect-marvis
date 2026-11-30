@@ -29,7 +29,7 @@ interface Report {
   stateDir?: string
   models?: unknown[]
   limiter?: { enabled?: unknown; minIntervalMs?: string | number; maxConcurrent?: string | number }
-  budget?: { enabled?: unknown; dailyTokens?: unknown; usedTokens?: unknown; cachedTokens?: unknown; inputTokens?: unknown; outputTokens?: unknown; ledgerTokens?: unknown }
+  budget?: { enabled?: unknown; dailyTokens?: unknown; usedTokens?: unknown; cachedTokens?: unknown; inputTokens?: unknown; outputTokens?: unknown; ledgerTokens?: unknown; unlimited?: unknown }
   errors?: DiagError[]
   checkedAt?: string
 }
@@ -267,7 +267,7 @@ export function DiagnosticsTab(props: DiagnosticsTabProps): React.ReactElement {
       Section,
       { title: text.diagBudget, ui: 'marvis-diag-budget' },
       React.createElement(Row, { label: text.budgetEnabled, value: report.budget && report.budget.enabled ? text.yes : text.no }),
-      React.createElement(Row, { label: text.budgetDaily, value: report.budget ? formatBalance(report.budget.dailyTokens, localeId()) : '—' }),
+      React.createElement(Row, { label: text.budgetDaily, value: report.budget ? (report.budget.unlimited ? text.budgetUnlimited : formatBalance(report.budget.dailyTokens, localeId())) : '—' }),
       React.createElement(Row, { label: text.today, value: report.budget ? formatBalance(report.budget.usedTokens, localeId()) : '—' }),
       // v1.17: the ledger's cache-inclusive total next to the gate's charge. They differ by
       // design, and a reader who only sees one of them will think the other one is wrong.

@@ -278,7 +278,8 @@ test('N507 normalizeConfig clamps threshold', () => {
 });
 
 test('N508 normalizeConfig clamps budgetDailyTokens', () => {
-  assert.equal(normalizeConfig({ budgetDailyTokens: 0 }).budgetDailyTokens, 1);
+  // v1.18: 0 means "no local cap" and is kept, not clamped up to 1.
+  assert.equal(normalizeConfig({ budgetDailyTokens: 0 }).budgetDailyTokens, 0);
   assert.equal(normalizeConfig({ budgetDailyTokens: 1e12 }).budgetDailyTokens, 100000000);
 });
 
@@ -339,7 +340,7 @@ test('N519 normalizeConfig with no args returns all defaults', () => {
   const cfg = normalizeConfig();
   assert.equal(cfg.maxConcurrent, 1);
   assert.equal(cfg.minIntervalMs, 1500);
-  assert.equal(cfg.budgetDailyTokens, 60000000);
+  assert.equal(cfg.budgetDailyTokens, 0);
 });
 
 test('N520 normalizeConfig preserves stateDir', () => {

@@ -433,6 +433,8 @@ interface BudgetResult {
   date?: string
   skipped?: boolean
   over?: boolean
+  /** v1.18: limit is 0 — nothing local caps the day, the accounts' credits do. */
+  unlimited?: boolean
 }
 
 interface CheckBudgetOptions {
@@ -459,6 +461,12 @@ export function checkBudget({ state, config, now = Date.now() }: CheckBudgetOpti
   const budget = migrateBudget(state, now)
   const today = budget.date
   const used = budget.usedTokens
+  // v1.18: a limit of 0 is "no local ceiling". The pool's credits are the ceiling, and the
+  // wallet guard plus account rotation already stop a turn when they run out; a fixed token
+  // number here would refuse work while the user still had credit to spend.
+  if (!(limit > 0)) {
+    return { ok: true, skipped: true, unlimited: true, used, limit: 0, remaining: 0, date: today }
+  }
   const remaining = Math.max(0, limit - used)
   if (used >= limit) {
     if (config?.budgetFailClosed === false) {

@@ -97,9 +97,9 @@ export const DEFAULTS = Object.freeze({
   // ledger (the trend chart needs them) but are not charged, because they are the same
   // prompt re-sent at a fraction of the price — charging them 1:1 reached ~97% cache in a
   // long conversation while the upstream wallet had barely moved.
-  // 60M = six accounts' worth of the daily grant (6 x 10M): a pool user expects to be able
-  // to spend the whole pool before the local gate says stop.
-  budgetDailyTokens: 60000000,
+  // v1.18: 0 means "no local ceiling". The accounts' own credits are the ceiling — a fixed
+  // token number either stops a user before their pool is empty or lets them overshoot it.
+  budgetDailyTokens: 0,
   budgetFailClosed: true,
   stateDir: '',
   failoverOnAuth: true,
@@ -178,7 +178,8 @@ export function normalizeConfig(input: RawConfig = {}): MarvisConfig {
     rateLimitCircuitThreshold: clampInt(raw.rateLimitCircuitThreshold, DEFAULTS.rateLimitCircuitThreshold, 1, 10),
     cooldownStepsMs: normalizeSteps(raw.cooldownStepsMs, DEFAULTS.cooldownStepsMs),
     budgetEnabled: raw.budgetEnabled !== false,
-    budgetDailyTokens: clampInt(raw.budgetDailyTokens, DEFAULTS.budgetDailyTokens, 1, 100000000),
+    // 0 is a legal value: it means nothing local caps the day (see DEFAULTS above).
+    budgetDailyTokens: clampInt(raw.budgetDailyTokens, DEFAULTS.budgetDailyTokens, 0, 100000000),
     budgetFailClosed: raw.budgetFailClosed !== false,
     stateDir: typeof raw.stateDir === 'string' ? raw.stateDir.trim() : '',
     failoverOnAuth: raw.failoverOnAuth !== false,
@@ -273,12 +274,12 @@ const FIELD_META: Record<string, { type: 'boolean' | 'number'; default: boolean 
   budgetEnabled: {
     type: 'boolean',
     default: DEFAULTS.budgetEnabled,
-    description: 'Stop a runaway day at the local token budget below. This is a local guard, not a Marvis quota.',
+    description: 'Keep the local daily counter. With the budget below at 0 nothing is refused — the pool\'s credits decide when to stop.',
   },
   budgetDailyTokens: {
     type: 'number',
     default: DEFAULTS.budgetDailyTokens,
-    description: 'Local daily token budget for this plugin (all accounts together).',
+    description: 'Optional local daily token budget (all accounts together). 0 = no local ceiling: the accounts\' own credits are the limit.',
   },
 }
 

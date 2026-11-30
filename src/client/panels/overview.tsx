@@ -23,6 +23,8 @@ interface Budget {
   remainingTokens?: unknown
   over?: unknown
   dailyTokens?: unknown
+  /** v1.18: no local cap — the accounts' credits are the ceiling. */
+  unlimited?: unknown
   inputTokens?: unknown
   outputTokens?: unknown
   cachedTokens?: unknown
@@ -239,8 +241,12 @@ export function OverviewTab(props: OverviewTabProps): React.ReactElement {
         // v1.17: name the cap and the arithmetic. The number is the gate's charge
         // (input + output); cache reads are shown beside it because they are the reason a
         // long conversation looks small here and huge in the ledger.
+        // v1.18: the cap line only exists when a cap exists. The default is "the pool's
+        // credits are the ceiling", and printing "0" there would look like a broken config.
         hint: budget
-          ? (text.budgetCap || '') + ': ' + formatBalance(budget.dailyTokens, localeId()) +
+          ? (budget.unlimited
+              ? (text.budgetUnlimited || '')
+              : (text.budgetCap || '') + ': ' + formatBalance(budget.dailyTokens, localeId())) +
             ' · ' + (text.budgetCharged || '') + ' ' + formatBalance(budget.inputTokens, localeId()) + ' + ' + formatBalance(budget.outputTokens, localeId()) +
             (budget.cachedTokens ? ' · ' + (text.budgetCached || '') + ' ' + formatBalance(budget.cachedTokens, localeId()) : '') +
             (budget.over ? ' · ' + text.budgetOver : '')

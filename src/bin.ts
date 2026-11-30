@@ -655,6 +655,8 @@ export interface DoctorReport {
     stateFile: string
     usedTokens: number
     remaining: number
+    /** v1.18: the daily cap is 0 — the accounts' credits are the only ceiling. */
+    unlimited: boolean
     date: string | null
     /** Which accounting rule wrote `usedTokens`; null before the first v1.17 migration. */
     rule: string | null
@@ -707,6 +709,7 @@ export async function doctorReport({ config, home, locale, env = process.env }: 
       stateFile: join(stateRoot, 'usage.json'),
       usedTokens: 0,
       remaining: config.budgetDailyTokens,
+      unlimited: !(config.budgetDailyTokens > 0),
       date: null,
       rule: null,
       inputTokens: 0,
@@ -738,6 +741,7 @@ export async function doctorReport({ config, home, locale, env = process.env }: 
     const budget = readBudget({ home, config })
     report.budget.usedTokens = budget.usedTokens
     report.budget.remaining = budget.remaining
+    report.budget.unlimited = budget.unlimited
     report.budget.date = budget.date
     report.budget.rule = budget.rule
     report.budget.inputTokens = budget.inputTokens

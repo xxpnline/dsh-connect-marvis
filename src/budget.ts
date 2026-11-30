@@ -54,6 +54,8 @@ interface BudgetDecision {
   used?: number
   skipped?: boolean
   over?: boolean
+  /** v1.18: true when no local cap is configured (limit 0) — the credits are the cap. */
+  unlimited?: boolean
   date?: string
   usedTokens: number
   limit: number | undefined
@@ -78,6 +80,8 @@ export function readBudget({ home, config, env = process.env, now = Date.now() }
   usedTokens: number
   limit: number
   remaining: number
+  /** v1.18: a limit of 0 means no local ceiling; the accounts' credits are the ceiling. */
+  unlimited: boolean
   /** The rule the counter was written under; `BUDGET_RULE` after the v1.17 migration. */
   rule: string
   /** Today's ledger components, so a caller can show why the counter is what it is. */
@@ -127,7 +131,9 @@ export function readBudget({ home, config, env = process.env, now = Date.now() }
   // the gate does — otherwise this reader would report a number the gate no longer honours.
   const migrated = migrateBudget(state, now)
   const usedTokens = Math.max(0, Math.floor(migrated.usedTokens))
-  const limit = Math.max(1, Math.floor(Number(config.budgetDailyTokens) || 1))
+  // 0 is allowed on purpose: it means "let the accounts decide" (v1.18).
+  const limit = Math.max(0, Math.floor(Number(config.budgetDailyTokens) || 0))
+  const unlimited = limit <= 0
   const day = (state as { days?: Record<string, { input?: number; output?: number; cached?: number; total?: number }> })
     .days?.[date]
   return {
@@ -135,7 +141,8 @@ export function readBudget({ home, config, env = process.env, now = Date.now() }
     date,
     usedTokens,
     limit,
-    remaining: Math.max(0, limit - usedTokens),
+    remaining: unlimited ? 0 : Math.max(0, limit - usedTokens),
+    unlimited,
     rule: migrated.rule ?? BUDGET_RULE,
     inputTokens: Number(day?.input) || 0,
     outputTokens: Number(day?.output) || 0,

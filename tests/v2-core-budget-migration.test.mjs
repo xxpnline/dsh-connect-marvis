@@ -210,7 +210,11 @@ test('BM12 budgetView reports the migrated counter, not the raw pre-v1.17 field'
   assert.equal(view.over, false)
 })
 
-test('BM13 the default cap covers the whole pool: six accounts of ten million', () => {
+test('BM13 the default cap is off: the pool credits are the ceiling', () => {
+  // v1.18: a fixed token number either stops the user before the pool is empty or lets them
+  // overshoot it. Zero says "let the accounts decide", which is the only number that matches
+  // six wallets with independent balances.
   const config = normalizeConfig({})
-  assert.equal(config.budgetDailyTokens, 60000000)
+  assert.equal(config.budgetDailyTokens, 0)
+  assert.equal(checkBudget({ state: { budget: { date: TODAY, usedTokens: 900000000 } }, config, now: NOW }).unlimited, true)
 })
