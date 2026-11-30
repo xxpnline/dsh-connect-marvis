@@ -83,10 +83,10 @@ const quiet = process.argv.includes('--quiet')
  * pass — add tests instead. It must equal `ANCHOR_MIN_PASS` in `scripts/approved-tests.mjs`; the
  * pair is the anchor.
  */
-const APPROVED_MIN_PASS = 1735
+const APPROVED_MIN_PASS = 1761
 
 /** Minimum number of test FILES. Must equal `ANCHOR_MIN_TEST_FILES`. */
-const APPROVED_MIN_TEST_FILES = 77
+const APPROVED_MIN_TEST_FILES = 78
 
 function fail(message) {
   console.log(`TEST_GATE_FAIL ${message}`)

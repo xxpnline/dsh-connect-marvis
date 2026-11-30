@@ -32,6 +32,13 @@ export interface CloudFacts {
   expired: number
   /** Whole days until the closest expiry, or null when the vault is empty. */
   nearestDays: number | null
+  /**
+   * Whether the ticket-signing addon was found.
+   *
+   * `null` means "not probed" (hand-built facts in tests): the verdict then stays quiet
+   * instead of claiming a machine is broken.
+   */
+  addon: { found: boolean; version: string | null } | null
 }
 
 /** A verdict before the hint table is applied; the console turns it into a `Check`. */
@@ -76,6 +83,9 @@ export function cloudFacts(options: { home: string; env: NodeJS.ProcessEnv; now:
     stranded,
     expired,
     nearestDays: nearest === null ? null : Math.max(0, Math.round((nearest - nowMs) / day)),
+    // Left for the console to fill: this module never touches the addon loader, so a bare
+    // vault read stays a pure file read (and the unit tests keep no native dependency).
+    addon: null,
   }
 }
 
@@ -88,6 +98,28 @@ export function cloudVerdicts(facts: CloudFacts | null | undefined): CloudVerdic
   // absent vault read is the same finding as a failed one, never a silently clean vault.
   const cloud = facts ?? null
   const verdicts: CloudVerdict[] = []
+
+  // v1.20: the addon signs every ticket. A vault full of live accounts is worthless without it,
+  // and until now nothing in the console looked for the file at all.
+  if (cloud !== null && cloud.addon !== null && cloud.addon !== undefined) {
+    verdicts.push(
+      cloud.addon.found
+        ? {
+            id: 'cloud.addon',
+            level: 'ok',
+            label: '出票组件',
+            labelEn: 'Ticket addon',
+            detail: `已找到 beacon_napi.node${cloud.addon.version ? `（${cloud.addon.version}）` : ''}`,
+          }
+        : {
+            id: 'cloud.addon',
+            level: 'fail',
+            label: '出票组件',
+            labelEn: 'Ticket addon',
+            detail: '没有找到 beacon_napi.node；云端请求会失败。装一次 Marvis 客户端，或用 MARVIS_BEACON_ADDON 指向它',
+          },
+    )
+  }
 
   if (cloud === null) {
     verdicts.push({

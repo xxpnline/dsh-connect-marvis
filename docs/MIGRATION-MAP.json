@@ -2,8 +2,8 @@
   "source": "lib/*.js @ v0.5.1 (e69ec9d)",
   "target": "src/*.ts (v0.6.0 / v2)",
   "note": "31 runtime JS modules. V0 ports 3 leaf pilots; client is deferred to V3. VERIFIED by lead 2026-11-23: 31 files, 0 cycles.",
-  "runtimeTotal": 53,
-  "approvedRuntimeTotal": 53,
+  "runtimeTotal": 54,
+  "approvedRuntimeTotal": 54,
   "entries": [
     {
       "from": "lib/errors.js",
@@ -207,6 +207,12 @@
       "to": "src/cloud-adapter.ts",
       "status": "ported",
       "note": "new in v0.7 (cloud provider), not a migration from lib/"
+    },
+    {
+      "from": "src/cloud-images.ts",
+      "to": "src/cloud-images.ts",
+      "status": "ported",
+      "note": "v1.20: durable attachment refs → base64 request images; stands in for the host attachment service the adapter cannot import"
     },
     {
       "from": "src/cloud-config.ts",

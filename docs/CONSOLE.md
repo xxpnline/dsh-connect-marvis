@@ -311,7 +311,7 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' -d '{}' $B/marvis/cloud
 - **诊断分叉**：`src/cloud-checks.ts`（第 49 个运行时模块）提供 `cloudFacts()` 与
   `cloudVerdicts()`（`cloud.vault/usable/renewal/credits/active`）；
   `web-routes-console.ts` 拆出 `sharedChecks()` 收拢 `budget.over`/`state.dir`/`models.count`
-  三项两条路径共用的 verdict。云端模式出 **8 项**，本机模式仍是 10 项。
+  三项两条路径共用的 verdict。云端模式出 **9 项**（v1.20 加上 `cloud.addon`），本机模式仍是 10 项。
 - **接口**：路由 29 → 30、写动作仍 18 个、运行时模块 47 → **49**、导出面 46/332 → 48/341、
   文案 256 → **261** 键、测试文件 67、测试 1595（1594 pass / 1 skip）。存储格式未变。
 - 详见 `docs/UI.md` §25。

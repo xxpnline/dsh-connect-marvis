@@ -30,6 +30,15 @@ import { cloudSwitchableOn } from './cloud-pool.js'
 
 export const CLOUD_PROVIDER_ID = 'marvis-cloud'
 
+/** Fallbacks matching `config.ts` DEFAULTS; kept here so a bare unit test still has a ceiling. */
+const CLOUD_REQUEST_TIMEOUT_MS = 180_000
+const CLOUD_IDLE_TIMEOUT_MS = 60_000
+
+function positiveOr(value: unknown, fallback: number): number {
+  const n = Number(value)
+  return Number.isFinite(n) && n > 0 ? n : fallback
+}
+
 // ---- chunk shapes (self-contained so DTS can name them) ---------------------
 
 interface CloudBlockStart {
@@ -100,12 +109,30 @@ interface ContentBlockLike {
   source?: { data?: string; media_type?: string }
   mimeType?: string
   mediaType?: string
-  attachment?: { mediaType?: string; attachmentId?: string }
+  /** The durable reference DSH puts on every image block; the resolver needs width/height to
+   *  pick a projection, so the whole ref is forwarded instead of just the id. */
+  attachment?: {
+    mediaType?: string
+    attachmentId?: string
+    bytes?: number
+    width?: number
+    height?: number
+    [field: string]: unknown
+  }
+  /** DSH marks a failed tool result; OpenAI has no equivalent field, but the shape must
+   *  survive so a caller can decide what to do with it. */
+  isError?: boolean
 }
 
 interface MessageLike {
   role?: string
   content?: unknown
+  /**
+   * A real DSH tool turn is `{ role: 'tool', toolCallId, content: [text...] }` — the call id
+   * lives on the message, not inside a `tool-result` block (v1.20 audit, 750/750 turns).
+   */
+  toolCallId?: string
+  isError?: boolean
 }
 
 interface ToolSchemaLike {
@@ -154,8 +181,33 @@ export interface CloudAdapterOptions {
   rotate?: (failed: CloudCredentials, error: MarvisError, tried: readonly string[]) => CloudCredentials | null
   /** Observes a successful switch, for the console's activity log. */
   onSwitch?: (from: CloudCredentials, to: CloudCredentials, error: MarvisError) => void
+  /**
+   * Whether a provider code should move the call to another account.
+   *
+   * The three console switches (auto switch / switch on quota / switch on rate limit) live in
+   * the pool policy. v1.19 read that policy only to size the bench, so turning automatic
+   * switching off still switched accounts — the switches were decorative (v1.20 audit).
+   */
+  switchableOn?: (code: string) => boolean
   /** How many accounts one call may try. Defaults to the config's `maxSwitchesPerCall`. */
   maxSwitchesPerCall?: number
+  /**
+   * Resolve one durable image attachment to bytes.
+   *
+   * DSH hands adapters a durable reference (`{ type: 'image', attachment: { attachmentId } }`),
+   * never inline base64 — the host's `attachments` service is the only way to read it. Without
+   * this hook the adapter has nothing to forward, which is why v1.19 silently dropped every
+   * pasted image. Returns null when the reference cannot be resolved.
+   */
+  resolveImage?: (
+    ref: { attachmentId?: string; mediaType?: string; [field: string]: unknown },
+    signal?: AbortSignal,
+  ) => Promise<{ data: string; mediaType: string } | null>
+  /**
+   * Whether the adapter should emit `reasoning` blocks. DSH's own setting, previously honoured
+   * only on the local gateway path (v1.20 audit: zero occurrences in this file).
+   */
+  showReasoning?: boolean
 }
 
 const LOCALE_NAME = { 'zh-CN': 'Marvis 云端（免客户端）', en: 'Marvis Cloud (client-free)' }
@@ -174,8 +226,19 @@ export class CloudAdapter {
   readonly #home: string | undefined
   readonly #onRenewalPersistError: ((err: unknown) => void) | undefined
   readonly #rotate: ((failed: CloudCredentials, error: MarvisError, tried: readonly string[]) => CloudCredentials | null) | undefined
+  readonly #switchableOn: ((code: string) => boolean) | undefined
   readonly #onSwitch: ((from: CloudCredentials, to: CloudCredentials, error: MarvisError) => void) | undefined
   readonly #maxSwitches: number
+  readonly #resolveImage: ((ref: { attachmentId?: string; mediaType?: string }, signal?: AbortSignal) => Promise<{ data: string; mediaType: string } | null>) | undefined
+  /** DSH's "show reasoning" preference; absent means the DSH default (false). */
+  readonly #showReasoning: boolean
+  /**
+   * v1.20: the cloud route ran without any timeout — a stalled socket held a turn open until
+   * the user killed it. The same two numbers the gateway path honours (config.ts) now apply
+   * here: a whole-request ceiling and an idle gap between frames.
+   */
+  readonly #requestTimeoutMs: number
+  readonly #idleTimeoutMs: number
   /** Set while a call has switched away from the account in the vault. */
   #override: CloudCredentials | null = null
   /** Last credential snapshot (diagnostics only). */
@@ -196,21 +259,39 @@ export class CloudAdapter {
     this.#home = options.home
     this.#onRenewalPersistError = options.onRenewalPersistError
     this.#rotate = options.rotate
+    this.#switchableOn = options.switchableOn
     this.#onSwitch = options.onSwitch
     // The explicit option wins over the normalised config: tests inject a ceiling without
     // building a whole config object, and a caller that passes both means the narrower one.
     const configured = Number(options.maxSwitchesPerCall ?? options.config?.maxSwitchesPerCall)
     this.#maxSwitches = Number.isFinite(configured) ? Math.max(0, Math.min(5, Math.trunc(configured))) : 2
+    this.#resolveImage = options.resolveImage
+    // The explicit option wins over the normalised config for the same reason as above:
+    // unit tests build an adapter without a whole config object.
+    const reasoning = options.showReasoning ?? options.config?.showReasoning
+    this.#showReasoning = reasoning === true
+    this.#requestTimeoutMs = positiveOr(options.config?.requestTimeoutMs, CLOUD_REQUEST_TIMEOUT_MS)
+    this.#idleTimeoutMs = positiveOr(options.config?.idleTimeoutMs, CLOUD_IDLE_TIMEOUT_MS)
   }
 
   providerInfo(provider: string) {
     return { id: provider, name: LOCALE_NAME[this.#locale], description: LOCALE_DESC[this.#locale] }
   }
 
+  /**
+   * DSH's retry gate only knows its own code vocabulary (`EMPTY_RESPONSE`, `RATE_LIMIT`,
+   * `SERVER`, `TIMEOUT`, `TRANSPORT`). Our transport/超时/gateway codes were passed through
+   * untouched, so a dropped socket — the single most common failure of this endpoint — was
+   * never retried (v1.20 audit: 0 `llm/retry` events across 753 steps). Listing them here is
+   * what makes a retry possible at all; the backoff shape is DSH's documented default.
+   */
   providerRetryPolicy() {
-    // The endpoint drops sockets occasionally; the transport layer retries once. No
-    // provider-level backoff policy: the shared limiter owns rate limiting.
-    return undefined
+    return {
+      mode: 'normal' as const,
+      maxRetries: 5,
+      retryableCodes: ['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', CODES.TRANSPORT, CODES.TIMEOUT, CODES.GATEWAY_ERROR, CODES.INTERNAL],
+      backoff: { initialDelayMs: 500, maxDelayMs: 10000, jitterRatio: 0.1 },
+    }
   }
 
   async listModels(provider: string) {
@@ -221,6 +302,10 @@ export class CloudAdapter {
       description: model.description,
       context: { contextWindow: model.contextWindow },
       defaultMaxTokens: model.maxTokens,
+      // DSH reads "absent" as UNKNOWN and refuses image input for an unknown route, so a
+      // model that can take pictures must say so explicitly (v1.20 audit: the host rejected
+      // every read_image before a single byte was sent because this key was missing).
+      inputModalities: model.vision ? ['text', 'image'] : ['text'],
     }))
   }
 
@@ -235,6 +320,7 @@ export class CloudAdapter {
       // Never derived from contextWindow: the endpoint rejects large output ceilings
       // for real DSH bodies (CLOUD-FACTS §16).
       defaultMaxTokens: resolved.maxTokens,
+      inputModalities: resolved.vision ? ['text', 'image'] : ['text'],
     }
   }
 
@@ -246,12 +332,26 @@ export class CloudAdapter {
     }
   }
 
-  /** Convert DSH content blocks into OpenAI-shaped message content. */
-  toCloudContent(blocks: unknown): { content: string | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }>; hasImage: boolean } {
-    if (typeof blocks === 'string') return { content: blocks, hasImage: false }
-    if (!Array.isArray(blocks)) return { content: '', hasImage: false }
+  /**
+   * Convert DSH content blocks into OpenAI-shaped message content.
+   *
+   * `images` maps a durable `attachmentId` to bytes the caller already read from the host's
+   * attachment service. A block carrying an unresolvable `attachment` is reported through
+   * `droppedImage` instead of being silently skipped.
+   */
+  toCloudContent(
+    blocks: unknown,
+    images?: ReadonlyMap<string, { data: string; mediaType: string }>,
+  ): {
+    content: string | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }>
+    hasImage: boolean
+    droppedImage: boolean
+  } {
+    if (typeof blocks === 'string') return { content: blocks, hasImage: false, droppedImage: false }
+    if (!Array.isArray(blocks)) return { content: '', hasImage: false, droppedImage: false }
     const parts: Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }> = []
     let hasImage = false
+    let droppedImage = false
     for (const raw of blocks as ContentBlockLike[]) {
       if (!raw || typeof raw !== 'object') continue
       switch (raw.type) {
@@ -274,14 +374,21 @@ export class CloudAdapter {
           break
         }
         case 'image': {
-          // Only inline payloads can be forwarded: this adapter has no attachment service,
-          // so a durable `attachment` reference cannot be dereferenced here.
-          const data = raw.data ?? raw.source?.data ?? raw.image
-          const mime = raw.mimeType ?? raw.mediaType ?? raw.source?.media_type ?? 'image/png'
+          // Real DSH history carries a durable reference, never inline base64. The bytes come
+          // from the host's attachment service (resolved by `#resolveImages` before this runs);
+          // legacy inline payloads are still accepted so old transcripts keep working.
+          const ref = raw.attachment
+          const resolved = ref && typeof ref.attachmentId === 'string' ? images?.get(ref.attachmentId) : undefined
+          const data = resolved?.data ?? raw.data ?? raw.source?.data ?? raw.image
+          const mime = resolved?.mediaType ?? raw.mimeType ?? raw.mediaType ?? raw.source?.media_type ?? ref?.mediaType ?? 'image/png'
           if (typeof data === 'string' && data) {
             hasImage = true
             const url = data.startsWith('data:') ? data : `data:${mime};base64,${data}`
             parts.push({ type: 'image_url', image_url: { url } })
+          } else {
+            // Never silent: an image the caller cannot forward must be visible to the caller,
+            // otherwise the model answers a question about a picture it never received.
+            droppedImage = true
           }
           break
         }
@@ -289,9 +396,9 @@ export class CloudAdapter {
           if (typeof raw.text === 'string' && raw.text) parts.push({ type: 'text', text: raw.text })
       }
     }
-    if (parts.length === 0) return { content: '', hasImage }
-    if (parts.length === 1 && parts[0]!.type === 'text') return { content: parts[0]!.text, hasImage }
-    return { content: parts, hasImage }
+    if (parts.length === 0) return { content: '', hasImage, droppedImage }
+    if (parts.length === 1 && parts[0]!.type === 'text') return { content: parts[0]!.text, hasImage, droppedImage }
+    return { content: parts, hasImage, droppedImage }
   }
 
   /**
@@ -304,8 +411,22 @@ export class CloudAdapter {
    * the first user turn up front: deterministic, no wasted round trip, and the 4100406 retry
    * in cloud-client becomes a safety net rather than the primary path.
    */
-  toCloudMessages(options: GenerateOptionsLike): CloudMessage[] {
+  toCloudMessages(options: GenerateOptionsLike, images?: ReadonlyMap<string, { data: string; mediaType: string }>): CloudMessage[] {
+    return this.#buildMessages(options, images).messages
+  }
+
+  /**
+   * The real builder. Separate from `toCloudMessages` so the public, historically-array-returning
+   * method keeps its shape for existing callers while the stream can also learn whether any
+   * image actually survived conversion.
+   */
+  #buildMessages(
+    options: GenerateOptionsLike,
+    images?: ReadonlyMap<string, { data: string; mediaType: string }>,
+  ): { messages: CloudMessage[]; hasImage: boolean; droppedImage: boolean } {
     const out: CloudMessage[] = []
+    let hasImage = false
+    let droppedImage = false
     const systems: string[] = []
     const system = typeof options.system === 'string' && options.system.length > 0 ? options.system : ''
     if (system) systems.push(system)
@@ -318,7 +439,7 @@ export class CloudAdapter {
       const others = blocks.filter((b) => b?.type !== 'tool-result')
       if (toolResults.length > 0) {
         for (const block of toolResults) {
-          const inner = this.toCloudContent(block.content)
+          const inner = this.toCloudContent(block.content, images)
           out.push({
             role: 'tool',
             tool_call_id: typeof block.toolCallId === 'string' ? block.toolCallId : '',
@@ -327,6 +448,20 @@ export class CloudAdapter {
         }
         if (others.length === 0) continue
       }
+      // The real host sends a tool turn as `{ role: 'tool', toolCallId, content: [text] }`.
+      // The legacy shape above (a user message whose block is `tool-result`) still works, but
+      // it is not what DSH produces — every audited turn took this branch instead.
+      if (message?.role === 'tool') {
+        const { content: toolText } = this.toCloudContent(blocks, images)
+        const text = typeof toolText === 'string' ? toolText : JSON.stringify(toolText)
+        out.push({
+          role: 'tool',
+          tool_call_id: typeof message.toolCallId === 'string' ? message.toolCallId : '',
+          content: text,
+          ...(message.isError === true ? { is_error: true } : {}),
+        })
+        continue
+      }
       const toolCalls: CloudToolCall[] = blocks
         .filter((b) => b?.type === 'tool-call' && typeof b.id === 'string' && typeof b.name === 'string')
         .map((b) => ({ id: b.id as string, type: 'function', function: { name: b.name as string, arguments: typeof b.arguments === 'string' ? b.arguments : '{}' } }))
@@ -334,7 +469,7 @@ export class CloudAdapter {
         // A tool-call block is re-expressed structurally, so it must not ALSO degrade into
         // placeholder text: sending both would show the model a fake call next to the real one.
         const textOnly = others.filter((b) => b?.type !== 'tool-call')
-        const { content: assistantText } = this.toCloudContent(textOnly)
+        const { content: assistantText } = this.toCloudContent(textOnly, images)
         out.push({
           role: 'assistant',
           content: typeof assistantText === 'string' && assistantText.length > 0 ? assistantText : null,
@@ -342,7 +477,10 @@ export class CloudAdapter {
         })
         continue
       }
-      const { content } = this.toCloudContent(others.length > 0 ? others : blocks)
+      const converted = this.toCloudContent(others.length > 0 ? others : blocks, images)
+      const content = converted.content
+      if (converted.hasImage) hasImage = true
+      if (converted.droppedImage) droppedImage = true
       if (role === 'system') {
         // Never emit a system turn; collect its text for the fold below.
         const text = typeof content === 'string' ? content : JSON.stringify(content)
@@ -353,7 +491,7 @@ export class CloudAdapter {
       out.push({ role, content })
     }
     if (systems.length > 0) this.#foldSystemPrefix(out, systems.join('\n\n'))
-    return out
+    return { messages: out, hasImage, droppedImage }
   }
 
   /** Prepend the collected system text to the first user turn (or create one). */
@@ -373,6 +511,52 @@ export class CloudAdapter {
       return
     }
     firstUser.content = prefix
+  }
+
+  /**
+   * Read every durable image the message list references, through the host hook.
+   *
+   * DSH passes `{ type: 'image', attachment: { attachmentId } }` and nothing else — the bytes
+   * live in the attachment store. Returning an empty map when no hook was supplied keeps unit
+   * tests working and makes the "dropped image" path explicit rather than invisible.
+   */
+  async #resolveImages(options: GenerateOptionsLike, signal?: AbortSignal): Promise<Map<string, { data: string; mediaType: string }>> {
+    const resolved = new Map<string, { data: string; mediaType: string }>()
+    if (!this.#resolveImage) return resolved
+    const messages = Array.isArray(options.messages) ? options.messages : []
+    const seen = new Set<string>()
+    for (const message of messages) {
+      const blocks = Array.isArray(message?.content) ? (message.content as ContentBlockLike[]) : []
+      for (const block of blocks) {
+        if (block?.type !== 'image') continue
+        const id = block.attachment?.attachmentId
+        if (typeof id !== 'string' || !id || seen.has(id)) continue
+        seen.add(id)
+        try {
+          const bytes = await this.#resolveImage({ ...block.attachment, attachmentId: id }, signal)
+          if (bytes && typeof bytes.data === 'string' && bytes.data) resolved.set(id, bytes)
+        } catch {
+          // A single unreadable attachment must not fail the turn: `droppedImage` turns it into
+          // a visible degradation instead of a thrown error.
+        }
+      }
+    }
+    return resolved
+  }
+
+  /** Resolve `promise`, or reject with TIMEOUT after `ms`. `MarvisError` only: see #transportError. */
+  #withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+    if (!(ms > 0)) return promise
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const ceiling = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new MarvisError(CODES.TIMEOUT, { detail: 'request timeout', retryable: true })), ms)
+      timer.unref?.()
+    })
+    // The losing promise keeps its rejection handled; see `readSse`.
+    promise.catch(() => {})
+    return Promise.race([promise, ceiling]).finally(() => {
+      if (timer !== undefined) clearTimeout(timer)
+    })
   }
 
   /** DSH tool schemas → OpenAI `tools`. */
@@ -409,6 +593,9 @@ export class CloudAdapter {
     try {
       await recordTurnUsage({
         file: usagePath({ home: this.#home, config: this.#config }),
+        // The gateway path attributes a turn to the account that answered; the cloud path
+        // did not, so a rotated turn was filed under nobody (v1.20 audit).
+        ...(this.#lastCredentials?.openid ? { accountId: this.#lastCredentials.openid } : {}),
         tokens: {
           input: usage.inputTokens,
           cacheRead: usage.cacheReadTokens,
@@ -449,11 +636,16 @@ export class CloudAdapter {
         // Writing `now + 7200` unconditionally shortened a healthy account to two hours and
         // made the console report it as expiring today. A renewal may extend, never truncate.
         const renewedExpiry = renewedExpiryOf(credentials.expiresAt, result.expiresInSeconds)
+        // Only an actual extension starts a new lease; see the note in `cloud-renewer.ts`.
+        const leaseStart = renewedExpiry > credentials.expiresAt ? Date.now() : credentials.savedAt
         const updated: CloudCredentials = {
           ...credentials,
           accessToken: result.accessToken || credentials.accessToken,
           expiresAt: renewedExpiry,
-          savedAt: Date.now(),
+          // v1.20: `savedAt` is the START of the lease, not the last touch. Writing "now" here
+          // made `shouldRefresh` recompute the lease from a shrinking window, so a 60-day login
+          // degenerated into an hourly refresh after a few renewals.
+          savedAt: leaseStart,
         }
         this.#lastCredentials = updated
         this.#persistRenewal(updated)
@@ -483,7 +675,22 @@ export class CloudAdapter {
     }
   }
 
+    /**
+   * A switched-to account must not outlive the call that switched. Every explicit exit path
+   * already called `clearOverride()`, but a consumer that stops iterating early (DSH aborts a
+   * turn, the UI cancels, a test breaks out of `for await`) never reaches them — and the next
+   * request then ran on the wrong account. A wrapper is the only place that runs on *every*
+   * exit, including an abandoned generator.
+   */
   async *stream(options: GenerateOptionsLike): AsyncGenerator<CloudStreamChunk> {
+    try {
+      yield* this.#streamImpl(options)
+    } finally {
+      this.#override = null
+    }
+  }
+
+  async *#streamImpl(options: GenerateOptionsLike): AsyncGenerator<CloudStreamChunk> {
     const locale = this.#locale
     let finished = false
     // A switched-to account lives for exactly one call. Clearing it on every exit path — error
@@ -541,11 +748,21 @@ export class CloudAdapter {
       return
     }
 
-    const messages = this.toCloudMessages(options)
+    const images = await this.#resolveImages(options, options.signal)
+    const built = this.#buildMessages(options, images)
+    const messages = built.messages
     const tools = this.toCloudTools(options.tools)
-    const hasImage = messages.some((m) => Array.isArray(m.content))
-    if (hasImage && !model.vision) {
+    // v1.20: the old gate tested `Array.isArray(m.content)`, which is true for EVERY request
+    // once the system prompt is folded into the first user turn — so a text-only turn against a
+    // non-vision model was refused as if it carried a picture. Ask the converter instead.
+    if (built.hasImage && !model.vision) {
       yield* finishError(new MarvisError(CODES.CONFIG, { detail: `model "${model.id}" does not accept images; use HY-Vision-2.0-instruct` }))
+      return
+    }
+    if (built.droppedImage) {
+      yield* finishError(new MarvisError(CODES.CONFIG, {
+        detail: 'an image in this conversation could not be read from the attachment store, so it cannot be sent; re-attach it and try again',
+      }))
       return
     }
 
@@ -560,6 +777,11 @@ export class CloudAdapter {
     // It also never switches for a code that says the REQUEST is wrong (400, context window,
     // content filter): another account would refuse it identically, and the user would wait for
     // a second round trip to learn nothing.
+    // One ceiling for the whole opening request (all account retries included). `any` keeps the
+    // caller's own signal authoritative: cancelling still aborts immediately.
+    const requestTimeout = AbortSignal.timeout(this.#requestTimeoutMs)
+    const requestSignal = options.signal ? AbortSignal.any([options.signal, requestTimeout]) : requestTimeout
+
     let response: Response
     try {
       let switches = 0
@@ -575,7 +797,7 @@ export class CloudAdapter {
               ...(tools.length > 0 ? { tools } : {}),
               maxTokens,
               ...(typeof options.temperature === 'number' ? { temperature: options.temperature } : {}),
-              ...(options.signal ? { signal: options.signal } : {}),
+              signal: requestSignal,
               // Ask for server-sent events so the caller sees text as it is produced instead of
               // waiting for the whole answer. The endpoint answers with `text/plain` rather than
               // `text/event-stream`, so the branch below keys off both.
@@ -585,8 +807,12 @@ export class CloudAdapter {
           )
           break
         } catch (err) {
-          const switchable = err instanceof MarvisError && cloudSwitchableOn(err.code)
-          if (!switchable || switches >= this.#maxSwitches || !this.#rotate || options.signal?.aborted) throw err
+          const decide = this.#switchableOn ?? cloudSwitchableOn
+          const switchable = err instanceof MarvisError && decide(err.code)
+          // A timeout is not an account problem: retrying it on another account just burns
+          // another ceiling, so only the caller's own cancel stops the switch loop early.
+          const timedOut = err instanceof MarvisError && err.code === CODES.TIMEOUT
+          if (!switchable || timedOut || switches >= this.#maxSwitches || !this.#rotate || options.signal?.aborted) throw err
           const failed = credentials
           const next = this.#rotate(failed, err as MarvisError, [...tried])
           if (!next) throw err
@@ -617,8 +843,13 @@ export class CloudAdapter {
       // A non-streaming body still arrives when a proxy strips the SSE framing; keep the
       // whole-answer path so those deployments keep working.
       try {
-        payload = (await response.json()) as typeof payload
+        // Same ceiling as the streaming path: a body that never finishes must not hold the turn.
+        payload = (await this.#withTimeout(response.json(), this.#requestTimeoutMs)) as typeof payload
       } catch (err) {
+        if (err instanceof MarvisError) {
+          yield* finishError(err)
+          return
+        }
         yield* finishError(new MarvisError(CODES.EMPTY_RESPONSE, { detail: 'response was not valid JSON', cause: err }))
         return
       }
@@ -634,7 +865,11 @@ export class CloudAdapter {
       }
 
       let index = 0
-      if (reasoning) {
+      // v1.20: `showReasoning` used to be honoured only by the local gateway path, so turning
+      // the switch off changed nothing on the cloud route — reasoning was 48.6% of all output
+      // in the audited session, i.e. the user paid for text they asked not to see. The content
+      // still counts as "the model said something", so EMPTY_RESPONSE keeps its meaning.
+      if (reasoning && this.#showReasoning) {
         const at = index++
         yield { type: 'block-start', index: at, blockType: 'reasoning' }
         yield { type: 'reasoning-delta', index: at, text: reasoning }
@@ -660,10 +895,11 @@ export class CloudAdapter {
 
       const usage = toCloudUsage(payload.usage)
       if (usage) {
-        // Ledger first, then emit: the `usage` chunk is the caller's signal that the turn is
-        // accounted for, so recording must not happen after it.
-        await this.recordUsage(usage)
+        // v1.20: emit first, then record. The ledger write takes the state lock, and with a
+        // contended lock it delayed the terminal signal by the full 5s timeout. `recordUsage`
+        // never throws, so a detached write is safe and the caller sees the turn end at once.
         yield { type: 'usage', usage }
+        void this.recordUsage(usage)
       }
 
       const finishReason = String(choice?.finish_reason ?? '')
@@ -707,16 +943,21 @@ export class CloudAdapter {
     }
 
     try {
-      for await (const frame of readSse(response, options.signal)) {
+      for await (const frame of readSse(response, options.signal, this.#idleTimeoutMs)) {
         sawFrame = true
         if (frame.usage) usage = toCloudUsage(frame.usage) ?? usage
         if (frame.reasoning) {
+          // Always accumulate: an open reasoning block must be closable, and the EMPTY_RESPONSE
+          // check below must still see that the model produced something. Only the chunks the
+          // user sees depend on the setting (v1.20).
           reasoningParts.push(frame.reasoning)
-          if (openReasoningAt < 0) {
-            openReasoningAt = nextIndex++
-            yield { type: 'block-start', index: openReasoningAt, blockType: 'reasoning' }
+          if (this.#showReasoning) {
+            if (openReasoningAt < 0) {
+              openReasoningAt = nextIndex++
+              yield { type: 'block-start', index: openReasoningAt, blockType: 'reasoning' }
+            }
+            yield { type: 'reasoning-delta', index: openReasoningAt, text: frame.reasoning }
           }
-          yield { type: 'reasoning-delta', index: openReasoningAt, text: frame.reasoning }
         }
         if (frame.content) {
           textParts.push(frame.content)
@@ -778,14 +1019,18 @@ export class CloudAdapter {
       return
     }
 
+    // v1.20: snapshot before closing, because `closeBlocks()` clears `calls` — the old
+    // `calls.size > 0` test ran afterwards and was therefore always false.
+    const hadToolCalls = calls.size > 0
     yield* closeBlocks()
     if (usage) {
-      await this.recordUsage(usage)
+      // Emit before recording: see the non-streaming branch above.
       yield { type: 'usage', usage }
+      void this.recordUsage(usage)
     }
-    const reason = calls.size > 0 || finishReason === 'tool_calls'
+    const reason = hadToolCalls || finishReason === 'tool_calls'
       ? { kind: 'tool-calls' as const }
-      : finishReason === 'length'
+      : finishReason === 'length' || finishReason === 'max-tokens'
         ? { kind: 'max-tokens' as const }
         : { kind: 'stop' as const }
     finished = true

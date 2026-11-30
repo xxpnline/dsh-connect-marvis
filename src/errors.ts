@@ -146,8 +146,11 @@ const TEXT: Record<string, { en: string; zh: string }> = {
     zh: '没有可用的 Marvis 账号。请用 `dsh-connect-marvis accounts add`（或 `login`）添加。',
   },
   MARVIS_STATE_LOCK_TIMEOUT: {
-    en: 'Timed out waiting for the Marvis state lock; another process is holding it. Retry after the running request finishes.',
-    zh: '等待 Marvis 状态锁超时，另一个进程正持有该锁。请等当前请求结束后重试。',
+    // The detail carries the lock path. Naming it is the difference between a message that
+    // helps and one that tells the user to wait forever: when the holder died, only deleting
+    // the file unblocks them, and nothing else in the product names that file.
+    en: 'Timed out waiting for the Marvis state lock; another process is holding it. Retry after the running request finishes — if nothing is running, delete the lock file named in the detail and retry.',
+    zh: '等待 Marvis 状态锁超时，另一个进程正持有该锁。请等当前请求结束后重试；如果确实没有请求在跑，删除详情中给出的锁文件后重试。',
   },
   MARVIS_STATE_CORRUPT: {
     en: 'A Marvis state file is unreadable or corrupt. Inspect the path in the detail and remove/fix it; the adapter fails closed until then.',

@@ -212,6 +212,7 @@ test('T08b the cloud-only install reports the cloud verdicts and none of the gat
   assert.deepEqual(ids, [
     'budget.over',
     'cloud.active',
+    'cloud.addon',
     'cloud.credits',
     'cloud.renewal',
     'cloud.usable',

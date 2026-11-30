@@ -60,16 +60,17 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'activity.test.mjs', sha256: 'cad5e54a24af771eac34b83eb86f87282a34f969960f2157f4d136d68cd7520a' },
   { name: 'adapter.test.mjs', sha256: '1f1b926136e18d8294f290dd1ed6b63d925afb535d02266eaeb020f66631d3bf' },
   { name: 'bin.test.mjs', sha256: '8c31fdb8814a9e88bc2a94fc97e7333175ee15b4310255fd9784ae53409a434f' },
-  { name: 'capabilities.test.mjs', sha256: '3be5e18cb3d13c027f3d3841c2e69fc8e0552428ac44bbb7b6f929399c093678' },
-  { name: 'check-hints.test.mjs', sha256: '70520aa44150f044b35ece16991c90a5e42047e076fbcbfcad786a88d281fe10' },
+  { name: 'capabilities.test.mjs', sha256: '2e4ab33ae9cb8a938db1ede28a28abe2f6a98bdd13b194e820bfef12fa8ba3f4' },
+  { name: 'check-hints.test.mjs', sha256: 'b0a2dc2dea9091a565c1855ded66f1720401fb762f997b8d87166402f3ff14f4' },
   { name: 'client.test.mjs', sha256: '64f9889c7a3f0e3f458e847961b36919032cd558b07e0f0da892ee64a1c84810' },
   { name: 'cloud-accounts.test.mjs', sha256: '662b22619355bdc603e8abdf419e83994207848907ed523ab5cfb8515f6d15a8' },
-  { name: 'cloud-adapter.test.mjs', sha256: '9ceb5896f1bca589cd548e02ec746f5ed7bb8e2b51e2a609664e3fe7229d3a85' },
+  { name: 'cloud-adapter.test.mjs', sha256: '7d5916f59efb2f14586b1d8c9f1bf13ec1893af83abb83f41c6196b5342a1d78' },
   { name: 'cloud-beacon.test.mjs', sha256: '96054d89cd696ef7daf8a2903fd92acdf4c546a9e0ecc0f8e74c329d193ab58b' },
   { name: 'cloud-checks.test.mjs', sha256: 'afdd90809c6409ad78667f9b518a331b83f358a44bece243ee7c1727c47907ff' },
-  { name: 'cloud-client.test.mjs', sha256: 'f845903f71569c63458983aa4501bc4b9d8c22fd420b6f37882485df527cfa59' },
+  { name: 'cloud-client.test.mjs', sha256: '2a17b16d5a0d5db8861f4524ed08324dc24cdc9e6cbf5f38a66dfd42e0c897ec' },
   { name: 'cloud-config.test.mjs', sha256: '832034ea95b75778ab39935ae549f93985c58a1c9b856229e8e505ef2af0ca41' },
-  { name: 'cloud-credentials.test.mjs', sha256: 'bba17a65e350a26f3716d682cfcd35c3cc6d6e463f0c365dae5cb11c720bd24c' },
+  { name: 'cloud-credentials.test.mjs', sha256: '54ebd783e97c1712e30425cabd47d84fcd0334f33928b9875a4ebce7bf274e1f' },
+  { name: 'cloud-images.test.mjs', sha256: 'eb046e4026bbc1443b6c16419a17e8603bfa9ff29f812f82786aa0973b8f7f51' },
   { name: 'cloud-models.test.mjs', sha256: 'd0e23c2a26067bbe506eb47353687008438fb7326669b41810779b2028371c30' },
   { name: 'cloud-pool.test.mjs', sha256: '8c58312d832b90ed1c6c1a5335b43eb1876be9f6829557984f4b9de3b014a2ca' },
   { name: 'cloud-refresh.test.mjs', sha256: '1fb8e9ff7b75fc19f8dd74e3164379a3161ee80b8921f47f50d4490bf92ab3f0' },
@@ -142,10 +143,10 @@ export const APPROVED_TEST_FILES = Object.freeze([
  * and a one-sided edit is red. Neither copy is privileged — the PAIR is the anchor, which is why
  * the failure message says "the two copies disagree" rather than "you edited the wrong file".
  */
-export const ANCHOR_MIN_PASS = 1735
+export const ANCHOR_MIN_PASS = 1761
 
 /** Second anchor for the minimum test-file count. See `ANCHOR_MIN_PASS`. */
-export const ANCHOR_MIN_TEST_FILES = 77
+export const ANCHOR_MIN_TEST_FILES = 78
 
 const BEGIN = '// --- BEGIN GENERATED ROWS'
 const END = '// --- END GENERATED ROWS'

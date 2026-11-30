@@ -74,6 +74,8 @@ export const APPROVED_RUNTIME_MODULES = Object.freeze([
   'cloud-checks',
   'cloud-models',
   'cloud-adapter',
+  // --- v1.20 durable image attachments (1) ---
+  'cloud-images',
   'cloud-config',
   // --- v0.8.0 cloud account vault (2) ---
   'cloud-accounts',

@@ -158,11 +158,24 @@ test('C-ADP11 an image that already carries a data URL is not double-prefixed', 
   assert.equal(result.content[0].image_url.url, 'data:image/png;base64:AAAA')
 })
 
-test('C-ADP12 a durable attachment reference is skipped rather than forwarded as garbage', () => {
+test('C-ADP12 a durable attachment reference resolves through the injected reader', () => {
   const { adapter } = adapterWith([])
-  const result = adapter.toCloudContent([{ type: 'image', attachment: { id: 'att_1' } }, { type: 'text', text: 'see image' }])
-  assert.equal(result.hasImage, false)
-  assert.equal(result.content, 'see image')
+  const ref = { attachmentId: 'sha256:abc', mediaType: 'image/png', width: 64, height: 32, bytes: 900 }
+  const resolved = new Map([['sha256:abc', { data: 'QUJD', mediaType: 'image/png' }]])
+  const out = adapter.toCloudContent([{ type: 'image', attachment: ref }], resolved)
+  assert.deepEqual(out.content, [{ type: 'image_url', image_url: { url: 'data:image/png;base64,QUJD' } }])
+  assert.equal(out.hasImage, true)
+  assert.equal(out.droppedImage, false)
+})
+
+test('C-ADP12b an unresolvable attachment is reported, not silently dropped', () => {
+  const { adapter } = adapterWith([])
+  const out = adapter.toCloudContent([{ type: 'image', attachment: { attachmentId: 'sha256:missing', mediaType: 'image/png' } }])
+  // Nothing survived, so the block list collapses to an empty string — the point of the test is
+  // that `droppedImage` carries the loss instead of it disappearing.
+  assert.equal(out.content, '')
+  assert.equal(out.hasImage, false)
+  assert.equal(out.droppedImage, true)
 })
 
 test('C-ADP13 toCloudMessages folds the system prompt into the first user turn', () => {
@@ -288,7 +301,7 @@ test('C-ADP20 a text-only response emits start/delta/end, usage, then finish', a
 test('C-ADP21 reasoning is emitted in its own block before text', async () => {
   const { adapter } = adapterWith([
     chatResponse({ choices: [{ message: { reasoning_content: 'thinking', content: 'answer' }, finish_reason: 'stop' }] }),
-  ])
+  ], { showReasoning: true })
   const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
   assert.deepEqual(chunks.map((c) => c.type), [
     'block-start', 'reasoning-delta', 'block-end',
@@ -320,7 +333,7 @@ test('C-ADP22 every block-start is closed by a matching block-end of the same ty
 test('C-ADP23 block indexes increase from zero without gaps', async () => {
   const { adapter } = adapterWith([
     chatResponse({ choices: [{ message: { reasoning_content: 'r', content: 'c' }, finish_reason: 'stop' }] }),
-  ])
+  ], { showReasoning: true })
   const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
   const starts = chunks.filter((c) => c.type === 'block-start').map((c) => c.index)
   assert.deepEqual(starts, [0, 1])
@@ -475,7 +488,7 @@ test('C-ADP36 streamed text arrives as separate deltas inside one text block', a
 test('C-ADP37 streamed reasoning closes before the text block opens', async () => {
   const { adapter } = adapterWith([
     sseResponse([reasoningFrame('想'), reasoningFrame('一下'), textFrame('答'), finishFrame('stop')]),
-  ])
+  ], { showReasoning: true })
   const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
   assert.deepEqual(chunks.map((c) => c.type), [
     'block-start', 'reasoning-delta', 'reasoning-delta', 'block-end',
@@ -685,7 +698,10 @@ test('C-ADP47 a renewed token is written back to cloud-accounts.json', async () 
     const account = activeAccount({ home: box.home, env: box.env })
     assert.equal(account.accessToken, renewed, 'the vault must hold the token that was actually used')
     assert.ok(account.expiresAt > nowSeconds + 2_500_000, `expiry should have moved a full lease forward, got ${account.expiresAt}`)
-    assert.ok(account.savedAt >= Date.now() - 60_000, 'the capture timestamp moves with the renewal')
+    // This fixture really does get a new lease (ten minutes left, thirty days granted), so the
+    // start moves with it. K-REN06 pins the opposite half: a short reply must never shorten a
+    // long lease, and must never move the start either.
+    assert.ok(account.savedAt >= Date.now() - 60_000, 'the lease start moves with a genuinely new lease')
     // The file on disk, not just the read-through cache.
     const onDisk = JSON.parse(readFileSync(cloudAccountsPath({ home: box.home, env: box.env }), 'utf8'))
     assert.equal(onDisk.accounts[0].accessToken, renewed)

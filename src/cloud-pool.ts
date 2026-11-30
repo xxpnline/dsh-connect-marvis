@@ -23,6 +23,13 @@ import { join } from 'node:path'
 import { CODES, MarvisError } from './errors.js'
 import { readState, stateDir, writeState } from './state-store.js'
 import { readCloudAccounts } from './cloud-accounts.js'
+import { switchableOn } from './pool.js'
+
+/**
+ * The shape `switchableOn` accepts, derived from its own signature so this file never has to
+ * widen `pool.ts`'s export surface just to name the type.
+ */
+type CloudSwitchPolicy = Parameters<typeof switchableOn>[1]
 import type { CloudAccountRecord, CloudAccountsOptions } from './cloud-accounts.js'
 
 export const CLOUD_POOL_FILE = 'cloud-pool.json'
@@ -154,8 +161,15 @@ export function benchOf(openid: string, options: CloudPoolOptions = {}): CloudBe
   return bench && bench.until > now ? bench : null
 }
 
-/** Provider codes that mean "this account cannot answer right now" rather than "the request is bad". */
-export function cloudSwitchableOn(code: string): boolean {
+/**
+ * Provider codes that mean "this account cannot answer right now" rather than "the request is bad".
+ *
+ * When a policy is supplied the per-code switches decide, exactly as they do on the local gateway
+ * path: v1.19 and earlier read the policy only to size the bench window, so turning automatic
+ * switching off still switched accounts.
+ */
+export function cloudSwitchableOn(code: string, policy?: CloudSwitchPolicy | null): boolean {
+  if (policy) return switchableOn(code, policy)
   return code === CODES.AUTH || code === CODES.QUOTA || code === CODES.RATE_LIMITED || code === CODES.COOLDOWN
 }
 

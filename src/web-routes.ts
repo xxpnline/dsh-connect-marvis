@@ -29,6 +29,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { AccountStore } from './accounts.js'
 import { readActivity } from './activity.js'
 import { normalizeConfig } from './config.js'
+import { setConfiguredStateDir } from './state-store.js'
 import { CODES, MarvisError, messageFor, type Locale } from './errors.js'
 import { checkHealth } from './gateway.js'
 import { readIdentity } from './identity.js'
@@ -159,6 +160,10 @@ type WebConfig = Parameters<typeof normalizeConfig>[0]
  */
 function context({ config, home, env = process.env, locale = 'en', deps = {} }: RouteOptions = {}) {
   const normalized = normalizeConfig(config as WebConfig) as MarvisConfigWithIndex
+  // Same reason as in `apply()`: the routes read the vault, the pool policy and the activity
+  // log through modules that only speak {home, env}. Re-installing per request also means a
+  // config change is picked up without a plugin reload.
+  setConfiguredStateDir(normalized.stateDir)
   // v1.15.1: `cloudOnly` and `cloudEnabled` are display switches, not adapter settings, so they
   // sit outside normalizeConfig's frozen field table -- normalising would drop them and leave
   // only the env var working here, while `apply()` reads its switch off the raw input and the

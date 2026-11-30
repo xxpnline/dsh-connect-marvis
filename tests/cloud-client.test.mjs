@@ -426,8 +426,12 @@ test('C-CLI34 reasoningTokens is omitted when zero, never emitted as 0', () => {
   assert.equal('reasoningTokens' in usage, false)
 })
 
-test('C-CLI35 a cache count larger than the prompt cannot produce a negative input count', () => {
+test('C-CLI35 a cache count larger than the prompt is clamped, never netted against a negative input', () => {
+  // v1.20: the old code did `max(0, prompt - cached)`, so a bogus report of 50 cached tokens on
+  // a 10-token prompt produced input=0 and cached=50 — the ledger counted more cache than the
+  // prompt ever held. Clamp the cache to the prompt instead.
   const usage = toCloudUsage({ prompt_tokens: 10, completion_tokens: 1, prompt_tokens_details: { cached_tokens: 50 } })
+  assert.equal(usage.cacheReadTokens, 10)
   assert.equal(usage.inputTokens, 0)
 })
 

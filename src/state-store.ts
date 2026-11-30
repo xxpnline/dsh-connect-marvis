@@ -115,16 +115,44 @@ interface StateDirOptions {
 }
 
 /**
+ * The directory the user asked for in the config, when one is in force.
+ *
+ * Module-level on purpose: the six identity modules are reached through `stateDir()` from
+ * dozens of call sites that never see the config object, and threading a parameter through all
+ * of them would leave the next new file with the same hole. A DSH process serves one profile,
+ * so there is exactly one answer per process; `resetConfiguredStateDir()` exists for tests.
+ */
+let configuredStateDir: string | undefined
+
+/** Install (or clear, with `undefined`) the config's `stateDir` for this process. */
+export function setConfiguredStateDir(dir: unknown): void {
+  configuredStateDir = typeof dir === 'string' && dir.trim() ? dir.trim() : undefined
+}
+
+/** Forget the config override; tests call this between cases. */
+export function resetConfiguredStateDir(): void {
+  configuredStateDir = undefined
+}
+
+/**
  * Resolve the directory that owns the v0.2 state files.
  *
- * Precedence: `MARVIS_STATE_DIR` (explicit override used by tests/simulation) wins over
- * `<DSH_HOME>/marvis`; without DSH_HOME we fall back to `~/.dsh/marvis`.
+ * Precedence: `MARVIS_STATE_DIR` (explicit override used by tests/simulation) wins over the
+ * config's `stateDir`, which wins over `<DSH_HOME>/marvis`; without DSH_HOME we fall back to
+ * `~/.dsh/marvis`.
  */
-export function stateDir({ home = process.env.DSH_HOME, env = process.env }: StateDirOptions = {}): string {
+export function stateDir({ home, env = process.env }: StateDirOptions = {}): string {
   if (env && typeof env.MARVIS_STATE_DIR === 'string' && env.MARVIS_STATE_DIR.trim()) {
     return env.MARVIS_STATE_DIR
   }
-  const root = typeof home === 'string' && home.trim() ? home : join(homedir(), '.dsh')
+  // An explicit home always wins: it is how a caller scopes *this* read (tests, and any
+  // "read that other profile" path). The configured directory only fills the gap when the
+  // caller has no opinion — see the note on `configuredStateDir`.
+  const explicit = typeof home === 'string' && home.trim() ? home.trim() : ''
+  if (explicit) return join(explicit, 'marvis')
+  if (configuredStateDir !== undefined) return configuredStateDir
+  const root =
+    typeof process.env.DSH_HOME === 'string' && process.env.DSH_HOME.trim() ? process.env.DSH_HOME : join(homedir(), '.dsh')
   return join(root, 'marvis')
 }
 
