@@ -763,3 +763,23 @@ single-flight），按作用域分键；`src/web-routes.ts` 的钱包分支改�
 ③ 中途怀疑「每次 append 都整份重读 = O(file)」，实测 30,000 次追加后尺寸稳定在 215 KB 左右，说明裁剪
 确实生效，**真正的问题只是字节/字符单位错位**，别把结论说大。
 全量 **1940 tests / 1939 pass / 0 fail / 1 skip / 110 文件**；地板 1939、110。
+
+## R32 — 导入活账号时会话读的是「这台机器」的金库，不是调用方指定的那个
+
+**缺陷**：`importLiveAccount(options)` 和其它金库 mutator 一样接受 `{ home, env }`，HTTP 路由也确实把请求
+上下文传进来了。但它内部调的是 `readCredentials()`——**不带参数**，于是 `defaultCookieDb()` 去读
+`process.env`，而不是 `options.env`。在便携 profile、第二个 Windows 账户、或任何把 APPDATA 指到别处的
+测试里，导入会静默去读这台机器**真实**的 cookie jar —— 正是调用方想避开的那一个。
+
+更麻烦的是它让这条路径**根本没法测**：要走到它就必须碰真实 profile，所以一直没人发现。
+
+**修法**：`readCredentials(options.env ? defaultCookieDb(options.env) : undefined)`——有 `env` 就按它解析
+路径，没有就保持原来的无参默认，所有既有调用方行为不变。
+
+**测试**：`tests/import-env.test.mjs` R32a–R32c（路径按 APPDATA 走、导入真的读到指定 jar、空 env 时
+fail-closed 抛 `MARVIS_AUTH` 而不是回落到真实 profile）。修复前 R32b 红（`code: 'MARVIS_AUTH'`——
+它去读了真实机器上的 jar 而那里没有这个夹具账号）。
+**测试踩坑**：`.v2-test/targets/cloud-credentials.js` 里没有 `writeCookieDbForTest` 这种测试缝，我最初
+在测试里 import 了一个不存在的东西；改成在测试文件内直接用 `node:sqlite` 的 `DatabaseSync` 建一张
+Chromium 形状的 `cookies` 表（参照 `tests/cloud-credentials.test.mjs:54-57` 的写法）。
+全量 **1943 tests / 1942 pass / 0 fail / 1 skip / 111 文件**；地板 1942、111。
