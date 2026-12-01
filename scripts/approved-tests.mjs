@@ -117,6 +117,7 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'risk-log.test.mjs', sha256: '6336ed98f758c95489cec45a2b6e07c716f70c37b6750fb52eceb7b9b0d967c7' },
   { name: 'scripts-args.test.mjs', sha256: '11e1d679b12ac32e46a45ecdee26406176d0f326a1f43e7e73bd2fbc47d07f46' },
   { name: 'settings-ns.test.mjs', sha256: '5673ed642b3894bf8bd49f7c91a6848345f91c9d4574634354191aee63fef309' },
+  { name: 'state-lock-sync-stale.test.mjs', sha256: 'f09aac16f777f032d1126b185322d3e4b9f0fa6b3345c4a039067f132a2029a5' },
   { name: 'state-store.test.mjs', sha256: 'a7c968b7daaea9d11d454f9ca2c85d015813450d3de15a1bf738a2acdf353d9d' },
   { name: 'stream-map.test.mjs', sha256: '6c634b6b7e7be414b307d62ee7302559d5d9e37cf5f7cb116bc71681d50158a6' },
   { name: 'tokens.test.mjs', sha256: '43c676aad0c092d0964baebe4694b2129466f9eac8902464f32871828413fb30' },
@@ -168,10 +169,10 @@ export const APPROVED_TEST_FILES = Object.freeze([
  * and a one-sided edit is red. Neither copy is privileged — the PAIR is the anchor, which is why
  * the failure message says "the two copies disagree" rather than "you edited the wrong file".
  */
-export const ANCHOR_MIN_PASS = 1912
+export const ANCHOR_MIN_PASS = 1916
 
 /** Second anchor for the minimum test-file count. See `ANCHOR_MIN_PASS`. */
-export const ANCHOR_MIN_TEST_FILES = 103
+export const ANCHOR_MIN_TEST_FILES = 104
 
 const BEGIN = '// --- BEGIN GENERATED ROWS'
 const END = '// --- END GENERATED ROWS'

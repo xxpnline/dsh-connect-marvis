@@ -626,3 +626,23 @@ single-flight（与 `/summary` 背后的钱包读同一形状）：同 key 的�
 **测试**：`tests/activity-secret-shape.test.mjs` R24a–R24d 4/4（400 字符 opaque 不落盘；uskey/
 hex32/base64/uuid 四种真实形状都被替换；短合法值全部存活；`scrubText` 三条老规则与边界不变）。
 全量 **1913 tests / 1912 pass / 0 fail / 1 skip / 103 文件**；地板 1912、103。
+
+## R25 — 同步锁会抢走还活着的持有者（异步锁早就修过这条）
+
+**问题**：`withStateLock`（异步路径）在早前一轮学到：mtime 超过 `staleMs` 是**必要不充分**条件。
+临界区可以合法地比 deadline 更长（忙的 Windows 上 fsync、大的 usage 文件、被调试器暂停的进程），
+回收这样的锁等于让第二个写者进入，而第一个还在里面 —— 当时实测 20 次自增丢 19 次，修法是回收前要求
+`holderIsGone(pid) === true`。
+
+**同步锁（`withStateLockSync` 里的 `reclaimSync`）从来没有拿到这个修复**，它只按
+`Date.now() - stat.mtimeMs > staleMs` 判断。走这条路的是最要紧的两样东西：凭据金库（存 token）与
+冷却表（存「这个账号先别重试」）。同一个缺陷，出现在握着秘密的那条路径上。
+
+**修法**（`src/state-store.ts` 的 `reclaimSync`）：读锁里的 pid，只有 `holderIsGone(pid) === true`
+（ESRCH）才回收；pid 读不出、读不了、或者是自己 → 一律不回收。注释把「mtime 只是必要条件」与
+「为什么这条路径尤其不能猜」写清楚。rename-aside 的原子性保持不变。
+
+**测试**：`tests/state-lock-sync-stale.test.mjs` R25a–R25d（活着的慢持有者不被抢、
+可证明已死的持有者仍被回收、新鲜的锁不回收、读不出 pid 的锁当活的处理）。
+修复前 R25a/R25d 红、修复后 4/4。全量 **1917 tests / 1916 pass / 0 fail / 1 skip / 104 文件**；
+地板 1916、104。
