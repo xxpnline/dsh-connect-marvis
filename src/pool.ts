@@ -31,7 +31,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import { CODES, messageFor } from './errors.js'
-import { readState, stateDir, writeState } from './state-store.js'
+import { readState, stateDir, withStateLock, writeState } from './state-store.js'
 import { isRecord } from './util.js'
 
 export const POOL_POLICY_FILE = 'pool-policy.json'
@@ -148,12 +148,39 @@ export function readPolicy({ home, env = process.env }: PolicyOptions = {}): Loa
  * Persist a partial policy and return the merged result. Values are clamped first; a key
  * that is not part of the schema is ignored rather than written.
  */
+/**
+ * How long a policy save waits for another writer.
+ *
+ * This is a user pressing "save", so it can afford to wait longer than the retry-path files, but
+ * not forever: a lock left behind by a killed process must not hang the button.
+ */
+const POLICY_LOCK_TIMEOUT_MS = 4_000
+
+/**
+ * Merge a patch into the stored policy and write it back.
+ *
+ * v1.24.19: the read-modify-write below is now serialised across processes. Without the lock two
+ * DSH windows (or a window and the CLI) each read the old document and each write their own
+ * merge, so the second silently reverts the first — and both report success. The window for it is
+ * small, which is exactly why it would never be reported as a bug: the panel just shows a switch
+ * flipped back.
+ *
+ * The whole read-merge-write happens inside the lock, not just the write: a merge computed from a
+ * document read before the lock is the same lost update with extra steps.
+ */
 export async function writePolicy({ home, env = process.env }: PolicyOptions = {}, patch: Record<string, unknown> = {}): Promise<LoadedPolicy> {
-  const before = readPolicy({ home, env })
-  const merged = normalizePolicy({ ...before, ...patch })
-  // The state directory may not exist yet on a fresh profile; writeState assumes its parent.
-  mkdirSync(dirname(before.file), { recursive: true })
-  await writeState(before.file, { ...merged, updatedAt: new Date().toISOString() })
+  const file = policyPath(home, env)
+  // The state directory may not exist yet on a fresh profile; the lock and the write both assume it.
+  mkdirSync(dirname(file), { recursive: true })
+  await withStateLock(
+    `${file}.lock`,
+    async () => {
+      const before = readPolicy({ home, env })
+      const merged = normalizePolicy({ ...before, ...patch })
+      await writeState(before.file, { ...merged, updatedAt: new Date().toISOString() })
+    },
+    { timeoutMs: POLICY_LOCK_TIMEOUT_MS },
+  )
   return readPolicy({ home, env })
 }
 
