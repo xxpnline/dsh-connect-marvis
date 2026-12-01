@@ -30,7 +30,7 @@
  * why the QR flow keeps the callback host unreachable and comes here instead.
  */
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, chmodSync } from 'node:fs'
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import { readCredentials, type CloudCredentials } from './cloud-credentials.js'
@@ -171,15 +171,137 @@ export function writeCloudAccounts(state: CloudAccountState, options: CloudAccou
   }
   const file = cloudAccountsPath(options)
   mkdirSync(dirname(file), { recursive: true })
-  const staging = `${file}.tmp-${process.pid}`
-  writeFileSync(staging, `${JSON.stringify(state, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
-  renameSync(staging, file)
+  // The staging name carries random bytes, not just the pid: two writers in the same process
+  // (the renewal loop persists one account while the console renames another) would otherwise
+  // open the *same* temp path, and the second rename would move a file the first already moved.
+  const staging = `${file}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`
+  try {
+    writeFileSync(staging, `${JSON.stringify(state, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
+    renameSync(staging, file)
+  } catch (err) {
+    try {
+      rmSync(staging, { force: true })
+    } catch {
+      /* best effort */
+    }
+    throw err
+  }
   try {
     chmodSync(file, 0o600)
   } catch {
     /* NTFS: best effort only, see the module header */
   }
   return file
+}
+
+/** How long a vault mutation waits for another writer before giving up. */
+const VAULT_LOCK_TIMEOUT_MS = 4_000
+
+/** A lock file nobody has touched for this long belongs to a process that died holding it. */
+const VAULT_LOCK_STALE_MS = 20_000
+
+/** Poll interval while waiting for the vault lock. */
+const VAULT_LOCK_POLL_MS = 15
+
+function vaultSleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+/**
+ * Serialise one vault mutation across processes.
+ *
+ * The vault is the only state file holding live credentials, and the first attempt at fixing the
+ * lost-update bug used compare-and-retry on a content hash — which is not a lock. Two processes
+ * can both read, both compare cleanly, and both rename; the test kept losing one account between
+ * one and three runs in five. The failure mode is silent (one fewer account next launch), so it
+ * has to be excluded structurally rather than made unlikely.
+ *
+ * `open(path, 'wx')` is the one primitive that is atomic across processes on both NTFS and POSIX.
+ * A stale lock (its mtime is older than VAULT_LOCK_STALE_MS, which can only happen when a process
+ * died inside the section) is reclaimed by renaming it aside first, so two reclaimers cannot both
+ * then create the lock.
+ *
+ * This is deliberately sync: every caller is already sync, and making them async would ripple
+ * `await` through the route layer for a file that is written a few times per minute.
+ */
+function withVaultLock<T>(file: string, run: () => T): T {
+  const lockPath = `${file}.lock`
+  const deadline = Date.now() + VAULT_LOCK_TIMEOUT_MS
+  let fd: number | null = null
+  for (;;) {
+    try {
+      fd = openSync(lockPath, 'wx', 0o600)
+      break
+    } catch (err) {
+      const contended = isRecord(err) && (err.code === 'EEXIST' || err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY')
+      if (!contended) throw err
+      // A sharing violation means the holder is mid-unlink: it is leaving, not stale.
+      if (err.code === 'EEXIST' && reclaimIfStale(lockPath)) continue
+      if (Date.now() > deadline) {
+        throw new MarvisError(CODES.STATE_LOCK_TIMEOUT, { detail: lockPath })
+      }
+      vaultSleepSync(VAULT_LOCK_POLL_MS)
+    }
+  }
+  try {
+    writeSync(fd, JSON.stringify({ pid: process.pid, at: Date.now() }))
+  } catch {
+    /* the lock file's content is advisory only; its existence is the lock */
+  } finally {
+    closeSync(fd)
+  }
+  try {
+    return run()
+  } finally {
+    try {
+      rmSync(lockPath, { force: true })
+    } catch {
+      /* a lock we cannot remove will be reclaimed as stale by the next writer */
+    }
+  }
+}
+
+/**
+ * Remove a lock whose holder is provably gone.
+ *
+ * The rename-aside trick matters: if two waiters both decide the lock is stale and both call
+ * `unlink`, the second one deletes the fresh lock the first just created, and two writers end up
+ * inside the section. Renaming is atomic, so only one waiter can move that exact file.
+ */
+function reclaimIfStale(lockPath: string): boolean {
+  try {
+    const stat = statSync(lockPath)
+    if (Date.now() - Number(stat.mtimeMs) <= VAULT_LOCK_STALE_MS) return false
+  } catch {
+    return true
+  }
+  const aside = `${lockPath}.stale-${randomBytes(4).toString('hex')}`
+  try {
+    renameSync(lockPath, aside)
+    rmSync(aside, { force: true })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Read-modify-write the vault under the cross-process lock.
+ *
+ * Every mutator routes through here. A missing lock file is created; a lock left by a killed
+ * process is reclaimed once it is stale; a lock held by a live writer is waited out for up to
+ * VAULT_LOCK_TIMEOUT_MS and then reported as STATE_LOCK_TIMEOUT — the same code the rest of the
+ * state layer uses, so the console already knows how to phrase it.
+ */
+function mutateVaultSync<T>(options: CloudAccountsOptions, mutate: (state: CloudAccountState) => T): T {
+  const file = cloudAccountsPath(options)
+  mkdirSync(dirname(file), { recursive: true })
+  return withVaultLock(file, () => {
+    const state = readCloudAccounts(options)
+    const result = mutate(state)
+    writeCloudAccounts(state, options)
+    return result
+  })
 }
 
 export function tailOf(openid: string): string {
@@ -210,46 +332,46 @@ export function listAccounts(options: CloudAccountsOptions = {}): { active: stri
 
 /** Insert or replace one account; the first account becomes active. */
 export function upsertAccount(record: CloudAccountRecord, options: CloudAccountsOptions = {}): CloudAccountState {
-  const state = readCloudAccounts(options)
-  const index = state.accounts.findIndex((item) => item.openid === record.openid)
-  if (index >= 0) state.accounts[index] = { ...state.accounts[index], ...record }
-  else state.accounts.push(record)
-  if (!state.active) state.active = record.openid
-  writeCloudAccounts(state, options)
-  return state
+  return mutateVaultSync(options, (state) => {
+    const index = state.accounts.findIndex((item) => item.openid === record.openid)
+    if (index >= 0) state.accounts[index] = { ...state.accounts[index], ...record }
+    else state.accounts.push(record)
+    if (!state.active) state.active = record.openid
+    return state
+  })
 }
 
 export function removeAccount(openid: string, options: CloudAccountsOptions = {}): CloudAccountState {
-  const state = readCloudAccounts(options)
-  const before = state.accounts.length
-  state.accounts = state.accounts.filter((item) => item.openid !== openid)
-  if (state.accounts.length === before) {
-    throw new MarvisError(CODES.CONFIG, { detail: `no such account: ${tailOf(openid)}` })
-  }
-  if (state.active === openid) state.active = state.accounts[0]?.openid ?? null
-  writeCloudAccounts(state, options)
-  return state
+  return mutateVaultSync(options, (state) => {
+    const before = state.accounts.length
+    state.accounts = state.accounts.filter((item) => item.openid !== openid)
+    if (state.accounts.length === before) {
+      throw new MarvisError(CODES.CONFIG, { detail: `no such account: ${tailOf(openid)}` })
+    }
+    if (state.active === openid) state.active = state.accounts[0]?.openid ?? null
+    return state
+  })
 }
 
 export function selectAccount(openid: string, options: CloudAccountsOptions = {}): CloudAccountState {
-  const state = readCloudAccounts(options)
-  if (!state.accounts.some((item) => item.openid === openid)) {
-    throw new MarvisError(CODES.CONFIG, { detail: `no such account: ${tailOf(openid)}` })
-  }
-  state.active = openid
-  writeCloudAccounts(state, options)
-  return state
+  return mutateVaultSync(options, (state) => {
+    if (!state.accounts.some((item) => item.openid === openid)) {
+      throw new MarvisError(CODES.CONFIG, { detail: `no such account: ${tailOf(openid)}` })
+    }
+    state.active = openid
+    return state
+  })
 }
 
 export function renameAccount(openid: string, label: string, options: CloudAccountsOptions = {}): CloudAccountState {
   const clean = label.trim().slice(0, 40)
   if (!clean) throw new MarvisError(CODES.CONFIG, { detail: 'a name cannot be empty' })
-  const state = readCloudAccounts(options)
-  const record = state.accounts.find((item) => item.openid === openid)
-  if (!record) throw new MarvisError(CODES.CONFIG, { detail: `no such account: ${tailOf(openid)}` })
-  record.label = clean
-  writeCloudAccounts(state, options)
-  return state
+  return mutateVaultSync(options, (state) => {
+    const record = state.accounts.find((item) => item.openid === openid)
+    if (!record) throw new MarvisError(CODES.CONFIG, { detail: `no such account: ${tailOf(openid)}` })
+    record.label = clean
+    return state
+  })
 }
 
 /**
@@ -267,22 +389,22 @@ export function updateAccountTokens(
   patch: { accessToken?: string; refreshToken?: string; expiresAt?: number; savedAt?: number },
   options: CloudAccountsOptions = {},
 ): CloudAccountState {
-  const state = readCloudAccounts(options)
-  const record = state.accounts.find((item) => item.openid === openid)
-  if (!record) throw new MarvisError(CODES.CONFIG, { detail: `no such account: ${tailOf(openid)}` })
-  if (typeof patch.accessToken === 'string' && patch.accessToken) record.accessToken = patch.accessToken
-  if (typeof patch.refreshToken === 'string' && patch.refreshToken) record.refreshToken = patch.refreshToken
-  // `savedAt` is the issue time the renewal window is derived from, so a freshly granted lease
-  // must move it too — otherwise the next start would measure the new expiry against the old
-  // capture and conclude the lease is months long.
-  if (typeof patch.savedAt === 'number' && Number.isFinite(patch.savedAt) && patch.savedAt > 0) {
-    record.savedAt = Math.floor(patch.savedAt)
-  }
-  if (typeof patch.expiresAt === 'number' && Number.isFinite(patch.expiresAt) && patch.expiresAt > 0) {
-    record.expiresAt = Math.floor(patch.expiresAt)
-  }
-  writeCloudAccounts(state, options)
-  return state
+  return mutateVaultSync(options, (state) => {
+    const record = state.accounts.find((item) => item.openid === openid)
+    if (!record) throw new MarvisError(CODES.CONFIG, { detail: `no such account: ${tailOf(openid)}` })
+    if (typeof patch.accessToken === 'string' && patch.accessToken) record.accessToken = patch.accessToken
+    if (typeof patch.refreshToken === 'string' && patch.refreshToken) record.refreshToken = patch.refreshToken
+    // `savedAt` is the issue time the renewal window is derived from, so a freshly granted lease
+    // must move it too — otherwise the next start would measure the new expiry against the old
+    // capture and conclude the lease is months long.
+    if (typeof patch.savedAt === 'number' && Number.isFinite(patch.savedAt) && patch.savedAt > 0) {
+      record.savedAt = Math.floor(patch.savedAt)
+    }
+    if (typeof patch.expiresAt === 'number' && Number.isFinite(patch.expiresAt) && patch.expiresAt > 0) {
+      record.expiresAt = Math.floor(patch.expiresAt)
+    }
+    return state
+  })
 }
 
 /** The account the plugin should talk as, or null when the vault is empty. */

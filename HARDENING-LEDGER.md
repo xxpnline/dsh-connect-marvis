@@ -54,3 +54,36 @@ kill 的进程留下了未过期的锁文件，`acquire()` 就会在首 token �
 地板 1798 → **1826**、81 → **84**。
 
 **提交**：`v1.24.1 hardening R2：节流账本拿不到锁时降级，不再让整轮对话失败`
+
+## R3 账号安全 · 凭据金库的并发写入
+
+**发现**：`cloud-accounts.json` 是明文存 access token / refresh token 的文件。它的五个
+mutator（`upsertAccount` / `selectAccount` / `removeAccount` / `renameAccount` /
+`updateAccountTokens`）全都是**裸的 read-modify-write，没有任何锁**，而且临时文件名是
+`${file}.tmp-${pid}` —— 同一进程内的两个写入者会用**同一个**临时路径。
+
+**证据**：
+- `tests/cloud-vault-race.test.mjs` 的 R3a（两个子进程各自读、barrier 同步、然后各自写）：
+  **修复前稳定丢一个账号**，`assert.deepEqual(['openid-a','openid-b'])` 只拿到一个。
+- 中途我试了「乐观并发」版本（读时记内容 sha256，写前再比一次）——**仍然丢**。原因很直接：
+  两个进程可以同时通过 compare，再同时 rename。指纹比较**不是锁**。
+
+**修复**（`src/cloud-accounts.ts`）：
+1. 新增 `withVaultLock(file, run)`：`openSync(lockPath,'wx',0o600)` 是 NTFS 与 POSIX 上唯一
+   跨进程原子的原语；拿不到就按 `VAULT_LOCK_POLL_MS = 15` 轮询，`VAULT_LOCK_TIMEOUT_MS = 4000`
+   后报 `STATE_LOCK_TIMEOUT`。
+2. 新增 `reclaimIfStale(lockPath)`：`VAULT_LOCK_STALE_MS = 20_000` 以上的锁才回收，且**先
+   rename 到随机名字再删** —— 两个等待者同时判定过期时，只有其中一个能成功 rename，避免
+   「第二个删掉第一个刚建的新锁、两个写者同时进临界区」。
+3. `writeCloudAccounts` 的临时名改成 `${file}.tmp-${pid}-${randomBytes(4).toString('hex')}`，
+   写失败时 `rmSync(staging)` 清理。
+4. 五个 mutator 全部改走 `mutateVaultSync()`，读、改、写都在同一把锁内。
+
+**为什么是同步锁**：所有调用方本来就是同步的（路由层、续期循环、适配器都不 await 它们）。
+换成 `withStateLock` 会把 `await` 顺着路由层扩出去，收益为零。锁内只做一次 JSON 读写，实测
+两个进程各写一次总耗时 197ms。
+
+**验证**：R3a/R3b/R3c 全绿，**连续跑 5 次都是 3/3 pass**（丢更新是概率型缺陷，单次通过不算数）。
+全量 **1830 tests / 1829 pass / 0 fail / 1 skip / 85 文件**；地板 1826 → **1829**、84 → **85**。
+
+**提交**：`v1.24.1 hardening R3：凭据金库的并发写入不再丢账号`
