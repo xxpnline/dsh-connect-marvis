@@ -345,6 +345,60 @@ function mergeAccount(stored: CloudAccountRecord, incoming: CloudAccountRecord):
   return merged
 }
 
+/**
+ * How the vault file is actually protected on this machine.
+ *
+ * The write path asks for `0o600` and catches the failure, because Windows accepts `chmod` and
+ * ignores it. That is the right call for writing — a state directory the user chose may be on a
+ * filesystem that cannot express the bit, and refusing to save the tokens would be worse than
+ * saving them. It is the wrong call for *reporting*: the console showed eight green accounts
+ * while the file holding eight refresh tokens was readable by every local user.
+ *
+ * This projection is the reporting half. It never includes a token, an openid or a path — only
+ * the mode, whether that mode is wider than owner-only, and whether the platform even honours
+ * the bit. `enforced: false` means "do not read anything into `mode` here".
+ */
+export interface VaultExposure {
+  exists: boolean
+  /** Octal permission bits, or '' when the file does not exist. */
+  mode: string
+  /** True when the file is readable or writable by group/other (only meaningful when `enforced`). */
+  wider: boolean
+  /** True when exactly owner-only AND the platform enforces bits (see `enforced`). */
+  ownerOnly: boolean
+  /** False on Windows: the mode is recorded and ignored. Callers must not claim protection. */
+  enforced: boolean
+  /**
+   * Why the numbers above should or should not be believed.
+   *
+   * `'ok'` — owner-only and enforced. `'wider-than-owner'` — POSIX says other users can read
+   * it. `'unmeasured'` — the platform does not expose the bit (Windows: Node synthesises
+   * `666` from the read-only attribute, so the number says nothing about the ACL). Reporting
+   * `'unmeasured'` instead of a confident green tick is the entire point of this projection.
+   */
+  note: 'ok' | 'wider-than-owner' | 'unmeasured'
+}
+
+/** Read the vault's permission bits. Never throws, never returns a secret. */
+export function vaultExposure(options: CloudAccountsOptions = {}): VaultExposure {
+  const file = cloudAccountsPath(options)
+  try {
+    const stat = statSync(file)
+    const mode = (Number(stat.mode) & 0o777).toString(8).padStart(3, '0')
+    const enforced = process.platform !== 'win32'
+    // Windows: `stat.mode` is synthesised from the read-only attribute, not from the ACL. Node
+    // happily reports 666 for a file we created with 0600. Treating that as "world readable"
+    // would cry wolf on every install; treating it as "600" would be the green tick this round
+    // exists to remove. So the bits are reported, and flagged as unmeasured.
+    const wider = enforced && (Number(stat.mode) & 0o077) !== 0
+    const ownerOnly = enforced && !wider
+    const note: VaultExposure['note'] = enforced ? (wider ? 'wider-than-owner' : 'ok') : 'unmeasured'
+    return { exists: true, mode, wider, ownerOnly, enforced, note }
+  } catch {
+    return { exists: false, mode: '', wider: false, ownerOnly: false, enforced: process.platform !== 'win32', note: 'unmeasured' }
+  }
+}
+
 export function maskAccount(record: CloudAccountRecord, activeOpenid: string | null, nowMs = Date.now()): CloudAccountView {
   return {
     openid: record.openid,

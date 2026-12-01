@@ -150,3 +150,34 @@ R5d 三条红。
 1833 → **1837**、86 → **87**。
 
 **提交**：`v1.24.1 hardening R5：失败的续期不再每轮重问一次`
+
+## R6 账号安全 · 金库文件的真实暴露面，而不是一个绿色的勾
+
+**发现**：`cloud-accounts.json` 明文存着八条 access token 和八条 refresh token。写入路径
+（`writeCloudAccounts`）调用 `chmodSync(file, 0o600)` 并**把失败吞掉**，注释写的是 NTFS 上
+best effort。这对**写**是对的——用户选的目录可能根本不支持这个位，为了安全位拒绝保存 token
+更糟。但对**报告**是错的：控制台显示八行绿色，而那个文件可能是全本机可读的。
+
+而且 Windows 上 Node 的 `stat.mode` **不是 ACL**，它是从只读属性合成出来的。实测我们刚用
+`0o600` 创建的文件在 Windows 上 `mode` 报 **`666`**。这意味着任何"看 mode 判断是否安全"的
+代码在这台机器上都会给出相反的结论——要么误报（每个安装都喊危险），要么漏报（假装是 600）。
+
+**证据**：`tests/cloud-vault-exposure.test.mjs` 修复前 R6a/R6c/R6d 三条红（`vaultExposure` 不存在）。
+写完后 R6a 又红了一次，因为我第一版把 Windows 的 `666` 当成"world readable"——测试直接把我这个
+错误抓出来，才改成 `note: 'unmeasured'`。
+
+**修复**（`src/cloud-accounts.ts`）：
+- 新增 `VaultExposure { exists, mode, wider, ownerOnly, enforced, note }` 与 `vaultExposure()`。
+- `mode` 是三位八进制**字符串**（JSON 稳定）；`wider`/`ownerOnly` **只在 `enforced` 为真时**
+  才有意义，Windows 上一律 `false`。
+- `note: 'ok' | 'wider-than-owner' | 'unmeasured'` —— 这才是界面该读的字段。Windows 上是
+  `'unmeasured'`，含义是"这些位在本平台不代表任何东西"，不是"安全"。
+- 投影**绝不含** token / openid / 路径（R6a 对整段 JSON 做包含断言）。
+
+**未做（明确记录）**：没有尝试去改 ACL。`MARVIS_STATE_DIR` 是用户选的，插件无权假设自己能
+管理它的权限。能做的是不再假装。
+
+**测试**：R6a–R6d（4 条）。全量 **1842 tests / 1841 pass / 0 fail / 1 skip / 88 文件**；地板
+1837 → **1841**、87 → **88**。
+
+**提交**：`v1.24.1 hardening R6：金库文件的权限报告不再撒谎`
