@@ -113,6 +113,23 @@ interface Session {
 const sessions = new Map<string, Session>()
 
 /**
+ * How many sign-in rounds may be open at once (v1.24.15 R26).
+ *
+ * Each round is a headless Chromium with its own profile directory (measured ~11 MB) plus a
+ * debugger port. The console opens one at a time, so a larger number only ever comes from a
+ * client that starts rounds and walks away — the poll loop then keeps a browser alive for the
+ * full four-minute lifetime, and nothing reclaims the profile until the process exits. Two is
+ * "one in the panel, one retry"; beyond that it is a leak with a nicer name.
+ */
+export const QR_MAX_SESSIONS = 2
+
+/** Rounds that are still open: not done, not expired, not faded to failed. */
+function isOpen(session: Session): boolean {
+  const phase = session.view.phase
+  return (phase === 'pending' || phase === 'scanned') && !session.closing
+}
+
+/**
  * Remove one throwaway profile, retrying while the killed browser still holds its handles.
  *
  * Chrome on Windows does not close its files the instant `kill()` returns, so the first `rmSync`
@@ -143,6 +160,26 @@ function sweepProfile(dir: string, attempt = 0, remove: Remover = removeDir): vo
 }
 
 /** Best-effort sweep of every profile a crashed or restarted host left behind. */
+/**
+ * Which open rounds a new one has to displace (v1.24.15).
+ *
+ * Oldest deadline first: a round that was opened earlier expires earlier, so evicting it costs
+ * the least. The result is empty while there is still room, which is the only case the console
+ * ever hits. Kept pure — this is the rule, and a test that has to start a browser to check it is
+ * a test that quietly stops running.
+ */
+export function overCapVictims(open: readonly { id: string; deadline: number }[], max = QR_MAX_SESSIONS): string[] {
+  const ceiling = Number.isFinite(max) && max >= 1 ? Math.floor(max) : QR_MAX_SESSIONS
+  if (open.length < ceiling) return []
+  const sorted = [...open].sort((left, right) => left.deadline - right.deadline)
+  return sorted.slice(0, open.length - ceiling + 1).map((entry) => entry.id)
+}
+
+/** Rounds that are currently holding a browser. Exported for the cap test and the console. */
+export function openQrSessions(): number {
+  return [...sessions.values()].filter((session) => isOpen(session)).length
+}
+
 export function sweepQrProfiles(root = tmpdir()): number {
   let removed = 0
   let names: string[] = []
@@ -245,6 +282,12 @@ export function callbackFromUrl(url: string): { callback: string; code: string }
 }
 
 function stop(session: Session): void {
+  // A finished round stays readable (the console polls it once more to learn the outcome), but it
+  // is not "open" any more. v1.24.15 R26: without this, a user who starts a round, scans it and
+  // never closes the tab keeps a session object — and its slot in the cap below — forever.
+  if (session.view.phase !== 'pending' && session.view.phase !== 'scanned') {
+    session.deadline = Math.min(session.deadline, Date.now())
+  }
   if (session.timer) {
     clearTimeout(session.timer)
     session.timer = null
@@ -474,6 +517,15 @@ export async function startQrSession(
   const state = randomBytes(6).toString('hex')
   const guid = randomBytes(16).toString('hex')
   const id = `qr_${state}`
+  // v1.24.15: evict before spawning, so the cap holds at every instant rather than only after a
+  // cleanup pass. The decision itself is a pure function (see `overCapVictims`).
+  const open = [...sessions.entries()].filter(([, value]) => isOpen(value))
+  for (const staleId of overCapVictims(open.map(([id, value]) => ({ id, deadline: value.deadline })))) {
+    const victim = sessions.get(staleId)
+    if (!victim) continue
+    fade(victim, 'expired', 'superseded by a newer sign-in round')
+    sessions.delete(staleId)
+  }
   const lifetime = options.lifetimeMs ?? QR_LIFETIME_MS
   // The debugger port only has to be free for the few seconds the throwaway browser lives; a
   // collision shows up as "no targets", which the QR capture already retries past.
