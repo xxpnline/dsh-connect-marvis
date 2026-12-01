@@ -95,6 +95,7 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'cloud-vault-exposure.test.mjs', sha256: '0fbe94545f50f507636c4c70cb2e7f017fcf577edc6717097759a7baa5ae9b59' },
   { name: 'cloud-vault-merge.test.mjs', sha256: '1565f8f971c1b274f5218a7036df1b7f50f53bd2fa6ca804762d1a285274ca66' },
   { name: 'cloud-vault-race.test.mjs', sha256: '087e5e4da0fe9f56c2a82a443ead2e95afee8c63786e9eb6209ba935aafda212' },
+  { name: 'cloud-wallet-concurrency.test.mjs', sha256: 'fd97a5e56454ac5ba3dbcdfebde37b3bedde03a64b8da67663a32d37f7b359b1' },
   { name: 'cloud-wallet.test.mjs', sha256: '78dc5959eceab17340b2edcd050b17aaca2bbe8ca9df94596dee75ebe1183b76' },
   { name: 'config-schema.test.mjs', sha256: 'fb68d053e050e2aaa363ab2b847964e24c26368ee3fabc2471599e6dfa949c65' },
   { name: 'config.test.mjs', sha256: 'eced2c377e9f0ec44e33373e21a8a55c30465256ab443cded74ec539cfd67a20' },
@@ -164,10 +165,10 @@ export const APPROVED_TEST_FILES = Object.freeze([
  * and a one-sided edit is red. Neither copy is privileged — the PAIR is the anchor, which is why
  * the failure message says "the two copies disagree" rather than "you edited the wrong file".
  */
-export const ANCHOR_MIN_PASS = 1895
+export const ANCHOR_MIN_PASS = 1900
 
 /** Second anchor for the minimum test-file count. See `ANCHOR_MIN_PASS`. */
-export const ANCHOR_MIN_TEST_FILES = 99
+export const ANCHOR_MIN_TEST_FILES = 100
 
 const BEGIN = '// --- BEGIN GENERATED ROWS'
 const END = '// --- END GENERATED ROWS'

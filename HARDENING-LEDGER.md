@@ -525,3 +525,34 @@ R16d 失败是因为它被当成候选返回。改成「active 是健康的，�
 `planRotation`），导出面 56 模块 → **57 模块**。
 
 **提交**：`v1.24.9 hardening R20：换号不该改变「下一轮从哪个账号开始」`
+
+## R21 — 读八份积分，不该同时开八个连接
+
+**问题**：`cloudWalletReport` 对整张金库用 `Promise.all`。八个账号 = 八个带鉴权的 HTTPS 请求
+在同一个毫秒内打开，来源是同一台机器——而「密度」正是服务端风控记账的维度。控制台会轮询这个
+端点，面板的刷新按钮还会 `force: true` 绕过 TTL 缓存，所以一次不耐烦的双击就是十六个并发请求。
+
+**为什么它比 R1–R12 那些轻**：钱包读不是聊天端点，它从没被 4100404 拦过（每轮实测都是 200）。
+这条的价值不在「躲风控」，而在于**没有上界的扇出本身是个缺陷**，无论打向哪里；而它恰好打向的
+正是那台已经在被计数的机器。
+
+**修法**：`src/cloud-wallet.ts` 新增导出 `WALLET_CONCURRENCY = 2` 与
+`mapWithLimit<T, R>(items, limit, run): Promise<R[]>`，`cloudWalletReport` 改用它。
+- **顺序必须保留**：面板按金库顺序渲染；乱序会让两个账号在两次刷新之间换行，用户会以为账号变了。
+- **上限是 2 不是 1**：八个账号四轮完成；串行要八个来回，总览首屏会明显变慢，而这只是读余额。
+- `ttl`/`life` 的计算提到 map 外面——原来每个账号都重算一次同样的值。
+
+**踩坑（三处）**：
+- `pnpm typecheck` 报 `TS2345: Argument of type 'T | undefined' is not assignable to parameter of type 'T'`
+  —— `noUncheckedIndexedAccess` 让 `items[index]` 变 `T | undefined`。修法不是放宽签名，而是在
+  边界检查之后**读一次并收窄**（`const item = items[index]; if (item === undefined) return`）。
+- 第一版测试的 `trackedFetch` 从 **URL** 里解析账号序号，但钱包请求的 URL 对八个账号完全相同，
+  账号在 `Ual-Access-Openid` 头里 → 解析全成 0，R21b 的 `used` 断言会红。改成读 `init.headers`。
+- 第一版测试用了 `total`/`used`/`avail` 作端点字段名，而 `parseWalletResponse` 读的是
+  **`total_tokens`/`used_tokens`/`avail_tokens`/`frozen_tokens`** → 全部解析成 0。端点字段名与
+  解析后的字段名是两套，测试里必须用前者。
+
+**测试**：`tests/cloud-wallet-concurrency.test.mjs` R21a–R21e 5/5（并发峰值 ≤ 2 且 ≥ 2、顺序与
+逐账号余额、单个失败不取消其余、热缓存零连接、上限常量）。
+全量 **1901 tests / 1900 pass / 0 fail / 1 skip / 100 文件**；地板 1895 → **1900**、99 → **100**；
+导出面 `cloud-wallet` 加 `WALLET_CONCURRENCY`、`mapWithLimit`。
