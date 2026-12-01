@@ -47,6 +47,16 @@ export interface CloudFacts {
    * so — otherwise a paused plugin looks like a broken one.
    */
   riskPausedMs: number
+  /**
+   * The last risk-control window, if one happened recently (v1.24).
+   *
+   * `riskPausedMs` answers "am I blocked right now"; this answers "did this machine just
+   * spend five hours blocked". After the 2026-12-01 outage the console showed a clean green
+   * tick and no history, so "it works now" and "it never broke" looked identical.
+   *
+   * `null` means "not probed" (hand-built facts in tests) and stays silent.
+   */
+  riskWindow: { minutes: number; open: boolean; startedAt: number; endedAt: number; count: number } | null
 }
 
 /** A verdict before the hint table is applied; the console turns it into a `Check`. */
@@ -95,6 +105,9 @@ export function cloudFacts(options: { home: string; env: NodeJS.ProcessEnv; now:
     // vault read stays a pure file read (and the unit tests keep no native dependency).
     addon: null,
     riskPausedMs: 0,
+    // Filled by the console, like `addon`: this module never reads the state directory, so a
+    // bare facts build stays a pure vault read.
+    riskWindow: null,
   }
 }
 
@@ -118,6 +131,25 @@ export function cloudVerdicts(facts: CloudFacts | null | undefined): CloudVerdic
       label: '风控退避',
       labelEn: 'Risk backoff',
       detail: `云端以风控码拒绝了最近的请求，正在退避 ${seconds} 秒；这与账号无关，期间不会发出请求`,
+    })
+  }
+
+  // v1.24: the same event, after the fact. A blocking window that has already ended is not a
+  // fault — but it IS the explanation for a bad afternoon, and burying it makes the next one
+  // impossible to recognise. Only shown when a window actually happened.
+  if (cloud !== null && cloud.riskWindow) {
+    const w = cloud.riskWindow
+    const span = w.minutes >= 60
+      ? `${Math.floor(w.minutes / 60)} 小时 ${w.minutes % 60} 分`
+      : `${w.minutes} 分钟`
+    verdicts.push({
+      id: 'cloud.riskHistory',
+      level: w.open ? 'warn' : 'ok',
+      label: w.open ? '风控中' : '上次风控',
+      labelEn: w.open ? 'Risk blocked' : 'Last risk block',
+      detail: w.open
+        ? `本次已被风控 ${span}（${w.count} 次拒绝），还没有成功过；不要连续重试`
+        : `上次被风控持续 ${span}（${w.count} 次拒绝），之后已恢复正常`,
     })
   }
 

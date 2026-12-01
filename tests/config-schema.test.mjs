@@ -35,10 +35,18 @@ test('U37 Config is itself a schema node: root type, meta and enumerable dict en
   }
 })
 
-test('U38 Config.dict() stays callable and keeps the legacy 30-field type map', () => {
+test('U38 Config.dict() stays callable and keeps the full config type map', () => {
   assert.equal(typeof Config.dict, 'function', 'older cordis builds and our own tests call Config.dict()')
   const types = Config.dict()
-  assert.equal(Object.keys(types).length, 30, 'the legacy map is the full config surface, not just the volatile subset')
+  // v1.24: 30 → 34. The cloud route got its own pacing numbers (min interval, jitter, per-minute
+  // ceiling, on/off); they are separate from the gateway limiter's four, so they add up rather
+  // than replace. The assertion stays exact on purpose: a field that silently vanishes from the
+  // map is a setting the user can no longer override.
+  assert.equal(Object.keys(types).length, 34, 'the map is the full config surface, not just the volatile subset')
+  assert.equal(types.cloudPaceEnabled, 'boolean')
+  assert.equal(types.cloudMinIntervalMs, 'number')
+  assert.equal(types.cloudJitterMs, 'number')
+  assert.equal(types.cloudMaxPerMinute, 'number')
   assert.equal(types.gatewayHost, 'string')
   assert.equal(types.maxSwitchesPerCall, 'integer 0..5')
   assert.equal(typeof Config({ gatewayPort: 1234 }).gatewayPort, 'number', 'Config stays callable as a validator')

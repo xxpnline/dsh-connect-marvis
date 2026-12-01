@@ -2,8 +2,8 @@
   "source": "lib/*.js @ v0.5.1 (e69ec9d)",
   "target": "src/*.ts (v0.6.0 / v2)",
   "note": "31 runtime JS modules. V0 ports 3 leaf pilots; client is deferred to V3. VERIFIED by lead 2026-11-23: 31 files, 0 cycles.",
-  "runtimeTotal": 55,
-  "approvedRuntimeTotal": 55,
+  "runtimeTotal": 57,
+  "approvedRuntimeTotal": 57,
   "entries": [
     {
       "from": "lib/errors.js",
@@ -225,6 +225,18 @@
       "to": "src/cloud-config.ts",
       "status": "ported",
       "note": "new in v0.7 (cloud provider), not a migration from lib/"
+    },
+    {
+      "from": "src/cloud-pace.ts",
+      "to": "src/cloud-pace.ts",
+      "status": "ported",
+      "note": "v1.24: machine-wide pacing gate for the cloud endpoint (the route the gateway limiter never covered)"
+    },
+    {
+      "from": "src/risk-log.ts",
+      "to": "src/risk-log.ts",
+      "status": "ported",
+      "note": "v1.24: durable start/end of a risk-control window, so the console can report a block after it ended"
     },
     {
       "from": "lib/web-routes-summary.js",

@@ -46,6 +46,18 @@ export interface MarvisConfig {
   minIntervalMs: number
   jitterMs: number
   maxRequestsPerMinute: number
+  /**
+   * Machine-wide pacing for the CLOUD route (v1.24).
+   *
+   * Separate from the four limiter fields above on purpose: those govern the local Marvis
+   * gateway, which sits behind a client that already serialises itself. The cloud endpoint is
+   * a third party whose risk control counts the machine, so it needs its own numbers — a slow
+   * gateway interval says nothing about how fast to knock on yybadaccess.
+   */
+  cloudPaceEnabled: boolean
+  cloudMinIntervalMs: number
+  cloudJitterMs: number
+  cloudMaxPerMinute: number
   backoffBaseMs: number
   backoffMaxMs: number
   rateLimitCircuitThreshold: number
@@ -88,6 +100,13 @@ export const DEFAULTS = Object.freeze({
   minIntervalMs: 1500,
   jitterMs: 400,
   maxRequestsPerMinute: 20,
+  // v1.24 defaults: one request per 2s (+ jitter) and at most 12 a minute. The audited
+  // trigger was a 426-request hour (~7/min) preceded by a 223k-token request; twelve a
+  // minute leaves room for a genuine agent loop while staying far below that peak.
+  cloudPaceEnabled: true,
+  cloudMinIntervalMs: 2000,
+  cloudJitterMs: 600,
+  cloudMaxPerMinute: 12,
   backoffBaseMs: 1000,
   backoffMaxMs: 60000,
   rateLimitCircuitThreshold: 3,
@@ -173,6 +192,10 @@ export function normalizeConfig(input: RawConfig = {}): MarvisConfig {
     minIntervalMs: clampInt(raw.minIntervalMs, DEFAULTS.minIntervalMs, 0, 60000),
     jitterMs: clampInt(raw.jitterMs, DEFAULTS.jitterMs, 0, 5000),
     maxRequestsPerMinute: clampInt(raw.maxRequestsPerMinute, DEFAULTS.maxRequestsPerMinute, 1, 600),
+    cloudPaceEnabled: raw.cloudPaceEnabled !== false,
+    cloudMinIntervalMs: clampInt(raw.cloudMinIntervalMs, DEFAULTS.cloudMinIntervalMs, 0, 60000),
+    cloudJitterMs: clampInt(raw.cloudJitterMs, DEFAULTS.cloudJitterMs, 0, 10000),
+    cloudMaxPerMinute: clampInt(raw.cloudMaxPerMinute, DEFAULTS.cloudMaxPerMinute, 1, 600),
     backoffBaseMs,
     backoffMaxMs: clampInt(raw.backoffMaxMs, DEFAULTS.backoffMaxMs, backoffBaseMs, 600000),
     rateLimitCircuitThreshold: clampInt(raw.rateLimitCircuitThreshold, DEFAULTS.rateLimitCircuitThreshold, 1, 10),
@@ -300,6 +323,10 @@ const DICT_TYPES: Record<string, string> = {
   minIntervalMs: 'number',
   jitterMs: 'number',
   maxRequestsPerMinute: 'number',
+  cloudPaceEnabled: 'boolean',
+  cloudMinIntervalMs: 'number',
+  cloudJitterMs: 'number',
+  cloudMaxPerMinute: 'number',
   backoffBaseMs: 'number',
   backoffMaxMs: 'number',
   rateLimitCircuitThreshold: 'number',

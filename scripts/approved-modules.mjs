@@ -78,6 +78,9 @@ export const APPROVED_RUNTIME_MODULES = Object.freeze([
   'cloud-images',
   // --- v1.21 risk-control circuit breaker (1) ---
   'cloud-guard',
+  // --- v1.24 cloud pacing gate + durable risk history (2) ---
+  'cloud-pace',
+  'risk-log',
   'cloud-config',
   // --- v0.8.0 cloud account vault (2) ---
   'cloud-accounts',

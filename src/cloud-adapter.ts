@@ -17,6 +17,7 @@
 import { CODES, MarvisError, toFailure } from './errors.js'
 import { CloudClient, CLOUD_MAX_OUTPUT_TOKENS, readSse, toCloudUsage } from './cloud-client.js'
 import { clearRiskGuard, noteRiskBlock, riskRemainingMs } from './cloud-guard.js'
+import { PaceAborted } from './cloud-pace.js'
 import type { CloudMessage, CloudTool, CloudToolCall, RawUsage, Ticket } from './cloud-client.js'
 import { readCredentials } from './cloud-credentials.js'
 import { updateAccountTokens } from './cloud-accounts.js'
@@ -198,6 +199,10 @@ export interface CloudAdapterOptions {
   switchableOn?: (code: string) => boolean
   /** How many accounts one call may try. Defaults to the config's `maxSwitchesPerCall`. */
   maxSwitchesPerCall?: number
+  /** Observes the exact moment the endpoint refused the machine with a risk-control code. */
+  onRiskBlock?: (at: number) => void
+  /** Observes the first success after a risk block, which closes the recorded window. */
+  onRiskClear?: (at: number) => void
   /** Optional override for the host retry budget; falls back to `config.maxRetries`. */
   maxRetries?: number
   /**
@@ -217,6 +222,14 @@ export interface CloudAdapterOptions {
    * only on the local gateway path (v1.20 audit: zero occurrences in this file).
    */
   showReasoning?: boolean
+  /**
+   * Machine-wide pacing gate for the cloud endpoint (v1.24).
+   *
+   * Absent in a bare unit test, where the injected `fetchImpl` is already the whole story.
+   * In production `index.ts` passes one process-wide `CloudPacer`, so concurrent turns share
+   * the same window instead of each holding its own.
+   */
+  pace?: (signal?: AbortSignal) => Promise<unknown>
 }
 
 const LOCALE_NAME = { 'zh-CN': 'Marvis 云端（免客户端）', en: 'Marvis Cloud (client-free)' }
@@ -253,7 +266,16 @@ export class CloudAdapter {
   #override: CloudCredentials | null = null
   /** Last credential snapshot (diagnostics only). */
   #lastCredentials: CloudCredentials | null = null
-
+  /**
+   * Machine-wide pacing gate (v1.24). The cloud endpoint's risk control counts the *machine*,
+   * not the account (8 accounts, 4 models and 3 login types were all refused inside the same
+   * minute), so one process-wide gate — not one per call — is the only shape that helps.
+   */
+  readonly #pace: ((signal?: AbortSignal) => Promise<unknown>) | undefined
+  /** Observes a risk block so the console can show the last window, not just "right now". */
+  readonly #onRiskBlock: ((at: number) => void) | undefined
+  /** Observes recovery, which closes the recorded window. */
+  readonly #onRiskClear: ((at: number) => void) | undefined
   constructor(options: CloudAdapterOptions = {}) {
     this.#credentials = options.credentials ?? (() => readCredentials())
     this.#client = new CloudClient({
@@ -284,6 +306,9 @@ export class CloudAdapter {
     this.#maxRetries = Number.isFinite(retries) && retries >= 0 ? Math.min(5, Math.floor(retries)) : 1
     this.#requestTimeoutMs = positiveOr(options.config?.requestTimeoutMs, CLOUD_REQUEST_TIMEOUT_MS)
     this.#idleTimeoutMs = positiveOr(options.config?.idleTimeoutMs, CLOUD_IDLE_TIMEOUT_MS)
+    this.#pace = options.pace
+    this.#onRiskBlock = options.onRiskBlock
+    this.#onRiskClear = options.onRiskClear
   }
 
   providerInfo(provider: string) {
@@ -873,6 +898,23 @@ export class CloudAdapter {
       return
     }
 
+    // v1.24: machine-wide pacing before a byte goes out.
+    //
+    // The audit in v1.24 found the cloud path had no throttle at all while the gateway path had
+    // one since v0.2 — on the one route whose refusal (403/4100404) is triggered by request
+    // density. This waits for a slot; it does not retry, and it does not swallow the cancel.
+    //
+    // Placed before `AbortSignal.timeout` on purpose: the request ceiling measures the request,
+    // not the queue, so a long wait for a slot must not eat the caller's budget.
+    if (this.#pace) {
+      try {
+        await this.#pace(options.signal)
+      } catch (err) {
+        yield* finishError(err instanceof PaceAborted ? new MarvisError(CODES.ABORTED) : err)
+        return
+      }
+    }
+
     // Account switching (v1.16).
     //
     // The rule is the same one the gateway path has always honoured (CONTRACTS-V2 C-P07): a
@@ -916,7 +958,14 @@ export class CloudAdapter {
         } catch (err) {
           // v1.21: a risk block arms the local guard *before* anything else happens, so the
           // console can explain the pause and the next call is refused without a round trip.
-          if (err instanceof MarvisError && err.code === CODES.RISK_BLOCKED) noteRiskBlock()
+          if (err instanceof MarvisError && err.code === CODES.RISK_BLOCKED) {
+            noteRiskBlock()
+            // v1.24: also note it durably. The guard is per-process on purpose (a disk record
+            // of "you are blocked" outlives the block), but the *history* is what lets the
+            // console say "last refused 11:26–17:01, now fine" instead of a bare green tick
+            // the morning after a five-hour outage.
+            this.#onRiskBlock?.(Date.now())
+          }
           const decide = this.#switchableOn ?? cloudSwitchableOn
           const switchable = err instanceof MarvisError && decide(err.code)
           // A timeout is not an account problem: retrying it on another account just burns
@@ -945,6 +994,9 @@ export class CloudAdapter {
     // The endpoint answered at all: whatever is in the body, the classifier is no longer
     // blocking this machine, so the next turn starts with a clean slate.
     clearRiskGuard()
+    // v1.24: close the recorded window on the first answer after a block. Only the transition
+    // matters — a healthy machine writes nothing here.
+    this.#onRiskClear?.(Date.now())
 
     const contentType = response.headers.get('content-type') ?? ''
     const streaming = /event-stream|text\/plain/i.test(contentType)
