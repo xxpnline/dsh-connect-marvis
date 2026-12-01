@@ -38,6 +38,20 @@ export const RENEW_TICK_MS = 5 * 60 * 1000
  */
 export const RENEW_FIRST_DELAY_MS = 15 * 1000
 
+/**
+ * Minimum gap between two renewal exchanges in the same sweep (v1.24.5).
+ *
+ * A sweep walks the whole vault, so a machine that has been asleep with eight WeChat accounts
+ * (two-hour leases) wakes up with eight renewals due at once. Sending them back to back is a
+ * burst: eight requests inside a second, from the machine whose request density is what the risk
+ * layer counts — and it happens while the user is doing nothing, so the block is waiting for the
+ * first real question.
+ *
+ * Three seconds is short enough that a sweep never outlives its tick and long enough that eight
+ * accounts spread over a full minute of background traffic instead of one second.
+ */
+export const RENEW_SPACING_MS = 3 * 1000
+
 export interface RenewerOptions extends CloudAccountsOptions {
   /** Injectable for tests: skips the real round-trip. */
   refresh?: (credentials: CloudCredentials) => Promise<RefreshResult>
@@ -48,6 +62,10 @@ export interface RenewerOptions extends CloudAccountsOptions {
   now?: () => number
   tickMs?: number
   firstDelayMs?: number
+  /** Gap between two exchanges in one sweep; defaults to RENEW_SPACING_MS. */
+  spacingMs?: number
+  /** Injectable for tests, so spacing does not make the suite slow. */
+  sleep?: (ms: number) => Promise<void>
 }
 
 /**
@@ -106,6 +124,10 @@ export async function renewDueAccounts(options: RenewerOptions = {}): Promise<Re
 
   const nowMs = now()
   const nowSeconds = Math.floor(nowMs / 1000)
+  const spacingMs = Math.max(0, options.spacingMs ?? RENEW_SPACING_MS)
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms) }))
+  // Counts exchanges, not accounts: an account that needs nothing must not consume a gap.
+  let exchanges = 0
   for (const record of state.accounts) {
     const credentials = credentialsFromAccount(record)
     const coolUntil = retryAfter.get(record.openid)
@@ -120,6 +142,10 @@ export async function renewDueAccounts(options: RenewerOptions = {}): Promise<Re
       sweep.skipped += 1
       continue
     }
+    // v1.24.5: everything below is one request; give the previous one room. Placed after the
+    // "does it need renewal" decision so a vault of healthy accounts never waits at all.
+    if (exchanges > 0 && spacingMs > 0) await sleep(spacingMs)
+    exchanges += 1
     sweep.attempted.push(record.openid)
     try {
       const result = await doRefresh(credentials)
