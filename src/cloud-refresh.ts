@@ -152,7 +152,9 @@ export async function refreshToken(credentials: CloudCredentials, deps: RefreshD
 
   let response: Response
   try {
-    response = await fetchImpl(`${baseUrl}${REFRESH_PATH}`, { method: 'POST', headers, body })
+    // A hung exchange used to leave `renewDueAccounts` pending forever: the sweep is awaited by
+    // nobody, but its promise never settles, so `onRenewed`/reporting never ran either.
+    response = await fetchImpl(`${baseUrl}${REFRESH_PATH}`, { method: 'POST', headers, body, signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS) })
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err)
     throw new MarvisError(CODES.TRANSPORT, { detail: `refresh transport: ${reason}`, cause: err, retryable: true })
@@ -181,6 +183,8 @@ export async function refreshToken(credentials: CloudCredentials, deps: RefreshD
  * *remaining* lease keeps the old behaviour for short leases and stays correct if the server
  * changes its mind again.
  */
+export const REFRESH_TIMEOUT_MS = 30000
+
 export function shouldRefresh(credentials: CloudCredentials, nowSeconds: number = Math.floor(Date.now() / 1000), ratio = 0.5, windowSeconds = 7200): boolean {
   if (credentials.expiresAt <= 0) return false
   // The lease we were granted is `expiresAt - savedAt`. When the record predates this field (or
@@ -244,7 +248,14 @@ export async function checkLogin(credentials: CloudCredentials, deps: RefreshDep
 
   let response: Response
   try {
-    response = await fetchImpl(`${baseUrl}${CHECK_LOGIN_PATH}`, { method: 'POST', headers, body })
+    response = await fetchImpl(`${baseUrl}${CHECK_LOGIN_PATH}`, {
+      method: 'POST',
+      headers,
+      body,
+      // The console's "check now" button awaits this; a hung endpoint must become an error, not
+      // a spinner that never stops.
+      signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
+    })
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err)
     throw new MarvisError(CODES.TRANSPORT, { detail: `check login transport: ${reason}`, cause: err, retryable: true })

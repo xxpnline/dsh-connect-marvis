@@ -29,14 +29,15 @@
 第 3 条是硬限制：**从没装过 Marvis 客户端的机器用不了**。签名组件是随客户端发布的二进制，
 不是配置问题，绕不过去。
 
-当前只在 **Windows** 上验证过。
+**只支持 Windows。** `package.json` 里 `dsh.bundle.platforms = ["win32"]`，宿主机在安装期与加载期都会拒绝
+非 Windows 平台（`UnsupportedBundlePlatformError`），不是「没验证过但也许能跑」。
 
 ---
 
 ## 怎么装
 
-只有一个文件：`dsh-connect-marvis-1.16.3.tgz`（约 600 KB）。把它放到本机任意位置，
-记住**完整的绝对路径**（例如 `C:\Users\你的名字\Downloads\dsh-connect-marvis-1.16.3.tgz`）。
+只有一个文件：`dsh-connect-marvis-<version>.tgz`（约 600 KB）。把它放到本机任意位置，
+记住**完整的绝对路径**（例如 `C:\Users\你的名字\Downloads\dsh-connect-marvis-<version>.tgz`）。
 
 ### 方式一：图形界面（推荐）
 
@@ -49,7 +50,7 @@
 ### 方式二：命令行
 
 ```bash
-dsh plugin --profile <你的profile名> add "C:\Users\你的名字\Downloads\dsh-connect-marvis-1.16.3.tgz"
+dsh plugin --profile <你的profile名> add "C:\Users\你的名字\Downloads\dsh-connect-marvis-<version>.tgz"
 ```
 
 ⚠️ **参数顺序不能反**。写成 `dsh --profile <名字> plugin add ...` 时，DSH 会把 `plugin add ...`
@@ -61,7 +62,7 @@ dsh plugin --profile <你的profile名> add "C:\Users\你的名字\Downloads\dsh
 
 - 点它的「编辑」，只会显示一句话「其余字段在 cordis.patch.yml 中，请直接编辑对应段」。
   **这是正常的**——宿主只给内置提供商做可视化表单，第三方插件都是这一句。
-- 如果列表里完全没有 Marvis，说明装的是 v1.16.0 或更早，请换 v1.16.3+。
+- 如果列表里完全没有 Marvis，说明装的是 v1.16.0 或更早，请换 v1.20.2+。
 
 ---
 
@@ -72,7 +73,7 @@ dsh plugin --profile <你的profile名> add "C:\Users\你的名字\Downloads\dsh
 3. 屏幕上会出现二维码，用手机扫，确认
 4. 回到面板，那一行会显示你的昵称、剩下多少积分、什么时候到期
 
-> 二维码 3 分钟过期。浏览器窗口起不来时会退回「粘贴回调地址」的输入框，
+> 二维码 4 分钟过期。浏览器窗口起不来时会退回「粘贴回调地址」的输入框，
 > 把手机上跳转到的那条以 `marvis_oauth` 开头的完整地址粘进去即可。**同一条地址只能用一次**，
 > 所以别在那个页面里刷新。
 
@@ -121,3 +122,10 @@ dsh plugin --profile <你的profile名> add "C:\Users\你的名字\Downloads\dsh
 这个插件读的是 Marvis 客户端的登录态并复用它的签名组件来访问云端接口。
 它不改 Marvis 的任何文件，也不上传你的凭据到第三方——但**请不要把
 `cloud-accounts.json` 发给任何人**，那里面就是你的登录 token。
+
+---
+
+## 授权
+
+源码可见不等于可以商用。自己用、团队内部不收费地部署都没问题；**任何商业用途或获利用途
+（付费部署、SaaS 收费、改名发布、闭源二次分发）必须先取得作者书面授权**。条款见 `NOTICE.md`。

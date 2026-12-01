@@ -204,6 +204,27 @@ test('U60 the documented cloudEnabled config switch actually disables the cloud 
   )
 })
 
+test('U62 a Loader-validated config still honours cloudOnly, because the raw input lives on the fiber', () => {
+  // v1.21 audit F1 (P0): Cordis calls `Config['~standard'].validate` before activation and
+  // rebuilds the object from the frozen field table, so `cloudOnly`/`cloudEnabled` never reach
+  // `apply()`. The untouched input stays on `fiber.config`, which is where the switches must be
+  // read from. Every earlier test passed a raw object straight into `apply()` and so missed it.
+  const validated = makeCtx()
+  validated.ctx.fiber = { config: { cloudOnly: false, cloudEnabled: false } }
+  apply(validated.ctx, {})
+  assert.equal(validated.registered.length, 3, 'cloudEnabled:false disables the cloud provider')
+  assert.deepEqual(validated.registered[0].providers, ['marvis'], 'the gateway adapter is the survivor')
+
+  const gatewayOnly = makeCtx()
+  gatewayOnly.ctx.fiber = { config: { cloudOnly: false } }
+  apply(gatewayOnly.ctx, {})
+  assert.equal(gatewayOnly.registered.length, 5, 'cloudOnly:false brings the gateway provider back')
+
+  // No fiber at all (bare cordis Context, CLI): fall back to what was passed in.
+  const plain = makeCtx()
+  apply(plain.ctx, { cloudOnly: false, cloudEnabled: false })
+  assert.equal(plain.registered.length, 3, 'the direct argument still works without a fiber')
+})
 test('U61 a Loader-mounted ctx publishes the entry id as the settings namespace for both providers', () => {
   // v1.16: the host derives the settings namespace from the Loader entry id and the models page
   // filters out every provider whose `settingsNs` is not a published namespace. A fiber-bearing

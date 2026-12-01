@@ -370,6 +370,7 @@ test('cloudSwitchableOn switches only on the four account-level codes', () => {
     ['QUOTA', true, 'an exhausted wallet is per account, and QUOTA is the literal string constant'],
     ['MARVIS_RATE_LIMITED', true, 'a rate limit is applied per account, so the next identity can take the call'],
     ['MARVIS_COOLDOWN', true, 'a cooldown is the same per-account backpressure as a rate limit'],
+    ['MARVIS_RISK_BLOCKED', false, 'a provider-wide risk block is triggered BY rotating accounts, so the default must not rotate'],
     ['MARVIS_CONFIG', false, 'a bad setting would fail every account the same way, so switching would only waste a call'],
     ['MARVIS_UNREACHABLE', false, 'the gateway being down is not something another account can fix'],
     ['MARVIS_TIMEOUT', false, 'a timeout says nothing about the identity, so another account must not be burned for it'],
@@ -388,6 +389,11 @@ test('cloudBenchMsFor maps each switchable code to its policy duration', () => {
   assert.equal(cloudBenchMsFor('MARVIS_RATE_LIMITED', policy), 120_000, 'a 429 clears quickly, so it must use benchRateLimitMs rather than the auth duration')
   assert.equal(cloudBenchMsFor('MARVIS_COOLDOWN', policy), 120_000, 'a cooldown is the same backpressure as a rate limit and must share its duration')
   assert.equal(cloudBenchMsFor('MARVIS_AUTH', policy), 3_600_000, 'an auth failure is the slowest to recover, so it must use benchAuthMs')
+  assert.equal(
+    cloudBenchMsFor('MARVIS_RISK_BLOCKED', policy),
+    120_000,
+    'v1.21: a risk block says the provider is refusing the machine, not that the account is bad — benching it for the auth window painted "paused 30 minutes" over eight perfectly good accounts',
+  )
   assert.equal(
     cloudBenchMsFor('MARVIS_UNREACHABLE', policy),
     3_600_000,

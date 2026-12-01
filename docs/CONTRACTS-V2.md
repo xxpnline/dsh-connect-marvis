@@ -359,7 +359,7 @@
 
 - 返回 `{ ok: true, checkedAt: number, benched: [{ openid, until, reason }] }`。
 - `until` 是 **unix 毫秒**，已过期的行不会出现（读取时就丢掉）。
-- `reason` 是导致 bench 的 provider code（`MARVIS_AUTH` / `QUOTA` / `MARVIS_RATE_LIMITED` / `MARVIS_COOLDOWN`）。
+- `reason` 是导致 bench 的 provider code（`MARVIS_AUTH` / `QUOTA` / `MARVIS_RATE_LIMITED` / `MARVIS_COOLDOWN`；v1.21 起还有 `MARVIS_RISK_BLOCKED`，但它只占 `benchRateLimitMs`，不是 30 分钟的 auth 窗口）。
 - 数据源是 `<stateDir>/cloud-pool.json`，**不是**账号金库：金库丢了是身份丢失，这张表丢了只是多失败一次调用。
 - 无 token、无 openid 全文（只可能出现 openid 本身作为键；账号行上的展示走 `maskAccount()`）。
 
@@ -567,6 +567,7 @@
 | 触发 | 归一 code | 是否换号（预检期） | 备注 |
 |------|-----------|--------------------|------|
 | 401 / 403 | `MARVIS_AUTH` | 是，若 `switchOnAuth` | 凭据失效；bench 30 min |
+| 403 + `4100404` | **`MARVIS_RISK_BLOCKED`**（v1.21 起；之前误归 `MARVIS_AUTH`） | **否，永不** | 服务端风控采样，与账号无关；bench 走 `benchRateLimitMs`（默认 5 min），并触发进程内退避 30s→60s→120s→300s |
 | 402 | `QUOTA` | 是，若 `switchOnQuota` | 额度不足；bench 30 min |
 | 429 / “rate limit/too many” | `MARVIS_RATE_LIMITED` 或 `MARVIS_COOLDOWN` | 是，若 `switchOnRateLimit` | bench 5 min；本地熔断也归此 |
 | 502 | 目标 `MARVIS_GATEWAY_ERROR`（status 502） | **目标：是**，若 `switchOnRateLimit`（与 429 同开关；实现缺口见 C-P08） | **当前源码不会换，见 C-P08** |

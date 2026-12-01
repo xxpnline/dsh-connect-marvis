@@ -5,7 +5,7 @@
 | provider | 前置条件 | 链路 | 能力 |
 |---|---|---|---|
 | `marvis` | 本地 Marvis 客户端**必须运行** | 本机 gateway `ws://127.0.0.1:10123` → `conversations.create` / `agent.run`，流式回传 ag_ui 事件 | 完整 Agent（工具、MCP、知识库、四个管家） |
-| `marvis-cloud` | 客户端**可以完全不运行**，但本机必须**曾登录过** | `node:sqlite` 读 Cookies → `beacon_napi.node` 出票 → HTTPS 直连云端 | 纯推理：文本、推理链、`tool_calls`（**图像输入本轮未验证**，客户端里也没有传图路径） |
+| `marvis-cloud` | 客户端**可以完全不运行**，但本机必须**曾登录过** | `node:sqlite` 读 Cookies → `beacon_napi.node` 出票 → HTTPS 直连云端 | 文本、推理链、`tool_calls`；图像输入自 **v1.20.2** 起可用（DSH 的 `attachment` 引用经 `ctx.get("attachments")` 解引用后转 base64） |
 
 两者 namespace 独立、**互不 fallback**（能力集不同，静默切换会让人以为有工具能力却实际没有）。
 云端 provider 可用 `MARVIS_CLOUD_ENABLED=0` 或 config `cloudEnabled: false` 关闭。
@@ -57,22 +57,23 @@ v1.15 起插件默认只注册 `marvis-cloud`，本机 gateway 的 provider 不�
 - 云端账号：顶部一行「当前使用 <尾号>」，下面是行列表——每行四格：账号（点一下切号）/
   剩余积分与到期时间 / 状态徽标 / 操作（重新登录·改名·删除）。下面是加账号（导入/扫码）
   与活动记录（可按种类筛选、翻页、导出）。
-- 诊断：体检结论徽标 + 逐项检查（云端模式的五项云端检查 + 三项两条路径共用的检查），
+- 诊断：体检结论徽标 + 逐项检查（云端模式的六项云端检查 + 三项两条路径共用的检查，共 9 项），
   含脱敏 token 与真实错误列表，标题行有「复制诊断信息」。
 - 数字一律完整千分位（`9,012,291`），不用 `9M` 这种约数；只有图表轴用紧凑写法。
-- 输入框右侧胶囊：只在**当前选中的 provider 是 marvis** 时出现（`MB · 9,012,291`），
+- 输入框右侧胶囊：只在**当前选中的 provider 是 `marvis` 或 `marvis-cloud`** 时出现（`MB · 9,012,291`），
   点击弹明细面板（portal 到 `<body>`，Esc 关闭），5 分钟刷新、失败保留上次值。
 - 输入框模型标签：marvis / marvis-cloud 行显示 `Marvis · <模型名> · <账号尾号>`，title 说明「Marvis 未提供推理强度
   （该服务没有 effort 档位）」；非 marvis 行渲染宿主原模型名（绝不返回 null）。
-- 输入框下方常驻一行（`conversation.composer.dock`，order 12）：`Marvis · N 个账号 / M 可用 · K 需重新登录`。
+- 输入框下方常驻一行（`conversation.composer.dock`，order 12）：`Marvis · M 可用 · K 需重新登录`（还没体检过时显示 `N 个账号`；K 为 0 时不显示后半句）。
 - 模型菜单末尾（`conversation.input.model.options`，order 20）有一个账号入口，可在菜单里直接切号、触发体检。
 - 云端账号 tab 是一组行（不是表）：账号 / 剩余积分与到期 / 状态（四态）/ 操作（切号·重新登录·改名·删除），
   顶部「当前使用 <尾号>」与「检查登录状态」；
   「QQ 登录」/「微信登录」会把二维码直接画在面板里，扫完自动兑换并设为当前。
-- 数据路由：30 条 exact 规格 = `GET /marvis/{summary,snapshots,usage-days,models,capabilities,diagnostics,routes,activity,pool,cloud-accounts,cloud-authorize,cloud-wallets}`
+- 数据路由：31 条 exact 规格 = `GET /marvis/{summary,snapshots,usage-days,models,capabilities,diagnostics,routes,activity,pool,cloud-accounts,cloud-authorize,cloud-wallets,cloud-pool}`
   + `POST /marvis/{account-use,account-remove,account-test,account-refresh,accounts-test-batch,accounts-export,accounts-import,accounts-redetect,pool-policy,cloud-import,cloud-select,cloud-remove,cloud-rename,cloud-login,cloud-check,cloud-qr-start,cloud-qr-poll,cloud-qr-cancel}`
   （另有 `/marvis` 前缀兜底与 static 自述路由；method 不匹配 405+`Allow`、非 loopback 403 先于 method、
-  未知路径 JSON 404；任何响应都不吐 token/openid。规格源见 `src/web-routes.ts` 的 `ROUTE_PATHS`）。
+  未知路径 JSON 404；任何响应都不吐 token（openid 只在云端账号/钱包/换号 bench 三类读里出现，
+  且只给已登录的本机会话；token 与 refreshToken 永不出库）。规格源见 `src/web-routes.ts` 的 `ROUTE_PATHS`）。
 
 **自动识别本机登录账号**：插件的 token 发现顺序是 config → env → 缓存 → CDP。缓存命中时
 还会比对存档里的 openid 指纹：本机换了账号就重新走 CDP 取新 token 并刷新缓存；Marvis 关了
@@ -123,13 +124,13 @@ export PATH="$SHIM:$PATH"   # bare `bin.js` CLI 不会注入 Desktop 的 pnpm，
 - id: agent-default-model
   name: "@deepseek-ai/dsh-agent-default-model"
   config:
-    provider: marvis
-    model: default
+    provider: marvis-cloud
+    model: main-auto
 ```
 
 ## 使用
 
-安装后直接在 DSH 里提问即可（模型目录里出现 `default` = Marvis「省心组合」）：
+安装后直接在 DSH 里提问即可（模型目录里出现 `Marvis 省心组合`，id 为 `main-auto`）：
 
 ```bash
 "$DSH" "$BIN" --profile your-profile "只回复两个字：收到"
@@ -202,13 +203,20 @@ node lib/bin.js version
 它们记录的是当时的实测结果，引用了作者本机的路径与截图，属于工作记录而非产品的一部分；
 需要复核某一轮的具体断言时，看 `docs/TEST-REPORT*.md` 与各版本 README 小节里摘出来的数字。
 
+## 授权 / License
+
+**源码可见，但不等于可以商用。** 个人学习、研究、自用、团队内部不收费的部署都可以直接用；
+**任何商业用途或直接/间接获利用途（含付费部署、SaaS 收费、改名发布、闭源二次分发）必须先取得
+作者书面授权**，未获授权即属侵权，依法追究。完整条款见 [NOTICE.md](NOTICE.md)，基础许可见
+[LICENSE](LICENSE)（MIT，仅覆盖非商业语境）。商业授权申请请开标题以 `[Commercial License]` 开头的 issue。
+
 ## 状态
 
-当前版本 **`1.20.1`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1763 tests / 1762 pass / 0 fail / 1 skip**
+当前版本 **`1.21.0`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1783 tests / 1782 pass / 0 fail / 1 skip**
 （v0.7.1 首次落盘时为 1440/1439；随后修四个 Windows 文件锁缺陷与两处并发自伤新增 D122–D132 十一条、收紧 D130 与一批
 计时断言，两份通过数下限 1439→1441→1443→1447→1450→1452→1456→1461→1466→1467→1476→1481→1485（1456 是 R9 新增 B-CA09/B-CA10、T47 改写、密钥规则自测与两处临时文件权限测试后的值；1461 是 G5/G6 获得产品入口后的值；1466 是 R9e 补上 G5 成功路径与目录作用域三条测试后的值；1467 是 S25 把两个 HTTP 读取点钉到同一个 scope 后的值；1476 是修"字段存在但形状错误"五个测试并把三个把错误行为写成断言的旧测试改对之后的当前值；1481 是数组不算对象、快照日表损坏即拒绝之后的值；1485 是把锁的截止期从不跳变的单调时钟上量、并给"墙钟往前跳"和"墙钟冻结"各加一条测试之后的当前值。**注意：1444/1445/1448 只在早期草稿注释里出现过，1463 只是"新增了 R9-N2/R9-N3"的那个测试数，1470、1472、1483 是注释或工作区里写过而没有任何提交携带过的值，这些都从未作为常量提交**（`git log -S` 可查），历史数不追溯改写）；
-两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`PILOT_MODULES 3/3`、`SCANNED_NODE_FILES 53`）；
-`verify:entries --wave lib` → `RUNTIME_TOTAL 54/54`、`ENTRIES_OK 3/3`、`PILOT_MODULES 3/3`。
+两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`PILOT_MODULES 3/3`、`SCANNED_NODE_FILES 54`）；
+`verify:entries --wave lib` → `RUNTIME_TOTAL 55/55`、`ENTRIES_OK 3/3`、`PILOT_MODULES 3/3`。
 
 版本沿革：v0.1 M1–M6（unit 70）；v0.2 P1–P5（限流/预算/状态文件、多账号、用量/快照、6 场景仿真）；
 v0.3 U1–U4（只读路由、输入框胶囊、模型标签槽、额度快照与 SVG 趋势）；v0.4 五 tab 控制台 +
@@ -395,6 +403,183 @@ kind 列必须是定宽且无背景；外加一条通用规则：**任何设置�
 
 存储格式、写动作（18 个）、其余路由都没变。
 
+## v1.21.0：风控是风控，别再当成登录过期
+
+v1.20.2 之后你连着两天看到同一句话：`Marvis gateway 拒绝了凭据（401/403 或连接未建立）。请启动
+Marvis、确认 CDP 9222 可用，然后运行 dsh-connect-marvis login。 [4100404: 客户端通用错误:请求被风控拦截]`。
+账号页还出现六个「暂停 27 分钟」的橙色徽标，而它们的 token 都还有一年有效期。这一版把这条链路拆开，
+把「风控」和「凭据过期」彻底分成两件事。
+
+### 一、先把事实摆清：账户没问题，是这台机器被采样了
+
+同一份凭据，我们做了这些对照（每次都是真实请求）：
+
+- 钱包接口 `/v3/marvis_get_wallet` → **200**，余额正常返回；
+- 续期接口 `marvis_check_login` → **200**，还换回一个新 token；
+- 聊天接口 `/v1/chat/completions` → **403 / 4100404**；
+- **完全不带 `Ual-Access-*` 头** → **401 / 4100403「登录态过期/未登录」**。
+
+最后一条是关键：请求里没有身份时，服务端说的是「你没登录」；只有在请求看起来像客户端时才会掉进
+`4100404`。也就是说这个码是**风控采样**，不是认证校验。我们把 8 个号按秒级节奏轮换，正是采样器
+要找的形状——**插件自己的换号在加大下一次被拦的概率**。
+
+再补一条：为了排除「是不是缺签名」，我们把官方客户端的签名算法整个逆向出来
+（`md5(body + timestamp + accessKey + nonce)`，五个明文 accessKey 就写在 offline-pack 的
+`const kr={...}` 里），拿它签钱包接口**直接 200**，拿它签聊天接口**仍然是 4100404**，而且带不带
+这四个头结果没有任何区别。所以问题既不在 uskey 也不在签名，而在请求模式。
+
+### 二、三处会误导人的地方，一起改掉
+
+- **错误归类**（`src/cloud-client.ts`）。`if (status === 403 || code === 4100404)` 之前一律映射成
+  `CODES.AUTH`，于是文案说「去重新登录」，而真正该做的是「等一下再发」。新增
+  `CODES.RISK_BLOCKED`（`MARVIS_RISK_BLOCKED`），文案直接说明账号是好的、续期和积分接口都能通、
+  请降低频率或固定一个账号。`401 / 4100403` 仍然是 AUTH，没有含糊。
+- **换号**（`src/pool.ts`）。风控是**按机器**算的，换号只会喂给采样器更多证据。所以
+  `switchableOn(RISK_BLOCKED)` **永远返回 false**——三个开关全开也不换。
+- **冷却时长**（`src/pool.ts` / `src/cloud-pool.ts`）。之前它落进 `benchAuthMs` 的兜底，也就是
+  **30 分钟**；现在走 `benchRateLimitMs`（默认 5 分钟）。你截图里那六个「暂停 27 分钟」，就是这条
+  兜底打在一批完全健康的账号上。
+
+### 三、被拦之后要退避，不是重试
+
+新建 `src/cloud-guard.ts`：一个进程内的熔断器。
+
+| 连续被拦 | 退避时长 |
+|---|---|
+| 第 1 次 | 30 秒 |
+| 第 2 次 | 60 秒 |
+| 第 3 次 | 120 秒 |
+| 第 4 次及以后 | 300 秒（封顶） |
+
+成功一次立刻清零。退避期间 `stream()` 在发请求之前就返回 `MARVIS_RISK_BLOCKED` 并带上剩余秒数，
+**一个字节都不发给对方**——在冷却里再发一次，只会把冷却延长。同时把它加进
+`providerRetryPolicy().retryableCodes`，让宿主的指数退避（500 ms → 10 s）接管普通重试；这两层是
+互补的：宿主管单次请求，熔断器管整台机器的节奏。
+
+状态**刻意不落盘**。重启是低频事件，重启后的第一次调用只有一个请求，远达不到触发密度；而磁盘上
+残留的冷却会活得比风控本身更久。
+
+诊断页多一项「风控退避」：正在冷却时是橙色并写明还剩几秒，不在冷却时这一项不出现（不让一个正常
+状态常驻成噪音）。文案在 `src/check-hints.ts` 里，中英各一条。
+
+### 四、数值
+
+- 运行时模块 **54 → 55**（新增 `cloud-guard`），导出面 **53 模块 × 385 → 54 模块 × 395**；
+- 测试 **1771 → 1783**（**1782 pass / 0 fail / 1 skip**），测试文件 **78 → 79**，两处下限 **1770 → 1782**；
+- HTTP 路由仍是 31 条，写动作仍是 18 个——这一版没有新增接口，改的是已有的判定；
+- 新增 `tests/cloud-guard.test.mjs` 九条（阶梯、封顶、非法入参、清零、时长递减）。
+
+### 五、怎么用才不容易被拦
+
+这一版能做的只是「被拦了要优雅」；真正降低命中率靠用法：
+
+- **关掉自动换号，固定一个账号**。8 个号轮换是触发风控最强的信号；
+- 密集操作时让它退避完再继续，别连着发；
+- 重启一次 Marvis 客户端，换一个会话面；
+- 如果长期被拦，那就是服务端策略，只能等或用官方客户端。**不要试图伪造 uskey 或签名去躲**——
+  那是绕过对方的反滥用机制，抓到是封号，而且今天已经证明签名根本不是拦点。
+
+## v1.20.2：一次大规模的自我审计，把契约、文档和死开关一起收拾了
+
+v1.20.0 之后，我按宿主契约、设置页、客户端槽位、HTTP 路由、状态文件、图片、云协议、发布链路、
+文档一致性分了十个审计员，拿真实会话和宿主 live 源码逐条对账。这一版是结论的落地。
+
+### 一、宿主契约：三处会直接打断对话的
+
+- **重试策略的形状**（v1.20.1 治的不是根）。`providerRetryPolicy()` 返回的对象被宿主**原样采用**，
+  而 `dsh-llm-retry` 直接读 `policy.initialDelayMs`。v1.20.0 把它嵌在 `backoff` 里，于是
+  `delayMs` 算成 `NaN`、`llm/retry` 事件过不了无损 JSON 闸，**每一轮对话都被这句错误打死**。
+  v1.20.1 已改成扁平；这一版补上断言「三个延迟参数必须在顶层」的回归测试，并让 `maxRetries`
+  真正来自 config（之前两条路径各自硬编码 3 和 5，设置页那个 0..5 的字段是死的）。
+- **`inputModalities` 从来没上报**。宿主对「能力未知」的模型一律**拒绝**图片
+  （`read-image.ts` 里 `=== undefined` 也拒），所以用户看到的「模型不支持图片」其实是插件没申报。
+  现在 `listModels()`/`resolveModel()` 都带 `inputModalities: vision ? ['text','image'] : ['text']`。
+- **`finish` 的 `calls.size` 是死守卫**：`closeBlocks()` 会先 `calls.clear()`，判据恒为 0，
+  于是「这轮有没有工具调用」实际只看上游字符串。改成在关块之前取快照。
+
+### 二、图片：从「静默消失」到「真的发出去」
+
+DSH 的图片块是 `{type:'image', attachment:{attachmentId, mediaType}}`，**没有内联 base64**。
+适配器只读 `raw.data`，所以真实截图走到这里就断了 —— 不报错、不置 `hasImage`、直接丢。
+这一版新开 `src/cloud-images.ts`（宿主契约的 `readImageRequest` 解引用 + 按面积等比投影），
+给 `CloudAdapter` 加 `resolveImage` 钩子，在 `src/index.ts` 用 `ctx.get('attachments')` 接线
+（惰性读取：附件服务可能比本插件晚挂载）。读不出来时现在**明确报错**（`CODES.CONFIG`，
+提示重新附一次），而不是让图无声消失。
+
+同一个洞里还有另一处：`hasImage` 原来用「content 是不是数组」当判据 —— system 提示折叠、
+或一条消息里有两个文本块，都会被判成「这轮有图」，非视觉模型的纯文字请求因此被拒。
+改用 `toCloudContent` 自己算出来的布尔值。
+
+### 三、工具结果被当成用户的话
+
+`toCloudMessages()` 只认 `assistant`/`system`，其余一律 `user`；而真实 DSH 的工具结果是
+`role:'tool'` + 顶层 `toolCallId`。整轮对话里 750 条工具结果**全部**被降级成用户发言，
+严格按 OpenAI 协议的端点会直接 400。现在有显式分支，并保留 `tool_call_id` 与 `is_error`。
+
+### 四、四个「写了不生效」的开关
+
+| 开关 | 原来 | 现在 |
+| --- | --- | --- |
+| `showReasoning` | 云端路径 grep 零命中，无条件发推理块 | 两处发射点都看 `this.#showReasoning` |
+| `autoSwitch` / `maxSwitchesPerCall` | 换号判断只读硬编码的四码白名单，三个 failover 开关没接 | `cloudSwitchableOn(code, policy)` 委托给网关路径同一个 `switchableOn` |
+| `usageRefreshMs` | `Config.dict()` 里有、设置页能改、`src/` 内零消费点 | 接成云端积分缓存窗口（新增 1 条测试钉住） |
+| `stateDir` | 只有 usage/budget/限流/快照跟随，账号金库等六类仍写旧目录 | `setConfiguredStateDir()` 统一，六类全部跟随 |
+
+顺带修正优先级：`MARVIS_STATE_DIR` > 显式 `home` > `config.stateDir` > `DSH_HOME` > `~/.dsh`。
+（把 `config.stateDir` 排在显式 `home` 前面会让测试写进临时目录却读全局目录，T03b/S25 抓到过。）
+
+### 五、续期：租约只能延长，不能因为「续了一次」而变短
+
+`check_login` 每次续期都回 `expires_in: 7200`，而 QQ 的真实租约是 60 天。旧代码把
+`savedAt` 覆盖成 `now()`，于是 60 天的租约每续一次就减半（60→30→15→7.5→…），最后退化成
+「每小时续一次」。现在的规则：`expiresAt` 真的往后推才更新 `savedAt`，否则原样保留。
+
+### 六、流与记账：错误帧不再被吞，记账不再挡在终止信号前
+
+- SSE 里 HTTP 200 之后到达的 `{"code":4100402,...}` 错误帧原来被当成空 delta 丢掉，
+  流照常 `stop` 收尾 —— **用户看到被截断的回答却显示成功**。现在命中即抛，按码分类。
+- `recordUsage` 原来是 `await` 在 `yield usage` 之前，持锁时会把终止信号挡住最多 5 秒；
+  失败路径（上游已计费、本地记 0）也补上了。改成先发事件、再异步落账。
+- `cached > prompt` 时 `Math.max(0, prompt - cached)` 把输入压成 0（预算少记），改成先夹紧。
+- 换号时 `#override` 没有 try/finally，consumer 提前 `.return()` 会让下一个请求带上旧账号的
+  token；现在 `stream()` 是包着 `try/finally` 的薄壳，任何出口都清。
+
+### 七、跨机：装得上 ≠ 跑得起来
+
+- `package.json` 补 `bundle.platforms: ["win32"]` 与 `engines.dsh`：凭据读取与出票都只有
+  Windows 语义，mac/Linux 上装得上、选得了模型、发第一条消息才炸。
+- 诊断页新增第六项 **`cloud.addon`**：`beacon_napi.node` 找没找到。以前健康检查能全绿，
+  而一个请求都发不出去。
+- 状态锁超时的文案补上「确实没有请求在跑就删掉锁文件」。
+- 扫码找浏览器的候选表从 8 条扩到 15 条（`%LOCALAPPDATA%` 下的 Chrome/Edge、
+  `/opt/homebrew/bin`、`/Applications/*.app`），并支持 `%VAR%` 展开。
+
+### 八、文档：把「撒谎的地方」逐条改回事实
+
+- `docs/CONFIG.md` 自称「完整字段」却只列 18 个（实际 30 个），且**五个设置页可改的字段一个都没列**；
+  现已补全并标注哪五个能在界面里改，`MARVIS_CDP_PORT`/`MARVIS_LOCALE` 明确标「仅 CLI」。
+- `docs/CONSOLE.md` / `docs/UI.md` 的 tab 数（6→4）、取数条数（7→9）、总览卡数（7→5）、
+  写动作数（19→18）、槽位数（4→6）全部按代码重写。
+- `docs/INSTALL.md` / `docs/SHARE.md` 的版本号从 1.16.3 改成当前版本，二维码有效期 3→4 分钟，
+  `platforms` 从「只在 Windows 验证过」改成「**只支持 Windows**」，验证命令里的
+  `127.0.0.1:10024` 改成 `<DSH Web 端口>`（插件根本不监听端口）。
+- `README` 的路由数（30→31）、体检项（5+3→6+3）、胶囊显示条件、停靠行文案、
+  `marvis-cloud` 的能力行（图像输入「未验证」→ 可用）一并改正。
+
+### 九、目录里两个自相矛盾的视觉声明
+
+`main-auto` 与 `venus-vision-llm` 走同一个 `default` 上游，却一个 `vision:false`、
+一个 `vision:true`。同一个上游不可能既读图又不读图。按 `docs/CAPABILITIES.md` 里唯一一次
+直接的观测（图片被接受、模型回文本说自己描述不了图），两边统一改成 `false`，并加了一条
+不变量测试：**共享上游的槽位必须对 vision 意见一致**。
+
+### 数值
+
+- 测试 **1762 → 1770**（0 fail / 1 skip），测试文件 78 个，两处下限 1762 → 1770。
+- 运行时模块 **54**，导出面 **53 模块 × 381 绑定**，HTTP 路由 **31 条**（13 GET + 18 POST）。
+- 体检项：云端模式 **9 项**（多了 `cloud.addon`），本机模式 10 项。
+- `locale-parity` 271 键；`docs/CONFIG.md` 覆盖 30 个配置键。
+
 ## v1.20.1：重试策略多包了一层，把每一轮对话都打死了
 
 v1.20.0 的十七处修复里有一处是我自己写错的，而且是**装上去就会立刻炸**的那种：只要某个请求失败
@@ -532,8 +717,8 @@ width, height, bytes } }`，字节在宿主的附件仓库里。适配器只找�
   当成「这轮有图」，模型的 `vision: false` 时纯文字请求被拒。改用 `toCloudContent` 自己算出的
   布尔值。
 - `cached > prompt` 时 `Math.max(0, prompt - cached)` 把输入压成 0，预算少记。先把 cached 夹紧。
-- 两处「减半重试」的 `await fetch` 在 `try` 之外，网络错误会变成裸 `TypeError` 而不是可重试的
-  传输错误；也补了 180 秒请求超时与 60 秒空闲超时（云端路径此前完全没有超时）。
+- 减半重试（`3000100` 那条）的 `await fetch` 在 `try` 之外，网络错误会变成裸 `TypeError` 而不是可
+  重试的传输错误；也补了 180 秒请求超时与 60 秒空闲超时（云端路径此前完全没有超时）。
 - `providerRetryPolicy()` 返回 `undefined`，四个可重试错误码进不了 DSH 的重试门；会话 753 步里
   重试事件 **0 条**。现在返回一份显式策略。
 - `config.stateDir` 过去只有一半模块尊重（凭据、池策略、活动、模型目录都还写默认目录）。现在
@@ -1048,8 +1233,8 @@ DSH 又把 `QUOTA` 的文案整句换成「当前请求的额度已用尽」—�
 
 防假绿闸（v0.7.1 起，v0.8.0/v0.9.x/v1.0/v1.1/v1.2/v1.3/v1.5/v1.6/v1.7/v1.8/v1.9/v1.10 抬下限）：`verify:map`（批准集合锚定在 `scripts/approved-modules.mjs` 代码里）、
 `verify:coverage`（每个批准模块必须有直测或声明的可达间接测试）、`verify:surface`
-（52 模块 × 369 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1762、
-测试文件数 ≥76——删测试只会让套件变小而不会变红，下限才是让它变红的东西；测试文件另有一份
+（54 模块 × 395 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1782、
+测试文件数 ≥78——删测试只会让套件变小而不会变红，下限才是让它变红的东西；测试文件另有一份
 逐字节摘要锚在 `scripts/approved-tests.mjs`）、**`verify:env`**（三层：环境名白名单 + `process` 成员白名单 + 11 种禁用标识符；
 `src/*.ts` 的 AST 形状检查——环境名必须在读取点写字面量，禁计算键/枚举/运行时拼装；
 46 个模块在有/无测试运行器环境与 `--test-*` argv 下的行为差分）、`check:release`、`verify:fresh`（产物新鲜度：`lib/` 必须是一次全新 `src/` 构建的产物）、`verify:struct`（T-STRUCT 行数预算：`src/client/**` 与 `src/web-routes*.ts` 单文件 ≤500 行）、`verify:gates`（28 组攻击 × 9 道闸，全绿才算过）。

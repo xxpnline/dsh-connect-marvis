@@ -38,6 +38,8 @@ export const CLOUD_WALLET_BASE = 'https://yybadaccess.3g.qq.com'
 export const CLOUD_WALLET_BUSINESS_ID = 'marvis_client'
 /** Sixty seconds, same as the reference implementation: the endpoint can take ten seconds. */
 export const WALLET_TTL_MS = 60000
+/** Ceiling for one wallet call; the panel polls this route, so a hang cannot be left unbounded. */
+export const WALLET_TIMEOUT_MS = 15000
 
 /** The request body the endpoint expects; an empty object, sent verbatim into the signature. */
 export function walletBody(): string {
@@ -150,7 +152,10 @@ export function parseWalletResponse(payload: WalletPayload | null, credentials: 
     used,
     avail,
     frozen,
-    percent: total > 0 ? Math.round((used * 1000) / total) / 10 : null,
+    // `percent` drives the bar width in the panel. `used` can exceed `total` (a top-up the
+    // endpoint has not applied yet reports avail from a different snapshot), and an unclamped
+    // 180% turns into a bar twice the width of its track. Clamped like every other reading.
+    percent: total > 0 ? Math.min(100, Math.max(0, Math.round((used * 1000) / total) / 10)) : null,
     status,
     reason: '',
   }
@@ -173,15 +178,25 @@ export async function fetchAccountWallet(
   const nonce = refreshNonce(deps.random ?? Math.random)
   const fetchImpl = deps.fetchImpl ?? fetch
   let text: string
+  let httpStatus = 0
   try {
     const response = await fetchImpl(`${deps.baseUrl ?? CLOUD_WALLET_BASE}${CLOUD_WALLET_PATH}`, {
       method: 'POST',
       headers: walletHeaders(credentials, nowMs, nonce),
       body: walletBody(),
+      // The endpoint normally answers in a second, but a hung wallet call used to hold the whole
+      // `/marvis/cloud-wallets` route (and the panel poll behind it) open with no ceiling at all.
+      signal: AbortSignal.timeout(WALLET_TIMEOUT_MS),
     })
+    httpStatus = response.status
     text = await response.text()
   } catch (err) {
     return { ...parseWalletResponse(null, credentials), reason: safeMessage(err) }
+  }
+  if (httpStatus >= 400) {
+    // A 500 with an HTML body used to be parsed as `code: undefined` and reported as "code=none",
+    // which reads like a protocol surprise instead of "the server is down".
+    return { ...parseWalletResponse(null, credentials), reason: `HTTP ${httpStatus}: ${text.slice(0, 80)}` }
   }
   let payload: WalletPayload | null = null
   try {
@@ -216,6 +231,11 @@ export interface CloudWalletReport {
 export interface CloudWalletOptions extends CloudAccountsOptions, WalletDeps {
   /** Bypass the TTL cache (the panel's explicit refresh). */
   force?: boolean
+  /**
+   * Cache lifetime in ms. Defaults to `WALLET_TTL_MS`; v1.20.2 wires `config.usageRefreshMs`
+   * here so the settings field stops being decorative (audit-docs F8).
+   */
+  ttlMs?: number
 }
 
 /**
@@ -229,8 +249,10 @@ export async function cloudWalletReport(options: CloudWalletOptions = {}): Promi
   const nowMs = Number((options.now ?? Date.now)())
   const accounts = await Promise.all(
     state.accounts.map(async (record) => {
+      const ttl = Number(options.ttlMs)
+      const life = Number.isFinite(ttl) && ttl > 0 ? ttl : WALLET_TTL_MS
       const cached = CACHE.get(record.openid)
-      if (!options.force && cached && cached.token === record.accessToken && nowMs - cached.at < WALLET_TTL_MS) {
+      if (!options.force && cached && cached.token === record.accessToken && nowMs - cached.at < life) {
         return cached.wallet
       }
       const wallet = await fetchAccountWallet(record, options)

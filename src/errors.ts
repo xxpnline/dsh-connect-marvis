@@ -20,6 +20,7 @@ export type MarvisCode =
   | 'ABORTED' | 'MARVIS_INTERNAL' | 'MARVIS_RATE_LIMITED' | 'MARVIS_COOLDOWN'
   | 'MARVIS_BUDGET_EXCEEDED' | 'MARVIS_NO_ACCOUNT' | 'MARVIS_STATE_LOCK_TIMEOUT'
   | 'MARVIS_STATE_CORRUPT' | 'MARVIS_USAGE_UNAVAILABLE' | 'MARVIS_CLOUD_UNAVAILABLE'
+  | 'MARVIS_RISK_BLOCKED'
 
 export const CODES = Object.freeze({
   AUTH: 'MARVIS_AUTH',
@@ -46,6 +47,10 @@ export const CODES = Object.freeze({
   // v0.7 cloud provider: the local Marvis client is not running AND the offline
   // cloud path is unavailable (no cookies / no beacon addon / endpoint down).
   CLOUD_UNAVAILABLE: 'MARVIS_CLOUD_UNAVAILABLE',
+  // v1.21: the endpoint's generic risk-control refusal (HTTP 403 / code 4100404). It is NOT
+  // a credential problem: our own probe shows wallets and token refresh succeed with the same
+  // token while every chat call is refused, and an unsigned request gets the identical code.
+  RISK_BLOCKED: 'MARVIS_RISK_BLOCKED',
 } as const)
 
 export const DSH_CODES: Readonly<Record<string, string>> = Object.freeze({
@@ -62,6 +67,9 @@ export const DSH_CODES: Readonly<Record<string, string>> = Object.freeze({
   MARVIS_STATE_LOCK_TIMEOUT: 'INTERNAL',
   MARVIS_STATE_CORRUPT: 'INTERNAL',
   MARVIS_CLOUD_UNAVAILABLE: 'UNREACHABLE',
+  // v1.21: deliberately unmapped. 'MARVIS_AUTH' is not in DSH_CODES either, so this only
+  // matters for consistency — but a risk block must never inherit a credential sentence.
+  MARVIS_RISK_BLOCKED: 'MARVIS_RISK_BLOCKED',
 })
 
 export function dshCodeFor(code: string): string {
@@ -76,6 +84,10 @@ const TEXT: Record<string, { en: string; zh: string }> = {
   MARVIS_AUTH: {
     en: 'Marvis gateway rejected the credential (401/403 or the socket never opened). Start Marvis, make sure CDP is on port 9222, then run `dsh-connect-marvis login`.',
     zh: 'Marvis gateway 拒绝了凭据（401/403 或连接未建立）。请启动 Marvis、确认 CDP 9222 可用，然后运行 `dsh-connect-marvis login`。',
+  },
+  MARVIS_RISK_BLOCKED: {
+    en: 'Marvis cloud refused the request with its generic risk-control block (403 / 4100404). The account is fine — token refresh and the wallet endpoint still answer. Reduce the request rate (this plugin now backs off automatically), or reuse a single account instead of rotating, then retry in a few minutes.',
+    zh: 'Marvis 云端用通用风控码拒绝了这次请求（403 / 4100404）。账号本身没问题——续期和积分接口用同一个 token 都能通。请降低请求频率（插件已自动退避），或暂时只用固定一个账号、不要轮换，过几分钟再试。',
   },
   MARVIS_UNREACHABLE: {
     en: 'Cannot reach the Marvis gateway. Is Marvis running and listening on 127.0.0.1:10123?',
@@ -204,7 +216,13 @@ export class MarvisError extends Error {
     this.code = code
     this.detail = detail
     this.raw = options.raw
-    this.status = options.status
+    // DSH validates this again and `LlmError` *throws* on an out-of-range code, which would
+    // replace the real failure with an argument error; NaN additionally trips the lossless-JSON
+    // guard on the stream chunk. Anything that is not a real HTTP status is dropped instead.
+    this.status =
+      typeof options.status === 'number' && Number.isInteger(options.status) && options.status >= 100 && options.status <= 599
+        ? options.status
+        : undefined
     this.retryable = options.retryable ?? false
     if (Number.isFinite(options.retryAfterMs) && (options.retryAfterMs ?? 0) > 0) {
       this.retryAfterMs = options.retryAfterMs
@@ -266,7 +284,7 @@ export function toFailure(err: unknown, locale: Locale = 'en'): DshFailure {
     return {
       message: err.localized(locale),
       code: dshCodeFor(err.code),
-      ...(typeof err.status === 'number' ? { status: err.status } : {}),
+      ...(typeof err.status === 'number' && Number.isInteger(err.status) ? { status: err.status } : {}),
       ...(err.retryAfterMs ? { providerRetryAfterMs: err.retryAfterMs } : {}),
     }
   }

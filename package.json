@@ -1,6 +1,6 @@
 {
   "name": "dsh-connect-marvis",
-  "version": "1.20.1",
+  "version": "1.21.0",
   "icon": "icons/dsh-connect-marvis.svg",
   "description": "Marvis (local gateway at 127.0.0.1:10123) as a DeepSeek Harness LLM provider.",
   "type": "module",
@@ -15,12 +15,16 @@
     "icons",
     "cordis.patch.yml",
     "docs",
-    "README.md"
+    "README.md",
+    "NOTICE.md",
+    "LICENSE"
   ],
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml",
-      "platforms": ["win32"]
+      "platforms": [
+        "win32"
+      ]
     },
     "client": {
       "platform": "web",
@@ -52,6 +56,7 @@
     "./package.json": "./package.json"
   },
   "scripts": {
+    "prepack": "node scripts/verify-product-freshness.mjs --quiet",
     "build": "tsdown && node scripts/verify-entry-artifacts.mjs",
     "build:wave": "node scripts/assert-wave-out.mjs && tsdown && node scripts/stage-legacy.mjs && node scripts/verify-entry-artifacts.mjs --wave",
     "verify:entries": "node scripts/verify-entry-artifacts.mjs",

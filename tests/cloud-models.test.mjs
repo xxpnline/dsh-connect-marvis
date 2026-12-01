@@ -84,12 +84,28 @@ test('C-MOD08 vision slots advertise a 4096 output cap', () => {
   }
 })
 
-test('C-MOD09 exactly three slots are marked vision-capable', () => {
+test('C-MOD09 exactly two slots are marked vision-capable, and they are the same upstream', () => {
+  // v1.20.2 (audit-images F3): `venus-vision-llm` used to be listed here while sharing the
+  // `default` route with the explicitly non-vision `main-auto`. Both defaults are now false,
+  // which leaves only the two aliases of the genuinely measured vision upstream.
   assert.deepEqual(CLOUD_MODELS.filter((model) => model.vision).map((model) => model.id), [
     'HY-Vision-2.0-instruct',
     'hunyuan-turbos-vision',
-    'venus-vision-llm',
   ])
+  const vision = CLOUD_MODELS.filter((model) => model.vision)
+  const upstream = new Set(vision.map((model) => model.routedTo))
+  assert.equal(upstream.size, 1, 'every vision slot must route to the same measured upstream')
+})
+
+test('C-MOD09b no two slots share an upstream while disagreeing about vision', () => {
+  // The invariant the old catalogue broke: routing is the physical path, so two ids on the same
+  // upstream cannot differ in whether a picture survives it.
+  const byUpstream = new Map()
+  for (const model of CLOUD_MODELS) {
+    const seen = byUpstream.get(model.routedTo)
+    if (seen === undefined) byUpstream.set(model.routedTo, model.vision)
+    else assert.equal(seen, model.vision, model.routedTo + ' disagrees about vision')
+  }
 })
 
 test('C-MOD10 hy3 keeps its measured 192K window', () => {

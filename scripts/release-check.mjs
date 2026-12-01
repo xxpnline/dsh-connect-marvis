@@ -25,7 +25,7 @@ const ROOT = fileURLToPath(new URL('../', import.meta.url))
 // the package, and `icons` carries the plugin artwork the Host inlines into the
 // plugin list (see iconOf() in dsh-app-boot). The task brief said 4 entries; the
 // real manifest wins.
-const EXPECTED_FILES = ['lib', 'locale', 'icons', 'cordis.patch.yml', 'docs', 'README.md']
+const EXPECTED_FILES = ['lib', 'locale', 'icons', 'cordis.patch.yml', 'docs', 'README.md', 'NOTICE.md', 'LICENSE']
 const REQUIRED_INJECT = [
   '@deepseek-ai/dsh-client-ui-settings',
   '@deepseek-ai/dsh-client-ui-conversation',
@@ -164,10 +164,26 @@ function checkClientWiring(pkg) {
 function checkLocaleParity() {
   const zh = readJson('locale/zh.json')
   const en = readJson('locale/en.json')
-  const zhKeys = Object.keys(zh).sort()
-  const enKeys = Object.keys(en).sort()
-  const onlyZh = zhKeys.filter((key) => !(key in en))
-  const onlyEn = enKeys.filter((key) => !(key in zh))
+  // `meta` is the only structured key: the host reads `meta.title`/`meta.description` from it
+  // (package-meta.ts) and silently falls back to the package name when they are missing. A
+  // top-level key comparison cannot see a missing nested field (audit-release F6).
+  const flatKeys = (value, prefix = '') => {
+    const out = []
+    for (const [key, item] of Object.entries(value || {})) {
+      const name = prefix ? prefix + '.' + key : key
+      if (item !== null && typeof item === 'object' && !Array.isArray(item)) out.push(...flatKeys(item, name))
+      else out.push(name)
+    }
+    return out.sort()
+  }
+  const zhKeys = flatKeys(zh)
+  const enKeys = flatKeys(en)
+  // Compare against the SETS: `key in object` only looks at own top-level keys, so a flattened
+  // path like `meta.title` always reported as missing on both sides.
+  const zhSet = new Set(zhKeys)
+  const enSet = new Set(enKeys)
+  const onlyZh = zhKeys.filter((key) => !enSet.has(key))
+  const onlyEn = enKeys.filter((key) => !zhSet.has(key))
   if (onlyZh.length || onlyEn.length) {
     throw new Error(
       `键集合不同 zh-only=[${onlyZh.slice(0, 5).join(', ')}] en-only=[${onlyEn.slice(0, 5).join(', ')}]`,
@@ -295,6 +311,9 @@ function checkEntrypointsExist(pkg) {
     ['exports["./client"]', resolveExportTarget(pkg.exports?.['./client'])],
     ['exports["./package.json"]', resolveExportTarget(pkg.exports?.['./package.json'])],
     ['dsh.bundle.patch', pkg.dsh?.bundle?.patch],
+    // The icon is referenced by package.json and read by the host's `iconOf()`; it was the one
+    // entrypoint the existence check never looked at (audit-release F4).
+    ['icon', pkg.icon],
   ]
   const missing = targets
     .filter(([, target]) => !target || !existsSync(join(ROOT, target)))

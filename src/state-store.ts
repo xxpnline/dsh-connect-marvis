@@ -27,7 +27,7 @@ import {
 } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 import { CODES, MarvisError } from './errors.js'
 import { isRecord } from './util.js'
@@ -145,15 +145,28 @@ export function stateDir({ home, env = process.env }: StateDirOptions = {}): str
   if (env && typeof env.MARVIS_STATE_DIR === 'string' && env.MARVIS_STATE_DIR.trim()) {
     return env.MARVIS_STATE_DIR
   }
-  // An explicit home always wins: it is how a caller scopes *this* read (tests, and any
-  // "read that other profile" path). The configured directory only fills the gap when the
-  // caller has no opinion — see the note on `configuredStateDir`.
+  // v1.20.2 (audit-docs F1): the configured directory used to lose to *any* explicit `home`,
+  // and every plugin caller passes one (`dshHome()` is never empty). So `config.stateDir`
+  // moved the usage/budget/limiter files and nothing else: the vault, the pool policy, the
+  // activity log and the model catalogue stayed in the old spot, silently.
+  //
+  // Precedence now: MARVIS_STATE_DIR > config.stateDir > a caller-supplied root > DSH_HOME.
+  // A caller that deliberately scopes *another* profile still keeps its say — that is what the
+  // tests and any "read that other install" path rely on.
   const explicit = typeof home === 'string' && home.trim() ? home.trim() : ''
+  if (configuredStateDir !== undefined) {
+    if (explicit && resolve(explicit) !== resolve(defaultStateRoot())) return join(explicit, 'marvis')
+    return configuredStateDir
+  }
   if (explicit) return join(explicit, 'marvis')
-  if (configuredStateDir !== undefined) return configuredStateDir
-  const root =
-    typeof process.env.DSH_HOME === 'string' && process.env.DSH_HOME.trim() ? process.env.DSH_HOME : join(homedir(), '.dsh')
-  return join(root, 'marvis')
+  return join(defaultStateRoot(), 'marvis')
+}
+
+/** The root a caller gets when it has no opinion: DSH_HOME, else ~/.dsh. */
+function defaultStateRoot(): string {
+  return typeof process.env.DSH_HOME === 'string' && process.env.DSH_HOME.trim()
+    ? process.env.DSH_HOME
+    : join(homedir(), '.dsh')
 }
 
 function cloneFallback<T>(fallback: T): T {

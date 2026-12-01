@@ -206,8 +206,41 @@ export class MarvisAdapter {
   }
 
   providerRetryPolicy() {
+    // The gateway path has its own `MARVIS_*` vocabulary, so the host's default retry list
+    // (`EMPTY_RESPONSE`/`RATE_LIMIT`/`SERVER`/`TIMEOUT`/`TRANSPORT`) matched none of it: a dropped
+    // socket or a gateway hiccup was surfaced to the user with zero retries (audit F2). The
+    // shape is flat because DSH takes this object verbatim — see `cloud-adapter.ts` for the
+    // v1.20.0 incident where nesting it under `backoff` produced a NaN delay.
+    return {
+      mode: 'normal' as const,
+      // v1.20.2: was a hard-coded 3, while `config.maxRetries` (clamped 0..5) was read by
+    // nobody — the settings field looked live and did nothing (audit-docs F8).
+    maxRetries: this.config.maxRetries,
+      retryableCodes: ['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', CODES.TRANSPORT, CODES.TIMEOUT, CODES.GATEWAY_ERROR],
+      initialDelayMs: 500,
+      maxDelayMs: 10000,
+      jitterRatio: 0.1,
+    }
+  }
+
+  /**
+   * Image pricing hook. The host calls this unconditionally from `token-meter`, automatic
+   * compaction, spill policy and CUA — the base `LlmAdapter` defines it, so nothing checks that
+   * a duck-typed adapter has it. Returning `undefined` is the documented "no separate image
+   * pricing" answer and is what the base class returns.
+   */
+  imageRequestPricing() {
     return undefined
   }
+
+  /**
+   * Image request sizing hook. The host passes the original dimensions and expects the target
+   * the adapter wants; not shrinking anything keeps the bytes the caller already has.
+   */
+  imageRequestTarget(_provider: string, _model: string, image: { width?: number; height?: number; bytes?: number }) {
+    return { width: image?.width ?? 0, height: image?.height ?? 0, maxBytes: image?.bytes ?? 0 }
+  }
+
 
   async listModels(provider: string) {
     return listModels(this.config, this.locale, { home: this.home, env: this.deps.env ?? process.env }).map((model) => ({ provider, ...model }))

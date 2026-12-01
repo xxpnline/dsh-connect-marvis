@@ -16,6 +16,7 @@
  */
 import { CODES, MarvisError, toFailure } from './errors.js'
 import { CloudClient, CLOUD_MAX_OUTPUT_TOKENS, readSse, toCloudUsage } from './cloud-client.js'
+import { clearRiskGuard, noteRiskBlock, riskRemainingMs } from './cloud-guard.js'
 import type { CloudMessage, CloudTool, CloudToolCall, RawUsage, Ticket } from './cloud-client.js'
 import { readCredentials } from './cloud-credentials.js'
 import { updateAccountTokens } from './cloud-accounts.js'
@@ -122,6 +123,12 @@ interface ContentBlockLike {
   /** DSH marks a failed tool result; OpenAI has no equivalent field, but the shape must
    *  survive so a caller can decide what to do with it. */
   isError?: boolean
+  /**
+   * DSH clears the bytes of an image that compaction has offloaded and leaves only the text
+   * summary behind. When *every* block in a message is offloaded there is nothing left to
+   * send, which is a different situation from a dropped image: the host removed it on purpose.
+   */
+  offloaded?: boolean
 }
 
 interface MessageLike {
@@ -191,6 +198,8 @@ export interface CloudAdapterOptions {
   switchableOn?: (code: string) => boolean
   /** How many accounts one call may try. Defaults to the config's `maxSwitchesPerCall`. */
   maxSwitchesPerCall?: number
+  /** Optional override for the host retry budget; falls back to `config.maxRetries`. */
+  maxRetries?: number
   /**
    * Resolve one durable image attachment to bytes.
    *
@@ -232,6 +241,7 @@ export class CloudAdapter {
   readonly #resolveImage: ((ref: { attachmentId?: string; mediaType?: string }, signal?: AbortSignal) => Promise<{ data: string; mediaType: string } | null>) | undefined
   /** DSH's "show reasoning" preference; absent means the DSH default (false). */
   readonly #showReasoning: boolean
+  readonly #maxRetries: number
   /**
    * v1.20: the cloud route ran without any timeout — a stalled socket held a turn open until
    * the user killed it. The same two numbers the gateway path honours (config.ts) now apply
@@ -270,6 +280,8 @@ export class CloudAdapter {
     // unit tests build an adapter without a whole config object.
     const reasoning = options.showReasoning ?? options.config?.showReasoning
     this.#showReasoning = reasoning === true
+    const retries = Number(options.maxRetries ?? options.config?.maxRetries)
+    this.#maxRetries = Number.isFinite(retries) && retries >= 0 ? Math.min(5, Math.floor(retries)) : 1
     this.#requestTimeoutMs = positiveOr(options.config?.requestTimeoutMs, CLOUD_REQUEST_TIMEOUT_MS)
     this.#idleTimeoutMs = positiveOr(options.config?.idleTimeoutMs, CLOUD_IDLE_TIMEOUT_MS)
   }
@@ -294,12 +306,38 @@ export class CloudAdapter {
     // with `session event "llm/retry" carries non-JSON-serializable data`.
     return {
       mode: 'normal' as const,
-      maxRetries: 5,
-      retryableCodes: ['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', CODES.TRANSPORT, CODES.TIMEOUT, CODES.GATEWAY_ERROR, CODES.INTERNAL],
+      // v1.20.2: fed from the config field (clamped 0..5, default 1) instead of a constant.
+    maxRetries: this.#maxRetries,
+      // `CODES.INTERNAL` is deliberately absent: `toFailure` folds every non-MarvisError into it,
+      // so listing it retried deterministic plugin bugs five times (15.5 s of delay before the
+      // user saw an error that was never going to heal) — audit-host-contracts F3.
+      // v1.21: a risk block is the one failure where retrying immediately is the worst thing
+      // we can do — the block is triggered by request density, so the host's exponential
+      // backoff (500 ms → 10 s) is exactly the right response. Rotating accounts is NOT: see
+      // cloud-pool.ts, where a risk block is excluded from the default switch set.
+      retryableCodes: ['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', CODES.TRANSPORT, CODES.TIMEOUT, CODES.GATEWAY_ERROR, CODES.RISK_BLOCKED],
       initialDelayMs: 500,
       maxDelayMs: 10000,
       jitterRatio: 0.1,
     }
+  }
+
+  /**
+   * Image pricing hook. The host calls this unconditionally from `token-meter`, automatic
+   * compaction, spill policy and CUA — the base `LlmAdapter` defines it, so nothing checks that
+   * a duck-typed adapter has it. Returning `undefined` is the documented "no separate image
+   * pricing" answer and is what the base class returns.
+   */
+  imageRequestPricing() {
+    return undefined
+  }
+
+  /**
+   * Image request sizing hook. The host passes the original dimensions and expects the target
+   * the adapter wants; not shrinking anything keeps the bytes the caller already has.
+   */
+  imageRequestTarget(_provider: string, _model: string, image: { width?: number; height?: number; bytes?: number }) {
+    return { width: image?.width ?? 0, height: image?.height ?? 0, maxBytes: image?.bytes ?? 0 }
   }
 
   async listModels(provider: string) {
@@ -356,6 +394,14 @@ export class CloudAdapter {
     droppedImage: boolean
   } {
     if (typeof blocks === 'string') return { content: blocks, hasImage: false, droppedImage: false }
+    // An offloaded image block still carries its text summary; the host cleared the bytes on
+    // purpose to keep the history small. Forward the summary instead of dropping the turn
+    // silently (audit-images F1).
+    if (Array.isArray(blocks) && (blocks as ContentBlockLike[]).some((b) => b?.offloaded === true)) {
+      const kept = (blocks as ContentBlockLike[]).filter((b) => b?.offloaded !== true)
+      const inner = this.toCloudContent(kept, images)
+      return { content: inner.content, hasImage: inner.hasImage, droppedImage: inner.droppedImage }
+    }
     if (!Array.isArray(blocks)) return { content: '', hasImage: false, droppedImage: false }
     const parts: Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }> = []
     let hasImage = false
@@ -451,7 +497,7 @@ export class CloudAdapter {
           out.push({
             role: 'tool',
             tool_call_id: typeof block.toolCallId === 'string' ? block.toolCallId : '',
-            content: typeof inner.content === 'string' ? inner.content : JSON.stringify(inner.content),
+            content: this.#toolText(inner.content),
           })
         }
         if (others.length === 0) continue
@@ -461,7 +507,7 @@ export class CloudAdapter {
       // it is not what DSH produces — every audited turn took this branch instead.
       if (message?.role === 'tool') {
         const { content: toolText } = this.toCloudContent(blocks, images)
-        const text = typeof toolText === 'string' ? toolText : JSON.stringify(toolText)
+        const text = this.#toolText(toolText)
         out.push({
           role: 'tool',
           tool_call_id: typeof message.toolCallId === 'string' ? message.toolCallId : '',
@@ -500,6 +546,22 @@ export class CloudAdapter {
     }
     if (systems.length > 0) this.#foldSystemPrefix(out, systems.join('\n\n'))
     return { messages: out, hasImage, droppedImage }
+  }
+
+  /**
+   * A tool reply is a single string field in OpenAI, so an image produced by a tool cannot be
+   * forwarded as a picture: it used to become `JSON.stringify` of the data URL, which ships the
+   * base64 twice over (~388k tokens for a 1 MiB screenshot) and breaks the 44k window. Replace
+   * it with a short marker and let the model ask for a different model if it needs to see it
+   * (audit-images F2).
+   */
+  #toolText(
+    content: string | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }>,
+  ): string {
+    if (typeof content === 'string') return content
+    return content
+      .map((part) => (part.type === 'text' ? part.text : '[image produced by a tool — not forwarded]'))
+      .join('\n')
   }
 
   /** Prepend the collected system text to the first user turn (or create one). */
@@ -550,6 +612,30 @@ export class CloudAdapter {
       }
     }
     return resolved
+  }
+
+  /**
+   * Classify a failure that happened while the body was being read.
+   *
+   * `#transportError` only wraps the fetch itself; everything after it (SSE parsing, the idle
+   * watchdog, a socket that dies mid-frame) lands here. Anything that is already a `MarvisError`
+   * is passed through untouched — the client produces those with the right code and retry flag.
+   */
+  #streamFailure(err: unknown, options: GenerateOptionsLike): unknown {
+    if (err instanceof MarvisError) return err
+    if (options.signal?.aborted === true) {
+      return new MarvisError(CODES.ABORTED, { detail: 'the request was cancelled', retryable: false })
+    }
+    const name = (err as { name?: unknown } | null)?.name
+    if (name === 'TimeoutError' || name === 'AbortError') {
+      const timedOut = name === 'TimeoutError'
+      return new MarvisError(timedOut ? CODES.TIMEOUT : CODES.ABORTED, {
+        detail: timedOut ? 'request timed out while reading the stream' : 'the request was cancelled',
+        retryable: timedOut,
+        cause: err,
+      })
+    }
+    return err
   }
 
   /** Resolve `promise`, or reject with TIMEOUT after `ms`. `MarvisError` only: see #transportError. */
@@ -724,6 +810,19 @@ export class CloudAdapter {
       return
     }
 
+    // v1.21: after a risk block the endpoint is refusing the *machine*, not the account, and
+    // one more request inside the cooldown only extends the block. Refuse locally — the user
+    // gets the same sentence plus the remaining time, and no round trip is spent.
+    const guard = riskRemainingMs()
+    if (guard > 0) {
+      const seconds = Math.ceil(guard / 1000)
+      yield* finishError(new MarvisError(CODES.RISK_BLOCKED, {
+        detail: `the endpoint refused requests with its risk-control code; backing off for another ${seconds}s`,
+        retryAfterMs: guard,
+      }))
+      return
+    }
+
     const requestedModel = options.model && options.model.length > 0 ? options.model : CLOUD_DEFAULT_MODEL_ID
     let model: CloudModel
     try {
@@ -815,6 +914,9 @@ export class CloudAdapter {
           )
           break
         } catch (err) {
+          // v1.21: a risk block arms the local guard *before* anything else happens, so the
+          // console can explain the pause and the next call is refused without a round trip.
+          if (err instanceof MarvisError && err.code === CODES.RISK_BLOCKED) noteRiskBlock()
           const decide = this.#switchableOn ?? cloudSwitchableOn
           const switchable = err instanceof MarvisError && decide(err.code)
           // A timeout is not an account problem: retrying it on another account just burns
@@ -839,6 +941,10 @@ export class CloudAdapter {
       yield* finishError(err)
       return
     }
+
+    // The endpoint answered at all: whatever is in the body, the classifier is no longer
+    // blocking this machine, so the next turn starts with a clean slate.
+    clearRiskGuard()
 
     const contentType = response.headers.get('content-type') ?? ''
     const streaming = /event-stream|text\/plain/i.test(contentType)
@@ -1013,7 +1119,11 @@ export class CloudAdapter {
       }
     } catch (err) {
       yield* closeBlocks()
-      yield* finishError(err)
+      // The body is read AFTER `post()` returns, so `#transportError` never saw these: a
+      // mid-stream timeout or a user cancel arrived as a plain Error, `toFailure` folded it into
+      // MARVIS_INTERNAL, and MARVIS_INTERNAL is retryable — the host would retry a call the user
+      // had already cancelled. Classify here instead of only around the fetch.
+      yield* finishError(this.#streamFailure(err, options))
       return
     }
 

@@ -138,6 +138,21 @@ export function labelText(props?: ModelLabelProps | null): string {
   return model && model.name ? 'Marvis · ' + String(model.name) : 'Marvis'
 }
 
+/**
+ * The badge text the host would have painted next to a model name.
+ *
+ * `renderSlot` is given the host `fallback` (a `<Tag>` wrapped in a span) but our component
+ * wins the `single` slot for *every* provider, so whenever a non-Marvis row renders we have to
+ * reproduce what the host would have shown (audit-client-ui F1). Only the plain string form is
+ * reproduced: a locale reference or a React node is left to the fallback rather than guessed.
+ */
+export function modelBadgeText(props?: ModelLabelProps | null): string {
+  const model = props && props.model && isRecord(props.model) ? props.model : null
+  const badge = model && isRecord(model.badge) ? model.badge : null
+  if (!badge || typeof badge.text !== 'string') return ''
+  return badge.text
+}
+
 export function modelCardHint(selection: unknown, text: TextLike): string {
   if (!selection || !isRecord(selection) || !selection.provider) return '—'
   if (isMarvisProvider(String(selection.provider)) && !selection.reasoningEffort) return text.effortMissing

@@ -2268,6 +2268,34 @@ test('C63 the console names the half it runs on, and the model card reads the cl
   assert.ok(findByMarker(gatewayDiag, 'marvis-diag-limiter'), 'the limiter rows remain on a gateway install')
   assert.equal(findByMarker(gatewayDiag, 'marvis-diag-cloud-accounts'), null)
 })
+test('C66 a foreign provider keeps the badge the host would have painted', () => {
+  // The label slot is `single` with priority -1, so our component wins it for every provider,
+  // not just Marvis. Returning bare text dropped the host's `badge` (its "new" marker) from
+  // DeepSeek/Magpie rows entirely (audit-client-ui F1).
+  const { module } = loadBundle()
+  const t = module.__test
+  const foreign = { provider: { id: 'llm-deepseek' }, model: { id: 'm1', name: 'DeepSeek V4', badge: { text: 'new' } }, placement: 'option' }
+  assert.equal(t.modelBadgeText(foreign), 'new')
+
+  const rendered = t.ModelLabel(foreign)
+  assert.notEqual(rendered, null)
+  assert.match(JSON.stringify(rendered), /DeepSeek V4/)
+  assert.match(JSON.stringify(rendered), /new/, 'the badge text must survive the replacement')
+  assert.match(JSON.stringify(rendered), /dcm-model-badge/)
+
+  const marvis = { provider: { id: 'marvis-cloud' }, model: { id: 'main-auto', name: '省心组合', badge: { text: 'new' } }, placement: 'trigger' }
+  assert.match(JSON.stringify(t.ModelLabel(marvis)), /Marvis · 省心组合/, 'our own rows still lead with the brand')
+
+  // No badge: nothing extra may be invented.
+  const plain = { provider: { id: 'llm-pi-ai' }, model: { id: 'm2', name: 'Magpie' }, placement: 'menu' }
+  assert.equal(t.modelBadgeText(plain), '')
+  assert.match(JSON.stringify(t.ModelLabel(plain)), /Magpie/)
+  assert.doesNotMatch(JSON.stringify(t.ModelLabel(plain)), /dcm-model-badge/)
+
+  // A locale reference instead of a plain string is left to the host rather than guessed.
+  const localized = { provider: { id: 'llm-pi-ai' }, model: { id: 'm3', name: 'X', badge: { text: { key: 'new' } } } }
+  assert.equal(t.modelBadgeText(localized), '')
+})
 test('C65 the account tail is painted on the composer trigger only, never on the option rows', () => {
   // The regression the user photographed: six calls to the label slot — one per model in the
   // picker — each wearing the same `· S1dM`. The slot is declared `kind: 'single'`, but a single

@@ -96,6 +96,13 @@ test('P07 switchableOn maps each code to its flag and respects the master switch
   assert.equal(switchableOn(CODES.RATE_LIMITED, base), true)
   assert.equal(switchableOn(CODES.COOLDOWN, base), true)
   assert.equal(switchableOn(CODES.TIMEOUT, base), false, 'transport problems do not rotate')
+  // v1.21: a risk block is provider-wide; rotating is what causes it, so the default is off.
+  assert.equal(switchableOn(CODES.RISK_BLOCKED, base), false, 'a risk block must never rotate: rotating is what causes it')
+  assert.equal(
+    switchableOn(CODES.RISK_BLOCKED, { ...base, switchOnAuth: true, switchOnQuota: true, switchOnRateLimit: true }),
+    false,
+    'no combination of the three switches may rotate a provider-wide risk block',
+  )
   assert.equal(switchableOn(CODES.INTERNAL, base), false)
   assert.equal(switchableOn(CODES.AUTH, { ...base, autoSwitch: false }), false)
   assert.equal(switchableOn(CODES.QUOTA, { ...base, switchOnQuota: false }), false)
@@ -108,6 +115,7 @@ test('P08 benchMsFor picks the window per failure kind', () => {
   assert.equal(benchMsFor(CODES.QUOTA, policy), 2)
   assert.equal(benchMsFor(CODES.RATE_LIMITED, policy), 3)
   assert.equal(benchMsFor(CODES.COOLDOWN, policy), 3)
+  assert.equal(benchMsFor(CODES.RISK_BLOCKED, policy), 3, 'a risk block uses the short window, never the 30-minute auth bench')
 })
 
 test('P09 describeCandidates explains an empty pool: benched vs usable', () => {

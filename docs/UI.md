@@ -36,7 +36,9 @@
 | `settings.section` | `dsh-connect-marvis` | 设置页左侧「Marvis」导航项，`order: 34` |
 | `settings.section.icon` | `dsh-connect-marvis` | 与上面同 id 配对的小图标，使用内联 SVG |
 | `conversation.input.right` | `dsh-connect-marvis-pill` | 输入框右侧额度胶囊（`order: 4`），点开为锚定面板 |
-| `conversation.input.model.label` | `dsh-connect-marvis-model-label` | **替换槽**：宿主那格「模型名 + 推理强度」由本插件渲染 |
+| `conversation.input.model.label` | `dsh-connect-marvis-model-label` | **替换槽**：宿主那格「模型名 + 推理强度」由本插件渲染。注意宿主会为 `trigger`/`menu`/`option` 三个位置各渲染一次（v1.19 修过），只有 `placement === 'trigger'` 才追加账号尾号 |
+| `conversation.composer.dock` | `dsh-connect-marvis-dock` | 输入框下方常驻一行（`order: 12`）：账号健康摘要 |
+| `conversation.input.model.options` | `dsh-connect-marvis-model-options` | 模型菜单末尾的账号入口（`order: 20`）：就地切号、触发体检 |
 
 `ctx.slots.register` 的 `name` 必须是槽位键本身，`id` 才是本插件的贡献身份；写错
 `name` 只会在浏览器 console 报 `slot "<...>" is not declared`，不会中断加载，因此每个
@@ -70,15 +72,18 @@
 客户端用 `Promise.allSettled` 并行取数；单个失败不清空其它卡片。端点只读本地状态与
 Marvis gateway，不会触发 `agent.run`，也不消耗额度。
 
-## 4. 六张卡（PLAN §2.5）
+## 4. 五张卡（v1.15 起；原文为 PLAN §2.5 的六张）
 
-1. 剩余 token 额度 + 百分比
-2. 今日已用 + 预算余量
-3. 预估可用天数（`null` 时显示「观测不足」，不显示 0）
-4. 账号池状态（空池显示「未配置账号池」）
-5. 限流冷却状态（`active: false` 显示「正常」）
-6. 模型名 + 推理强度（来自 `selection`）；Marvis 没有 effort 档位，这一格显示
-   「推理强度：Marvis 未提供」（英文 `Reasoning effort: not provided by Marvis`），不是 `—`
+| 卡 | `data-dsh-ui` | 内容 |
+| --- | --- | --- |
+| 云端账号 | `marvis-card-cloud` | 可用 / 总数（`8 / 8`），点开诊断 |
+| 积分 | `marvis-card-credits` | 剩余合计（只累加真读到余额的账号）+ 绿色进度条与总额 |
+| 今日已用 | `marvis-card-today` | 计费口径的 token（新增输入 + 输出）；hint 里另给「上限：跟随账号积分」或 `每日上限: …`，以及缓存读取（不收费） |
+| 体检 | `marvis-card-health` | 正常 / 提醒 / 异常三个计数，全绿时写「全部正常」 |
+| 模型 | `marvis-card-model` | 云端 catalogue 的默认模型名 + 「推理强度：Marvis 未提供」（不是 `—`） |
+
+旧的六张（剩余额度 / 今日已用 / 可用天数 / 账号池 / 限流冷却 / 模型）在 v1.15 里
+前四张合并进上面五张，本机 gateway 专属的「限流冷却」整张下线（只有 gateway 模式才有意义）。
 
 数值未知一律显示 `—`，不用 0 冒充；用量趋势用纯 SVG（`polyline` + `circle`），
 不引图表库。
@@ -87,7 +92,7 @@ Marvis gateway，不会触发 `agent.run`，也不消耗额度。
 
 - 面板挂载后立即取数，之后每 5 分钟刷新一次；定时器在 dispose 时清除。
 - 刷新失败保留上次成功数据，并在状态条提示；首次失败显示 `—`，不清零、不展示错误页。
-- 文案走 `locale/zh.json`、`locale/en.json`（各 36 键），locale 由宿主 locale service
+- 文案走 `locale/zh.json`、`locale/en.json`（键数见 `release-check` 的 `locale-parity`），locale 由宿主 locale service
   决定，取不到时回退 `navigator.language` / `<html lang>`。
 - 连接未就绪时仍渲染六卡（额度显示 `—`），设置页不阻塞。
 
@@ -1262,3 +1267,37 @@ style: { opacity: props.active === false ? 0.75 : 1 }
 2. 把「显示推理」关掉、重启 DSH，发一句话，消息里没有推理块；打开则恢复。
 3. 把 `%ProgramFiles%\Tencent\Marvis` 改名（或设一个错的 `MARVIS_BEACON_ADDON`），诊断页
    「出票组件」应转红并给出可执行的下一步。
+
+## §30 v1.21：风控被拦的时候，界面要说人话
+
+用户 m23406 截图里那句 `Marvis gateway 拒绝了凭据…请启动 Marvis、确认 CDP 9222 可用，然后运行
+dsh-connect-marvis login` 有两层错：说错了原因（403/4100404 是风控采样，不是凭据失效），也指错了动作
+（CDP 和 `login` 都是本机 gateway 链路的词，云端路径根本不用）。这一版把这条链路从文案到行为一起改掉。
+
+### 一、四处界面变化
+
+| 位置 | 之前 | v1.21 |
+|------|------|-------|
+| 对话里的失败提示 | 「凭据被拒，去重新登录」+ CDP/`login` 指引 | 「Marvis 云端用通用风控码拒绝了这次请求（403 / 4100404）。账号本身没问题——续期和积分接口用同一个 token 都能通……」 |
+| 冷却中再发消息 | 再打一次 HTTP，可能把风控窗口拉长 | **一个字节都不发**，直接返回并带上「还要退避 N 秒」 |
+| 账号行的橙色徽标 | 风控失败被当成 auth 失败，打 30 分钟「暂停」 | 5 分钟（`benchRateLimitMs`）；而且**风控永不换号**，所以不会再连锁 bench 一屏账号 |
+| 诊断页 | 只有「出票组件」等九项，风控状态不可见 | 冷却期间多一项 **「风控退避」**（warn，写明剩余秒数）；不在冷却时这一项**不出现** |
+
+### 二、为什么「不出现」而不是显示「正常」
+
+一个只在异常时有意义的状态，如果常态也占一行，读者会开始忽略这一整列——诊断页每一项都应该在它
+出现的时候意味着什么。同理，`cloud.risk` 的 hint 只在它亮起来的时候才有用，所以 `check-hints.ts`
+里那条建议写的是「关掉自动换号、固定一个账号、等退避结束」，不是在描述一个恒真的事实。
+
+### 三、为什么风控的 bench 是 5 分钟而不是 30 分钟
+
+`benchAuthMs` 的语义是「这个账号的凭据坏了，最慢的一种恢复」。风控是**按机器**算的：八个不同 openid、
+两种登录方式在同一毫秒级窗口一起失败，而它们的 token 打钱包接口仍然 200。把这种失败记在账号账上，
+既冤枉了账号，也让面板在说谎（六个「暂停 27 分钟」的号其实随时可用）。
+
+### 四、验收要看的三处
+
+1. 让某次请求吃到 4100404（或临时把 `CLOUD_BASE_URL` 指到一个会返回它的端点），对话里应出现
+   「风控退避」措辞，**不是**「去重新登录」。
+2. 冷却期间再发一句：不应有任何网络请求（抓包或看服务端日志），应立刻得到「还要退避 N 秒」。
+3. 诊断页：冷却中能看到「风控退避 N 秒」，等它过期后**这一行消失**，其余九项保持全绿。
