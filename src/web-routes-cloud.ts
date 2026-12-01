@@ -53,6 +53,10 @@ export interface CloudRouteContext extends CloudAccountsOptions {
   random?: () => number
   /** Browser override for the QR round; tests point this at a stub or `null`. */
   qr?: QrSessionOptions
+  /** Gap between two accounts in a "check login status" sweep; defaults to CLOUD_CHECK_SPACING_MS. */
+  checkSpacingMs?: number
+  /** Injectable for tests, so spacing does not make the suite slow. */
+  sleep?: (ms: number) => Promise<void>
 }
 
 interface ReqLike {
@@ -261,6 +265,17 @@ export interface CloudHealthReport {
  * the vault still shows a future `expiresAt`. Probing from the console is a cheap, explicit
  * "keep these logins alive" step that never touches the account currently being used.
  */
+/**
+ * Minimum gap between two accounts in one "check login status" sweep (v1.24.6).
+ *
+ * The button is a user action and its natural implementation — walk the vault, probe each account,
+ * renew the ones inside the window — is up to sixteen exchanges back to back for eight accounts.
+ * That is the same density shape the risk classifier reacts to, fired on purpose, right before the
+ * user asks a real question. One and a half seconds between accounts keeps a full sweep under
+ * fifteen seconds (a click the user will tolerate) while never looking like machine traffic.
+ */
+export const CLOUD_CHECK_SPACING_MS = 1500
+
 export async function cloudCheckPayload(
   context: CloudRouteContext = {},
   openid?: string,
@@ -273,7 +288,14 @@ export async function cloudCheckPayload(
   const nowMs = (context.now ?? Date.now)()
   const nowSeconds = Math.floor(nowMs / 1000)
   const checked: CloudHealthReport[] = []
+  const spacingMs = Math.max(0, context.checkSpacingMs ?? CLOUD_CHECK_SPACING_MS)
+  const sleep = context.sleep ?? ((ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms) }))
+  // v1.24.6: the gap goes between ACCOUNTS, not between exchanges. A renewal belongs to the probe
+  // that found it due; splitting that pair would leave the vault describing a half-finished check.
+  let probed = 0
   for (const record of targets) {
+    if (probed > 0 && spacingMs > 0) await sleep(spacingMs)
+    probed += 1
     const base = { openid: record.openid, tail: tailOf(record.openid) }
     const credentials = credentialsFromAccount(record)
     let probe
