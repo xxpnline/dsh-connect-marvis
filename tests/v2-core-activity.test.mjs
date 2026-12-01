@@ -55,7 +55,11 @@ test('V107 scrubText keeps a masked token', () => {
   assert.equal(scrubText('tok-abcd****(20)'), 'tok-abcd****(20)')
 })
 test('V108 scrubText truncates to 400 characters', () => {
-  assert.equal(scrubText('x'.repeat(500)).length, 400)
+  // v1.24.13: an unbroken 500-character run is secret-SHAPED, so it is now replaced by
+  // `<secret>` before the bound applies. The bound itself is unchanged and still proven by a
+  // long sentence, which contains separators and is therefore not a secret.
+  assert.equal(scrubText('x'.repeat(500)).length, 8)
+  assert.equal(scrubText('lorem ipsum '.repeat(100)).length, 400)
 })
 test('V109 readActivity returns an empty result for a missing file', () => {
   const home = tmpDir()

@@ -598,3 +598,31 @@ single-flight（与 `/summary` 背后的钱包读同一形状）：同 key 的�
 真的重扫、scope 不串味、失败不被当成缓存）。
 全量 **1909 tests / 1908 pass / 0 fail / 1 skip / 102 文件**；地板 1908、102；导出面加
 `resetCloudCheckInflight`。
+
+## R24 — 活动日志不能成为 token 唯一活下来的地方
+
+**问题**：`appendActivity` 只允许标量字段，并对**文本**做三种脱敏（UUID、`tok_` 前缀、
+`token=…` 赋值）。它从没检查过「被要求记录的这串东西，形状本身是不是秘密」。两个字段是
+调用方给的：`account-use` 的 `ref`、`pool-policy` 的整个请求体。两者当前都经过
+`sanitizeParam`/`normalizePolicy`，所以**今天**不带 token —— 但这份日志是只追加的，永远
+躺在状态目录里，还会被用户贴进问题报告。将来有调用方多加一个字段，这里就变成一份名字友善的
+明文凭据文件。脱敏器自己的规则恰恰证明作者预期这里会出现秘密，只是只认得 `token=` 这一种拼法。
+
+**修法**（`src/activity.ts`）：`scrubText` 末尾加一条**形状规则** `OPAQUE_SECRET`，写在
+原有三条之后、`.slice(0, 400)` 之前：
+- 任何不含分隔符的 200+ 连续字符；
+- 32+ 位十六进制（旧 token / 哈希）；
+- 48+ 位 base64url 且同时含大写、小写、数字（JWT 段）。
+换成一律 `<secret>`。短值（`quota`、`main-auto`、四位尾号、`MARVIS_RISK_BLOCKED`）与含空格
+的句子/路径都不受影响——这正是这条规则可以无脑套用的原因。
+
+**踩坑（两处既有测试是好的，说明我的改动改变了它们的语义）**：
+- A06「日志有上限」用 `'x'.repeat(400)` 当填充物 → 现在被脱敏成 8 字符，每行都变小，
+  裁剪永不触发 → 测试不再测它声称的东西。改成 `'filler text '.repeat(40)`（真实 label 形状）。
+- A08 与 V108 断言 `scrubText('x'.repeat(N)).length === 400`，同理变成 8。**边界与脱敏是两条
+  不同的规则**：长句子截断到 400，长 token 替换成 `<secret>`。两处都改成两条断言，把两条规则
+  分开证明。
+
+**测试**：`tests/activity-secret-shape.test.mjs` R24a–R24d 4/4（400 字符 opaque 不落盘；uskey/
+hex32/base64/uuid 四种真实形状都被替换；短合法值全部存活；`scrubText` 三条老规则与边界不变）。
+全量 **1913 tests / 1912 pass / 0 fail / 1 skip / 103 文件**；地板 1912、103。

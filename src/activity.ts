@@ -75,8 +75,35 @@ export function scrubText(text: string): string {
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<uuid>')
     .replace(/\b(?:tok|mv|sk|ghp)_[A-Za-z0-9_-]{12,}\b/g, '<token>')
     .replace(/(token|openid|accesstoken|access_token)\s*[=:]\s*[^\s,;]+/gi, '$1=<redacted>')
+    .replace(OPAQUE_SECRET, '<secret>')
     .slice(0, 400)
 }
+
+/**
+ * A string whose *shape* says "secret", whatever the field is called (v1.24.13).
+ *
+ * The three rules above recognise spellings — a `tok_` prefix, a `token=` assignment, a UUID.
+ * Secrets in this ecosystem are not always spelled that way: a uskey is 300–1100 characters of
+ * unbroken mixed case, a legacy token can be 32 hex characters, a JWT is base64url with dots.
+ * The activity log is append-only, lives in the state directory forever, and is the file users
+ * paste into bug reports, so "it happened not to be called `token`" is not a property worth
+ * relying on.
+ *
+ * The thresholds are deliberately conservative in both directions: a legitimate short value
+ * (`quota`, `main-auto`, a four-character tail, `MARVIS_RISK_BLOCKED`) is untouched, and a
+ * path or sentence — which contains a separator neither rule allows — is untouched too.
+ */
+const OPAQUE_SECRET = new RegExp(
+  [
+    // Any unbroken run this long is a key, not a label.
+    '[^\\s,;]{200,}',
+    // 32+ hex characters: legacy tokens and hashes.
+    '\\b[0-9a-f]{32,}\\b',
+    // 48+ characters of base64url-ish payload that mixes cases and digits, like a JWT segment.
+    '\\b(?=[A-Za-z0-9+/=_.-]{48,}\\b)(?=[^\\s]*[0-9])(?=[^\\s]*[A-Z])(?=[^\\s]*[a-z])[A-Za-z0-9+/=_.-]{48,}\\b',
+  ].join('|'),
+  'g',
+)
 
 /** The stateDir-shaped options this module consumes (home + env). */
 interface StateDirLikeOptions {
