@@ -143,12 +143,18 @@ export function appendActivity(home: string, kind: string, fields: Record<string
     // Trim after the handle is closed: truncating a file that still has an open append handle
     // fails on Windows, which is exactly how the first version of this module silently stopped
     // bounding the log (the append returned false and the size kept growing).
+    //
+    // v1.24.20: the bound is in BYTES and the trim used to slice the decoded string, so a log of
+    // CJK labels kept up to three bytes per character — measured 262,812 B against a documented
+    // 256 KB ceiling, on the file the console re-reads in full for every activity page. Slice the
+    // buffer, then decode from the first whole line inside it: a newline is one byte in UTF-8, so
+    // starting right after one can never split a multi-byte character.
     if (fstatSyncSafe(file) > MAX_BYTES) {
-      const text = readFileSync(file, 'utf8')
       const keep = Math.floor(MAX_BYTES / 2)
-      const tail = text.slice(Math.max(0, text.length - keep))
-      const at = tail.indexOf('\n')
-      writeFileSync(file, at >= 0 ? tail.slice(at + 1) : tail, { mode: 0o600 })
+      const raw = readFileSync(file)
+      const tail = raw.subarray(Math.max(0, raw.length - keep))
+      const at = tail.indexOf(0x0a)
+      writeFileSync(file, at >= 0 ? tail.subarray(at + 1) : tail, { mode: 0o600 })
     }
     return true
   } catch {
