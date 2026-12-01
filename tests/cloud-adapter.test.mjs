@@ -757,3 +757,38 @@ test('C-ADP49 a failed renewal leaves the vault exactly as it was', async () => 
     box.dispose()
   }
 })
+
+// C-ADP50: the host takes providerRetryPolicy() verbatim — it never runs resolveRetryPolicy()
+// over a non-nullish answer — and dsh-llm-retry reads `policy.initialDelayMs` at the top level.
+// v1.20.0 nested them under `backoff`, so localDelay() produced NaN, the `llm/retry` session
+// event failed the lossless-JSON guard, and the whole turn died with
+// `session event "llm/retry" carries non-JSON-serializable data`.
+test('C-ADP50 the retry policy is the resolved flat shape the host reads, never nested', () => {
+  const { adapter } = adapterWith([])
+  const policy = adapter.providerRetryPolicy()
+  assert.equal(policy.mode, 'normal')
+  assert.equal(typeof policy.maxRetries, 'number')
+  assert.ok(Array.isArray(policy.retryableCodes) && policy.retryableCodes.length > 0)
+  // Flat: exactly what dsh-llm-retry's localDelay() dereferences.
+  assert.equal(typeof policy.initialDelayMs, 'number', 'initialDelayMs must be top level')
+  assert.equal(typeof policy.maxDelayMs, 'number', 'maxDelayMs must be top level')
+  assert.equal(typeof policy.jitterRatio, 'number', 'jitterRatio must be top level')
+  assert.equal('backoff' in policy, false, 'a nested backoff object is configuration shape, not resolved shape')
+
+  // Replicate the host's localDelay() against this policy and prove the delay is a real number.
+  const retry = 1
+  const random = () => 0.5
+  const exponential = Math.min(policy.initialDelayMs * 2 ** Math.min(retry - 1, 1024), policy.maxDelayMs)
+  const jitter = 1 - policy.jitterRatio + 2 * policy.jitterRatio * random()
+  const delayMs = Math.min(exponential * jitter, policy.maxDelayMs)
+  assert.ok(Number.isFinite(delayMs), `delayMs must be finite, got ${String(delayMs)}`)
+
+  // The event the host appends must survive a lossless JSON round trip (NaN does not).
+  const eventData = {
+    retryId: 'r', turn: 1, step: 1, provider: CLOUD_PROVIDER_ID, mode: policy.mode,
+    policyKey: 'k', retry, maxRetries: policy.maxRetries, delayMs,
+    failure: { message: 'quota exhausted', code: CODES.QUOTA, status: 402 },
+  }
+  assert.deepEqual(JSON.parse(JSON.stringify(eventData)), eventData)
+  assert.equal(JSON.stringify(eventData).includes('"delayMs":null'), false, 'no NaN may reach the session log')
+})
