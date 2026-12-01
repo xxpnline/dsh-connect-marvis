@@ -61,7 +61,7 @@ export const APPROVED_EXPORT_SURFACE = Object.freeze({
   "pool": Object.freeze(["DEFAULT_BENCH_AUTH_MS", "DEFAULT_BENCH_QUOTA_MS", "DEFAULT_BENCH_RATE_LIMIT_MS", "DEFAULT_POLICY", "POLICY_SCHEMA", "POOL_POLICY_FILE", "benchMsFor", "describeCandidates", "normalizePolicy", "policyPath", "readPolicy", "switchableOn", "writePolicy"]),
   "protocol": Object.freeze(["ackError", "ackOk", "ackPayload", "belongsToTurn", "gatewayUrl", "healthUrl", "isAck", "isEvent", "makeRequest", "sameTurn", "textDelta", "toTokenUsage"]),
   "qr-login": Object.freeze(["QR_LIFETIME_MS", "QR_POLL_MS", "authorizeUrlFor", "callbackFromUrl", "closeAllQrSessions", "closeQrSession", "findBrowser", "listQrSessions", "markQrSessionDone", "qrSessionGuid", "readQrSession", "startQrSession", "sweepProfileForTest", "sweepQrProfiles"]),
-  "risk-log": Object.freeze(["RISK_HISTORY_WINDOW_MS", "closeRiskWindow", "emptyRiskLog", "normalizeRiskLog", "noteRiskInLog", "noteRiskRecovered", "openRiskWindow", "readRiskLog", "riskLogPath", "riskWindowFresh", "riskWindowView"]),
+  "risk-log": Object.freeze(["RISK_HISTORY_WINDOW_MS", "closeRiskWindow", "emptyRiskLog", "freshRiskWindow", "normalizeRiskLog", "noteRiskInLog", "noteRiskRecovered", "openRiskWindow", "readRiskLog", "riskLogPath", "riskWindowFresh", "riskWindowView"]),
   "settings-ns": Object.freeze(["FALLBACK_SETTINGS_NAMESPACE", "settingsNamespaceOf"]),
   "snapshots": Object.freeze(["SNAPSHOTS_FILE", "emptySnapshots", "readSnapshotPoints", "readSnapshots", "recordSnapshot", "snapshotsPath"]),
   "state-store": Object.freeze(["STATE_DEFAULTS", "readState", "resetConfiguredStateDir", "setConfiguredStateDir", "stateDir", "updateState", "withStateLock", "withStateLockSync", "writeState"]),
