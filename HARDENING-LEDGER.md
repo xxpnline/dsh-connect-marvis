@@ -87,3 +87,35 @@ mutator（`upsertAccount` / `selectAccount` / `removeAccount` / `renameAccount` 
 全量 **1830 tests / 1829 pass / 0 fail / 1 skip / 85 文件**；地板 1826 → **1829**、84 → **85**。
 
 **提交**：`v1.24.1 hardening R3：凭据金库的并发写入不再丢账号`
+
+## R4 账号安全 · 重新导入不该擦掉旧凭据
+
+**发现**：`importLiveAccount()` 把活 cookie 读成一条记录后走 `upsertAccount()`，而它是
+`{ ...existing, ...record }` 的浅覆盖。可是 `readCredentials()` 对 cookie 里没有的字段返回
+空：`refreshToken` 可以是 `''`（`cloud-credentials.ts:51` 明确写了「May be empty — the refresh
+endpoint accepts an empty refreshToken」），`expiresAt` 可能是 `0`。
+
+于是**重新导入一个已经在库里的账号，会把可用的 refresh token 覆盖成空串**。当时不会报错：
+账号还能用到 access token 过期，然后续期循环拿着空 refresh token 被拒，账号死掉 —— 而那次
+导入已经过去几周，日志里没有任何一行把这两件事连起来。
+
+同一条路径还毁掉另外两个只有金库才知道的字段：`expiresAt: 0`（cookie 没有过期时间）覆盖真实
+过期时间；`savedAt: now` 重置租约起点，让 `shouldRefresh` 的 50% 窗口重新从"现在"量起 ——
+这正是 v0.9 那个"续期太晚"的 bug 的形状。
+
+**证据**：`tests/cloud-vault-merge.test.mjs` R4a/R4b 修复前双红（`refreshToken` 变成 `''`、
+`expiresAt` 变成 `0`）；R4c（非空值仍要覆盖）与 R4d（全新账号保留空值）修复前就是绿的 ——
+它们的作用是防止我把「合并」写成「冻结」。
+
+**修复**（`src/cloud-accounts.ts`）：
+- 新增 `VAULT_INHERIT_WHEN_BLANK = ['refreshToken','expiresAt','savedAt','guid','qimei36']`。
+- 新增 `mergeAccount(stored, incoming)`：`{...stored, ...incoming}` 之后，凡是**捕获值为空**
+  （`''`/`0`/`undefined`）而库里有非空值的字段，一律继承库里的值。非空捕获值仍然获胜。
+- `upsertAccount` 改走 `mergeAccount`。
+
+**边界**：这是一次"部分更新语义"的修正，不是"只读保护"—— R4c 钉死了这点。
+
+**测试**：R4a–R4d（4 条）；连同 R3 的金库测试共 7/7。全量 **1834 tests / 1833 pass / 0 fail /
+1 skip / 86 文件**；地板 1829 → **1833**、85 → **86**。
+
+**提交**：`v1.24.1 hardening R4：重新导入账号不再擦掉可用的 refresh token`
