@@ -946,7 +946,7 @@ test('T53 /marvis/pool reports the effective policy and masked candidacy', async
   const body = res.json
   assert.equal(res.status, 200)
   assert.equal(body.ok, true)
-  assert.equal(body.policy.autoSwitch, true)
+  assert.equal(body.policy.autoSwitch, false)
   assert.equal(body.file, 'pool-policy.json')
   assert.equal(body.accounts.length, 2)
   assert.equal(body.benched, 1)

@@ -9,6 +9,7 @@ import { fetchJson, postJson, describeError } from '../data.js'
 import { CLOUD_POOL_PATH, isRecord } from '../types.js'
 import { ActivitySection, activityNextOffset, activityQuery, type ActivityItem, type ActivityPage } from './activity.js'
 import { formatText } from '../format.js'
+import { AutoSwitchPanel } from './switch-panel.js'
 import {
   dateText,
   errorText,
@@ -422,6 +423,8 @@ export function CloudPanel(props: { text: Text; data?: unknown }): React.ReactEl
         healthNote ? React.createElement('span', { key: 'note', className: 'dcm-muted' }, healthNote) : null,
       ),
       list,
+      // v1.22: the auto-switch toggle, here rather than on the long-gone account-pool tab.
+      React.createElement(AutoSwitchPanel, { key: 'switch', text, data: polled }),
     ),
     React.createElement(
       Section,

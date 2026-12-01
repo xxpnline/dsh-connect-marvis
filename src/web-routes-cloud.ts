@@ -33,6 +33,7 @@ import {
 } from './cloud-accounts.js'
 import { checkLogin, refreshToken, renewedExpiry as renewedExpiryOf, shouldRefresh } from './cloud-refresh.js'
 import { readCloudPool } from './cloud-pool.js'
+import { policyPath, readPolicy } from './pool.js'
 import {
   closeQrSession,
   markQrSessionDone,
@@ -120,13 +121,30 @@ export function cloudPoolPayload(context: CloudRouteContext = {}): {
   ok: true
   checkedAt: number
   benched: Array<{ openid: string; until: number; reason: string }>
+  /**
+   * The switch policy, carried here instead of on its own route.
+   *
+   * v1.22: the console needs to render the auto-switch toggle next to the accounts it affects.
+   * `/marvis/pool` already returns the policy, but that route belongs to the local gateway's
+   * account pool and is not one of the nine dashboard reads — adding a tenth polling read for
+   * four booleans would cost every console load a round trip. The cloud page already fetches
+   * this endpoint for the bench table, so the policy rides along for free.
+   *
+   * Values only: `readPolicy()` adds an absolute `file` path that the browser has no use for.
+   */
+  policy: Record<string, unknown>
+  policyFile: string
 } {
   const now = Date.now()
   const pool = readCloudPool({ home: context.home, env: context.env, now: () => now })
+  const { file, ...policy } = readPolicy({ home: context.home, env: context.env })
+  const fallback = policyPath(context.home, context.env)
   return {
     ok: true,
     checkedAt: now,
     benched: Object.entries(pool.benched).map(([openid, bench]) => ({ openid, until: bench.until, reason: bench.reason })),
+    policy,
+    policyFile: String(typeof file === 'string' && file ? file : fallback).split(/[\\/]/).pop() || 'pool-policy.json',
   }
 }
 

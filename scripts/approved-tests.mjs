@@ -56,14 +56,14 @@ export function testFilesOnDisk() {
 export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'account-actions.test.mjs', sha256: '4d8d971d2f7f603b5e57644d2ae3a74aae634718aa099db169e51aef30fd3c80' },
   { name: 'account-detect.test.mjs', sha256: 'cf768766af7068f295dff9be8bec6fda2190d3776a47fb0ccc95a578d9758a03' },
-  { name: 'accounts.test.mjs', sha256: '19d3fe00cc8cf47e4d9d602d1611d1f4c64c21e9c45832030be2d8d5c36d06d7' },
+  { name: 'accounts.test.mjs', sha256: 'bac1af95b903fa5b1527ee2a32a6b7f38461c0226333ccf6009a10947e7b7011' },
   { name: 'activity.test.mjs', sha256: 'cad5e54a24af771eac34b83eb86f87282a34f969960f2157f4d136d68cd7520a' },
   { name: 'adapter.test.mjs', sha256: 'c87790b7d9bdf7c32fda35d2d18400c2d523cbf792406c5aab8cfebe2cc54290' },
   { name: 'bin.test.mjs', sha256: '8c31fdb8814a9e88bc2a94fc97e7333175ee15b4310255fd9784ae53409a434f' },
   { name: 'capabilities.test.mjs', sha256: '2e4ab33ae9cb8a938db1ede28a28abe2f6a98bdd13b194e820bfef12fa8ba3f4' },
   { name: 'check-hints.test.mjs', sha256: '8d6d87827748a8355e1e6f3bc0de066c222590d13d69df2b8797c21adcdf0f8b' },
-  { name: 'client.test.mjs', sha256: 'db16f448882fafa86586d4df33f8605a47395b39d839c33afd495da0f1fc01e5' },
-  { name: 'cloud-accounts.test.mjs', sha256: '662b22619355bdc603e8abdf419e83994207848907ed523ab5cfb8515f6d15a8' },
+  { name: 'client.test.mjs', sha256: '39299d3a62f57fa2ec3e7c39098e90b76d13b6535be36079a0952e3ce268a331' },
+  { name: 'cloud-accounts.test.mjs', sha256: '08f5ca58ba052618d70f41bd66aa2fef4ae354e001ada8909b2f85105b260bd7' },
   { name: 'cloud-adapter.test.mjs', sha256: '82203318d3eeb73136dfd768b811954204022fe98c4cf6fcd6ed1ce56052b344' },
   { name: 'cloud-beacon.test.mjs', sha256: '96054d89cd696ef7daf8a2903fd92acdf4c546a9e0ecc0f8e74c329d193ab58b' },
   { name: 'cloud-checks.test.mjs', sha256: 'b239bd3a2919b5cbe2bd4af4705f0acf83267b1254124c05df821e435f17dd1b' },
@@ -88,7 +88,7 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'identity.test.mjs', sha256: 'cee604da0181ffb200a7457e73ecc15e119d898665645ac02ebe02a893425ec9' },
   { name: 'index.test.mjs', sha256: '7464c60e1ddba682b854fbba584d7f942953e325fc7b5d93cdd614329f4a75c4' },
   { name: 'limiter.test.mjs', sha256: '5de204d85e3f03f15295b4e4340b0a5c806b17b3772d8f36a6a63d70678b108b' },
-  { name: 'pool.test.mjs', sha256: '9ab3be32d40f2c3ee9dd0ed5902a70f3fa1abd64c25596378255f0c2522e645e' },
+  { name: 'pool.test.mjs', sha256: '66ed30ac3e17141c15e44ba1e57120c5a1b6dc13df89da28ff80b220598a63be' },
   { name: 'protocol.test.mjs', sha256: '249874791c4068babdd35928658d18823af376e8ec7fba4295cfdba99c6fdfda' },
   { name: 'qr-login.test.mjs', sha256: '220d298e6eb1b37a35f62f368b7efbb1dcb2bd3fc6a202817618db4c9daa203b' },
   { name: 'scripts-args.test.mjs', sha256: '11e1d679b12ac32e46a45ecdee26406176d0f326a1f43e7e73bd2fbc47d07f46' },
@@ -100,7 +100,7 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'util.test.mjs', sha256: '58de50e6e5e480a5bad7dd795e476a283733ad60dc55b1545062cbb9f6bef3e5' },
   { name: 'v2-core-accounts.test.mjs', sha256: 'b9178d743fd3f5e0d8dc53863eb343d747145cd2f632a513de6192b5f5cf1ce5' },
   { name: 'v2-core-activity.test.mjs', sha256: '853d94980cc2df9c12727cf1269e1d080b9225da8063769204aeb9e5ab80ec7a' },
-  { name: 'v2-core-adapter-helpers.test.mjs', sha256: 'd1294a8213b2de2c77354064cc6a920d5513d5737ef6b1852dfa853da8a46d0a' },
+  { name: 'v2-core-adapter-helpers.test.mjs', sha256: 'b5c4778b6200a3706663b24bd82d72878e936f2c506290bd9633460cdff649fb' },
   { name: 'v2-core-adapter.test.mjs', sha256: 'd7d9cb0bff6d17a824520299d2e61c51a6757f3b5792e7b19ce0182e9c23c964' },
   { name: 'v2-core-bin.test.mjs', sha256: '9ddec5f02b13686840c26500f6fc29346f73436fb605cd29dbfb34cd08da5a29' },
   { name: 'v2-core-budget-migration.test.mjs', sha256: '7aa5e806e058632345386a9c9d61596acd4e2e99b736ba17d7bb6f77c0813b0e' },
@@ -115,12 +115,12 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'v2-core-i18n.test.mjs', sha256: '960982b21a56892817bbbfa583948dabde7e0a6950c8564cea7e6d5b10592abb' },
   { name: 'v2-core-identity.test.mjs', sha256: 'd99e305e2d6cb73ef26b60fe5b19defd0988d0b26e62480e5323d6582d48e15f' },
   { name: 'v2-core-index.test.mjs', sha256: 'd14b18c8033a2c4428c699341855af8372231b6c7fad126b4d86c9ddef5374f9' },
-  { name: 'v2-core-limiter.test.mjs', sha256: '7f03228753515ef05d9f7a0b298fa520a4c57742aec4f0d5f4f831f05e84c3a3' },
+  { name: 'v2-core-limiter.test.mjs', sha256: 'bf176a9283c914d26c7fdbfbde2cf133a639dddc9d9f34dd6ec55be8a24fcfb9' },
   { name: 'v2-core-models.test.mjs', sha256: 'd69e24f77e0b167e21cfcb89baa343606032d67ec56c7cf90c88dd511c7d4daa' },
-  { name: 'v2-core-pool.test.mjs', sha256: '38bdf4c47bda81c6dee2dcad1de0a15b78554dbf3e69643472b97a703ec285a4' },
+  { name: 'v2-core-pool.test.mjs', sha256: '075ba0bda4820b23a3e54168c79e0e2941a42df82951d812d6e03e01888a11ea' },
   { name: 'v2-core-portable-deep.test.mjs', sha256: '3062b26898f3dc9a8120b7e9ee2ef862999d9e2c7fff232bdc0ccddf33b35acc' },
   { name: 'v2-core-protocol-errors-wallet.test.mjs', sha256: '5554b81f66c1a227e89f5f5e997a356eae262e76dc0854bdd0783ebe8cba6ea0' },
-  { name: 'v2-core-pure-helpers.test.mjs', sha256: '822d4b6df282a5a280a991a6f5f25b6079f2e4799eabba1f1f42e5db219a7b20' },
+  { name: 'v2-core-pure-helpers.test.mjs', sha256: 'c6255482937372b36ec0ae3f399f83b4fbe9eac1895cebe5678a8da954f9f1b9' },
   { name: 'v2-core-state-store.test.mjs', sha256: 'af46ced5f182afc29a7496f181fe02b4f6404ca916029e79eda845edfa7e8031' },
   { name: 'v2-core-stream.test.mjs', sha256: 'b28a8ff826f968c61f23a4d0c27a6be29d44c297866e94ce56112f7a0a8e45a6' },
   { name: 'v2-core-tokens.test.mjs', sha256: '070106c1580cb9cf2f2450cec895e43d088c170ef63cc98f233aa46f7f8603fb' },
@@ -131,8 +131,8 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'v2-routes-validation.test.mjs', sha256: '4a0b1477244b309925221e25d62516d3ab95e319b09a465f0475d59f97a666a0' },
   { name: 'volatile.test.mjs', sha256: 'f69c8c58e086a147f415e30c490563899eb5c09d34fae9f1572f36b7fe9106d8' },
   { name: 'wallet.test.mjs', sha256: '6e8778e8768a1d511c57224a1bc16564876c0cd137a247d26294f59bce7dc8d0' },
-  { name: 'web-routes-cloud.test.mjs', sha256: '0815948922df924859156004d4b40d74667f301282040519a83159ad910aae83' },
-  { name: 'web-routes.test.mjs', sha256: 'c366e66f10abaa76123e0a5e86a1dd022655c55fa62d0c69cbe225f6bb8ff1f3' },
+  { name: 'web-routes-cloud.test.mjs', sha256: 'c0df4459e2c37425478734b21a0776507a0bcb3f24d4cc7f324279b56dc97603' },
+  { name: 'web-routes.test.mjs', sha256: 'a5a063e9114746209378cb66acf32e05784ed3e276098e2ef70c832aa78ca600' },
 ])
 // --- END GENERATED ROWS -----------------------------------------------------
 
@@ -144,7 +144,7 @@ export const APPROVED_TEST_FILES = Object.freeze([
  * and a one-sided edit is red. Neither copy is privileged — the PAIR is the anchor, which is why
  * the failure message says "the two copies disagree" rather than "you edited the wrong file".
  */
-export const ANCHOR_MIN_PASS = 1782
+export const ANCHOR_MIN_PASS = 1788
 
 /** Second anchor for the minimum test-file count. See `ANCHOR_MIN_PASS`. */
 export const ANCHOR_MIN_TEST_FILES = 79

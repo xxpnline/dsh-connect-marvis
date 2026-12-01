@@ -67,7 +67,7 @@ export const COPY_EN = {
   dockAccounts: "accounts",
   dockLastRefresh: "last checked",
   poolPolicyTitle: "Automatic account switching",
-  poolPolicyHint: "Falls back to the next usable account when this one is throttled, out of credit or rejected — only before a request goes out.",
+  poolPolicyHint: "Off by default. Risk control is decided per machine, so another account is not a clean channel — rotation only raises the request density that caused the block. Turn it on when you want failover; switching still happens only before a request goes out.",
   poolStats: "usable {usable} · cooling down {benched}",
   autoSwitchOn: "Auto-switch: on",
   autoSwitchOff: "Auto-switch: off",

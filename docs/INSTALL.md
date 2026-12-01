@@ -213,6 +213,7 @@ timeout 120 "$DSH" "$BIN" plugin --profile <profile> remove dsh-connect-marvis
 | **设置 → 模型 里看不到 Marvis** | 装的是 v1.16.0 或更早 | v1.16.0 的 `Config` 形状会让宿主整个目录报「加载提供商目录失败」；升到 v1.16.1+ |
 | 点「编辑」卡片是空的，只有一句提示 | 宿主对非内置 provider 只渲染 `advancedHint`（`layoutOf()` 只认 `llm-deepseek` / `llm-pi-ai`） | 正常。WorkBuddy / Qoder 也一样。开关写在 `cordis.patch.yml` 的 `- id: dsh-connect-marvis` 段 |
 | `MARVIS_CLOUD_UNAVAILABLE`（提示没有 beacon 组件） | 本机没装过 Marvis，或安装目录被删 | 装一次 Marvis 客户端并登录。装在别处就用 `MARVIS_BEACON_ADDON` 指向 `beacon_napi.node` 或它的 `Application` 目录，然后重启 DSH（v1.19 起会自动扫 `%ProgramFiles%`、各盘的 `Program Files (x86)`、`%LOCALAPPDATA%\Programs`） |
+| 换号好像一直在偷偷发生 | v1.21.0 及更早默认开启自动换号，且开关所在的账号池 tab 在 v1.15 已被移除，界面上找不到 | 升级到 v1.22.0+。开关现在在 设置 → Marvis → 云端账号 的账号列表下方，默认关闭 |
 | `MARVIS_RISK_BLOCKED`（403 / `4100404 请求被风控拦截`），或状态行说「凭据被拒、去重新登录」 | 云端把**这台机器**判成了机器流量；账号和 token 都是好的（同一 token 打钱包与续期接口仍是 200）。旧版本把它归成 `MARVIS_AUTH`，文案误导成登录失效，还把好账号打成 30 分钟的「暂停」 | 升到 **v1.21.0+**。之后会显示「风控退避 N 秒」、**不换号**、也不写 auth bench；等退避结束自动恢复。降低命中率：关掉自动换号固定一个账号、别连续发、必要时重启一次 Marvis 客户端 |
 | `session event "llm/retry" carries non-JSON-serializable data` | v1.20.0 的 `providerRetryPolicy()` 把 backoff 三个参数嵌在 `backoff` 对象里，宿主原样采用后 `localDelay()` 算出 `NaN`，重试事件过不了无损 JSON 校验 | 升到 **v1.20.1+**；原始错误被这句盖住了，升级后重试会正常发生 |
 | 诊断页「出票组件」是红的 | v1.20 起新增的一项检查：找不到 `beacon_napi.node` 时，健康检查不再全绿 | 同上；这一项出现的意义就是不让「八个绿勾配一条发不出去的请求」 |

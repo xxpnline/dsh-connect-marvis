@@ -15,9 +15,10 @@ import {
   cloudAccountsPayload,
   cloudCheckPayload,
   cloudAuthorizePayload,
+  cloudPoolPayload,
   runCloudAction,
 } from '../lib/web-routes-cloud.js'
-import { upsertAccount } from '../lib/cloud-accounts.js'
+import { readCloudAccounts, upsertAccount, writeCloudAccounts } from '../lib/cloud-accounts.js'
 
 function sandbox() {
   const home = mkdtempSync(join(tmpdir(), 'marvis-wrc-'))
@@ -393,4 +394,31 @@ test('K-WRC15 the login exchange carries the device id the round was opened with
   assert.equal(record.openid, 'openid-body')
   assert.equal(record.guid, 'round-2')
   assert.equal(record.loginType, 'WX')
+})
+
+test('K-WRC14 the bench payload also carries the switch policy', () => {
+  const box = sandbox()
+  try {
+    // v1.22: the console renders the auto-switch toggle next to the accounts, and it reads the
+    // policy out of this response rather than a tenth polling read. Two things matter: the
+    // default is now OFF (so a fresh install does not silently rotate accounts during failures),
+    // and no absolute path leaks to the browser — only the basename, like every other route.
+    const fresh = cloudPoolPayload({ home: box.home, env: box.env })
+    assert.equal(fresh.ok, true)
+    assert.equal(fresh.policy.autoSwitch, false, 'rotation is off unless the user turns it on')
+    assert.equal(fresh.policy.switchOnQuota, true)
+    assert.equal(fresh.policyFile, 'pool-policy.json')
+    assert.equal(JSON.stringify(fresh).includes(box.home), false, 'no absolute state path in the payload')
+
+    // A written policy is reflected, and the payload itself never contains token material.
+    seed(box)
+    writeCloudAccounts(
+      { ...readCloudAccounts(box), accounts: readCloudAccounts(box).accounts.map((a) => ({ ...a, accessToken: 'mv_leaky_token' })) },
+      box,
+    )
+    const payload = cloudPoolPayload({ home: box.home, env: box.env })
+    assert.equal(JSON.stringify(payload).includes('mv_leaky_token'), false)
+  } finally {
+    box.dispose()
+  }
 })

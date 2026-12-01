@@ -36,7 +36,9 @@ test('T304 resolveCredential all benched rejects', async () => {
 const store = new AccountStore({ home: tmpDir('acc-'), env: {} }); await addAccount(store, 'A', 'tokA'); await store.bench((await store.active()).id, 100000); await assert.rejects((adapterWith(store)).resolveCredential(), (e) => e.code === CODES.NO_ACCOUNT && /all accounts are benched/.test(e.detail));
 });
 test('T305 poolPolicy defaults', async () => {
-const p = (adapterWith(null)).poolPolicy(); assert.equal(p.autoSwitch, true); assert.equal(p.switchOnAuth, true); assert.equal(p.maxSwitchesPerCall, 2);
+// v1.22: `autoSwitch` defaults off (store-level); config's `autoSwitch` stays true so the UI
+// switch can still turn it on -- `poolPolicy()` ANDs the two, so a false config would be a no-op.
+const p = (adapterWith(null)).poolPolicy(); assert.equal(p.autoSwitch, false); assert.equal(p.switchOnAuth, true); assert.equal(p.maxSwitchesPerCall, 2);
 });
 test('T306 poolPolicy config disables switches', async () => {
 const p = (adapterWith(null, { autoSwitch: false, failoverOnAuth: false })).poolPolicy(); assert.equal(p.autoSwitch, false); assert.equal(p.switchOnAuth, false);

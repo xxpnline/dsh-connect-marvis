@@ -226,7 +226,7 @@
   "poolPick": "Select",
   "poolPickAll": "Select or clear every account",
   "poolPolicyFile": "Policy file",
-  "poolPolicyHint": "Falls back to the next usable account when this one is throttled, out of credit or rejected — only before a request goes out.",
+  "poolPolicyHint": "Off by default. Risk control is decided per machine, so another account is not a clean channel — rotation only raises the request density that caused the block. Turn it on when you want failover; switching still happens only before a request goes out.",
   "poolPolicySaved": "Switching policy updated",
   "poolPolicyTitle": "Automatic account switching",
   "poolSelected": "{n}/{total} selected",

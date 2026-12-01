@@ -16,7 +16,7 @@ import { MarvisAdapter, resetConversationCache } from '../.v2-test/targets/adapt
 import { normalizeConfig } from '../.v2-test/targets/config.js'
 import { CODES, MarvisError } from '../.v2-test/targets/errors.js'
 import { flatten } from '../.v2-test/targets/flatten.js'
-import { DEFAULT_BENCH_RATE_LIMIT_MS as RATE_LIMIT_BENCH_MS } from '../.v2-test/targets/pool.js'
+import { DEFAULT_BENCH_RATE_LIMIT_MS as RATE_LIMIT_BENCH_MS, writePolicy } from '../.v2-test/targets/pool.js'
 import { createStreamMapper } from '../.v2-test/targets/stream-map.js'
 
 const GOOD_TOKEN = 'mock-token-accounts-0001'
@@ -209,6 +209,8 @@ test('A06 AUTH rotates exactly once, benches the bad account and answers', async
   const bad = await store.add({ label: 'bad', host: '127.0.0.1', port: 10123, token: BAD_TOKEN })
   const good = await store.add({ label: 'good', host: '127.0.0.1', port: 10124, token: GOOD_TOKEN })
   await store.use(bad.id)
+  // v1.22: rotation is off by default now; this test is about the rotate path, so opt in.
+  await writePolicy({ home: dir, env: {} }, { autoSwitch: true })
 
   const { deps, healthCalls } = makeDeps(store)
   const adapter = new MarvisAdapter({ config: makeConfig(dir, { failoverOnAuth: true }), home: dir, locale: 'en', deps })
@@ -303,6 +305,8 @@ test('A09 QUOTA at preflight rotates to the next account and benches the empty o
   const broke = await store.add({ label: 'broke', host: '127.0.0.1', port: 10123, token: GOOD_TOKEN })
   const rich = await store.add({ label: 'rich', host: '127.0.0.1', port: 10124, token: 'mock-token-accounts-rich' })
   await store.use(broke.id)
+  // v1.22: rotation is off by default now; this test is about the rotate path, so opt in.
+  await writePolicy({ home: dir, env: {} }, { autoSwitch: true })
 
   // First token is out of credit, the second still has room: the pool must take over.
   const { deps, healthCalls } = makeDeps(store, {
@@ -345,6 +349,8 @@ test('A10 a preflight 429 rotates when the policy allows it', async () => {
   const throttled = await store.add({ label: 'throttled', host: '127.0.0.1', port: 10123, token: GOOD_TOKEN })
   const clear = await store.add({ label: 'clear', host: '127.0.0.1', port: 10124, token: 'mock-token-accounts-clear' })
   await store.use(throttled.id)
+  // v1.22: rotation is off by default now; this test is about the rotate path, so opt in.
+  await writePolicy({ home: dir, env: {} }, { autoSwitch: true })
 
   const { deps, healthCalls } = makeDeps(store, {
     checkHealth: async ({ token }) => {
@@ -397,6 +403,8 @@ test('A12 maxSwitchesPerCall bounds the walk through a broken pool', async () =>
   await store.add({ label: 'a2', host: '127.0.0.1', port: 10124, token: 'bad-2' })
   await store.add({ label: 'a3', host: '127.0.0.1', port: 10125, token: 'bad-3' })
   await store.use(first.id)
+  // v1.22: rotation is off by default now; this test is about the rotate path, so opt in.
+  await writePolicy({ home: dir, env: {} }, { autoSwitch: true })
 
   const { deps, healthCalls } = makeDeps(store, {
     checkHealth: async ({ token }) => {

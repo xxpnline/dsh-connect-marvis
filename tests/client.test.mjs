@@ -2375,6 +2375,69 @@ test('C64 the settings nav glyph is the plugin brand tile, not a host-looking st
   }
 })
 
+// v1.22: the auto-switch toggle. It existed since v1.4 but only on the account-pool tab, which
+// v1.15 removed -- so for six releases the behaviour was on and the control was unreachable.
+test('C66 readSwitchPolicy picks the three booleans off the pool payload and ignores the rest', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  const payload = {
+    ok: true,
+    checkedAt: 1,
+    benched: [],
+    policy: { autoSwitch: false, switchOnQuota: true, switchOnRateLimit: false, switchOnAuth: true, maxSwitchesPerCall: 2, benchAuthMs: 1800000 },
+    policyFile: 'pool-policy.json',
+  }
+  const policy = t.readSwitchPolicy(payload)
+  assert.equal(policy.autoSwitch, false)
+  assert.equal(policy.switchOnQuota, true)
+  assert.equal(policy.switchOnRateLimit, false)
+  // Only the three the row can draw: maxSwitchesPerCall and the bench windows are not switches.
+  assert.equal('switchOnAuth' in policy, false, 'switchOnAuth has no row, so it is not projected')
+  assert.equal('maxSwitchesPerCall' in policy, false)
+  assert.equal(t.readPolicyFile(payload), 'pool-policy.json')
+
+  // A payload without a policy object is "not answered yet", not "everything off".
+  assert.equal(t.readSwitchPolicy({ ok: true, benched: [] }), null)
+  assert.equal(t.readSwitchPolicy(null), null)
+  assert.equal(t.readPolicyFile(null), '')
+  // Booleans only: a string that looks like a switch must not be coerced into one.
+  const partial = t.readSwitchPolicy({ policy: { autoSwitch: 'yes', switchOnQuota: true } })
+  assert.equal('autoSwitch' in partial, false)
+  assert.equal(partial.switchOnQuota, true)
+})
+
+test('C67 the auto-switch panel renders the saved policy and no panel when the policy is unknown', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  const text = textOfFor(t)
+
+  // The sandbox's useState is null, so an unanswered payload has to render nothing rather than a
+  // row of fake defaults -- a toggle showing "off" before the file was read would be a lie.
+  const blank = render(t.AutoSwitchPanel, { text, data: {} })
+  assert.equal(blank, null, 'no policy yet means no row')
+
+  // With the polled payload present the row paints from it without a round trip.
+  const tree = render(t.AutoSwitchPanel, {
+    text,
+    data: {
+      cloudPool: {
+        ok: true,
+        checkedAt: 1,
+        benched: [],
+        policy: { autoSwitch: false, switchOnQuota: true, switchOnRateLimit: true },
+        policyFile: 'pool-policy.json',
+      },
+    },
+  })
+  assert.equal(tree.props['data-dsh-ui'], 'marvis-switch-panel')
+  const master = findByMarker(tree, 'marvis-auto-switch')
+  assert.equal(master.props['aria-checked'], 'false', 'v1.22 default is off')
+  const quota = findByMarker(tree, 'marvis-switch-quota')
+  assert.equal(quota.props['aria-checked'], 'true')
+  const all = JSON.stringify(tree)
+  assert.match(all, /pool-policy\.json/, 'the file name is shown so the value is traceable')
+})
+
 function shouldShow(module) {
   return module.__test.shouldShowPill()
 }

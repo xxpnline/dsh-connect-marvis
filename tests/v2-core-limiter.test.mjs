@@ -8,7 +8,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, readFileSync, statSync, writeFileSync, existsSync, chmodSync } from 'node:fs'
+import { readdirSync, mkdtempSync, mkdirSync, readFileSync, statSync, writeFileSync, existsSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -654,12 +654,45 @@ let state = { version: 1, updatedAt: 0, accounts: {} }
   lease.release()
 })
 
-test("M160 corrupt limiter.json throws STATE_CORRUPT", async () => {
-const dir = tmpDir()
+test("M160 corrupt limiter.json is quarantined and rebuilt, not failed closed", async () => {
+  // v1.22. The old contract threw STATE_CORRUPT, which made one bad byte permanent: the read
+  // path refused to start, and only a successful write could replace the file -- from a path
+  // that never ran. The limiter is a local slowdown, not a ledger; losing it costs one burst,
+  // so it now moves the evidence aside and returns defaults.
+  const dir = tmpDir()
   const file = join(dir, 'limiter.json')
   writeFileSync(file, '{bad')
   const store = createLimiterStore({ file })
-  await assert.rejects(() => store.read(), (e) => e.code === CODES.STATE_CORRUPT)
+  const state = await store.read()
+  assert.equal(state.version, 1)
+  assert.deepEqual(state.accounts, {})
+  const names = readdirSync(dir)
+  assert.equal(existsSync(file), false, 'the damaged file is moved out of the way')
+  assert.ok(names.some((name) => name.startsWith('limiter.json.corrupt-')), 'and kept for a post-mortem')
+})
+
+test("M160b a corrupt limiter.json recovers through the next update, then reads clean", async () => {
+  const dir = tmpDir()
+  const file = join(dir, 'limiter.json')
+  writeFileSync(file, 'undefined\n')
+  const store = createLimiterStore({ file })
+  await store.update((current) => {
+    current.accounts.acc_default = { minuteCount: 3 }
+    return { state: current, result: null }
+  })
+  const state = await store.read()
+  assert.equal(state.accounts.acc_default.minuteCount, 3)
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).version, 1)
+})
+
+test("M160c a missing limiter.json still reads as defaults, untouched", async () => {
+  const dir = tmpDir()
+  const file = join(dir, 'limiter.json')
+  const store = createLimiterStore({ file })
+  const state = await store.read()
+  assert.equal(state.version, 1)
+  assert.deepEqual(state.accounts, {})
+  assert.equal(existsSync(file), false, 'reading must not create the file')
 })
 
 // ---- end of generated suite ----
