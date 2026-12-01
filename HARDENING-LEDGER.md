@@ -273,4 +273,34 @@ R9e 断言写冷却不碰 vault。
 
 **提交**：`v1.24.2 hardening R9：一个账号的冷却不该被另一个账号的冷却吃掉`
 
+## R10 — 一个进程里只有一个适配器，也只有一个 `#override`
 
+**问题**：`CloudAdapter` 在整个 DSH 进程里只 `new` 一次（`src/index.ts`），
+而换号结果存在实例字段 `#override`、账本归属存在 `#lastCredentials`。两个并发会话
+（两次工具调用、两个窗口、一次自动续期）共享这两个字段，于是：
+
+- 会话 A 撞额度换到账号 X 之后，会话 B 的下一发请求**用 X 发出去** —— 用户从没给 B 选过这个号；
+- 谁先结束谁就把 `#override` 清空，另一个还在 fallback 上的调用被打回失败账号；
+- A 的 token 用量会被记到 B 的账号名下，钱包与账本对不上。
+
+**修法**：把「这次调用用哪个账号」从适配器挪到调用自己身上。
+
+- 新增 `CallContext { override, last }` 与 `newCallContext()`；`stream()` 每次开一个，
+  通过 `#streamImpl(options, ctx)` 往下传。
+- `#effectiveCredentials(ctx)` = `ctx.override ?? this.#credentials()`。
+- `CloudClient` 不再作为共享字段存在，改由 `#makeClient(ctx)` 现做 —— 它只有四个字段赋值，
+  便宜；把带上下文的 client 复用才是贵的那一半。
+- `ensureFreshCredentials(ctx)` / `recordUsage(usage, ctx)` 都显式要上下文；两者都有默认参数，
+  老的单参数调用（测试、诊断）行为不变。
+
+**为什么不是加锁**：这不是并发写冲突，是**身份串线**。加锁只会让串线变得确定，
+依然会把 A 的号发给 B。
+
+**测试**：`tests/cloud-adapter-concurrency.test.mjs`
+- R10a 用确定性的交错：A 被 402 拒 → rotate 到 B → 停在 fallback 的重试里 → 此时 C 才开新的一次
+  `stream()`，断言 C 的第一发请求头仍是 vault 里的账号。回滚到旧实现实跑确认此条为红（另两条绿）。
+- R10b 断言两个 `CallContext` 互不可见；R10c 断言弃掉的生成器不会把 fallback 留给下一次调用。
+
+全量 **1865 tests / 1864 pass / 0 fail / 1 skip / 92 文件**；地板 1861 → **1864**、91 → **92**。
+
+**提交**：`v1.24.3 hardening R10：一次对话用哪个账号，不该由另一次对话决定`
