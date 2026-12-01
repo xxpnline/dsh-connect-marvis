@@ -196,6 +196,17 @@ export interface CloudPaceStore {
 }
 
 /**
+ * How long the gate stays on its private clock before trying the shared file again.
+ *
+ * Shorter than a minute so a transient lock (another instance writing) does not cost a whole
+ * session of cross-process coordination, long enough that a genuinely read-only state directory
+ * costs one retry per half minute rather than one per turn — each retry is a lock attempt with a
+ * 750 ms ceiling, and retrying it in front of every request would be slower than the pacing it
+ * is trying to enforce.
+ */
+export const CLOUD_PACE_RECOVER_MS = 30_000
+
+/**
  * Lock budget for the pacing gate's own state file.
  *
  * `withStateLock` defaults to 5 s, which is right for a state file whose contents matter (a
@@ -306,6 +317,8 @@ export class CloudPacer {
   #localMinuteStart = 0
   #localMinuteCount = 0
   #degraded = false
+  /** When the gate may try the shared file again. Only meaningful while `#degraded`. */
+  #recoverAt = 0
 
   constructor(options: CloudPacerOptions = {}) {
     this.config = normalizePaceConfig(options.config ?? {})
@@ -354,7 +367,13 @@ export class CloudPacer {
    * degrading on an unexpected exception would hide a real bug behind "it just got faster".
    */
   async #admit(now: number): Promise<PaceDecision> {
-    if (this.#degraded) return this.#admitLocally(now)
+    if (this.#degraded) {
+      if (now < this.#recoverAt) return this.#admitLocally(now)
+      const recovered = await this.#recover(now)
+      if (recovered !== null) return recovered
+      this.#recoverAt = now + CLOUD_PACE_RECOVER_MS
+      return this.#admitLocally(now)
+    }
     try {
       const { result } = await this.store.update((current) => {
         const decision = paceDecision({ state: current, config: this.config, now, random: this.random })
@@ -365,8 +384,67 @@ export class CloudPacer {
     } catch (err) {
       if (!(err instanceof MarvisError)) throw err
       this.#degraded = true
+      this.#recoverAt = now + CLOUD_PACE_RECOVER_MS
       return this.#admitLocally(now)
     }
+  }
+
+  /**
+   * Try once to rejoin the shared clock, folding in what this process did while it was alone.
+   *
+   * Returns null when the file is still unreachable — the caller keeps the private clock and
+   * pushes the next attempt out by `CLOUD_PACE_RECOVER_MS`. A non-`MarvisError` is a real bug
+   * and is left to bubble, exactly as in `#admit`.
+   */
+  async #recover(now: number): Promise<PaceDecision | null> {
+    try {
+      const { result } = await this.store.update((current) => {
+        const merged = this.#mergeLocal(current)
+        const decision = paceDecision({ state: merged, config: this.config, now, random: this.random })
+        if (decision.ok) return { state: paceCommit({ state: merged, config: this.config, now, jitter: decision.jitter }), result: decision }
+        return { state: merged, result: decision }
+      })
+      this.#degraded = false
+      this.#localAt = 0
+      this.#localNextAllowedAt = 0
+      this.#localMinuteStart = 0
+      this.#localMinuteCount = 0
+      return result
+    } catch (err) {
+      if (!(err instanceof MarvisError)) throw err
+      return null
+    }
+  }
+
+  /**
+   * Fold the private clock into the shared state before rejoining it.
+   *
+   * Two numbers have to survive the trip. The deadline `nextAllowedAt` keeps the interval this
+   * process already promised from collapsing to "free now". The minute bucket matters more: a
+   * degraded gate that sent ten requests in the current minute and then re-joined a file that
+   * says zero would be allowed twelve more in the same minute — the exact burst the ceiling is
+   * there to stop. Over-counting is the safe error here; the bucket rolls over on its own.
+   */
+  #mergeLocal(current: CloudPaceState): CloudPaceState {
+    const merged: CloudPaceState = {
+      version: 1,
+      lastSentAt: Math.max(current.lastSentAt, this.#localAt),
+      nextAllowedAt: Math.max(current.nextAllowedAt, this.#localNextAllowedAt),
+      minuteStart: current.minuteStart,
+      minuteCount: current.minuteCount,
+    }
+    if (this.#localMinuteCount > 0) {
+      const sameWindow = merged.minuteStart > 0 && Math.abs(this.#localMinuteStart - merged.minuteStart) < MINUTE_MS
+      const localIsNewer = merged.minuteStart === 0 || this.#localMinuteStart - merged.minuteStart >= MINUTE_MS
+      if (sameWindow) {
+        merged.minuteStart = Math.min(merged.minuteStart, this.#localMinuteStart)
+        merged.minuteCount += this.#localMinuteCount
+      } else if (localIsNewer) {
+        merged.minuteStart = this.#localMinuteStart
+        merged.minuteCount = this.#localMinuteCount
+      }
+    }
+    return merged
   }
 
   /**
