@@ -257,6 +257,8 @@ export function foldSystemIntoUser(body: Record<string, unknown>): Record<string
 }
 
 export interface CloudClientDeps {
+  /** Called before each internal retry so the caller can claim a pacing slot. */
+  beforeRetry?: ((signal?: AbortSignal) => Promise<unknown>) | undefined
   fetchImpl?: typeof fetch
   credentials: () => CloudCredentials
   mint?: (credentials: CloudCredentials, model: string) => Ticket
@@ -268,12 +270,22 @@ export class CloudClient {
   readonly #credentials: () => CloudCredentials
   readonly #mint: (credentials: CloudCredentials, model: string) => Ticket
   readonly #baseUrl: string
+  /**
+   * Called before each *internal* retry, i.e. the second request a single turn can produce.
+   *
+   * v1.24.2. The two fallbacks below (4100406 prompt folding, 3000100 ceiling halving) re-send
+   * immediately. That is a second request on the wire, and the machine-wide pacer only sees the
+   * adapter's first call — so a turn that fell back burned two slots' worth of density while the
+   * ledger recorded one. This hook lets the caller claim a slot before the retry goes out.
+   */
+  readonly #beforeRetry: ((signal?: AbortSignal) => Promise<unknown>) | undefined
 
   constructor(deps: CloudClientDeps) {
     this.#fetch = deps.fetchImpl ?? globalThis.fetch
     this.#credentials = deps.credentials
     this.#mint = deps.mint ?? ((credentials, model) => mintTicket(credentials, model))
     this.#baseUrl = deps.baseUrl ?? CLOUD_BASE_URL
+    this.#beforeRetry = deps.beforeRetry
   }
 
   /** Prepare headers for one call; exposed so diagnostics can validate without sending. */
@@ -350,6 +362,7 @@ export class CloudClient {
       if (folded && !request.signal?.aborted) {
         let retried: Response
         try {
+          if (this.#beforeRetry) await this.#beforeRetry(request.signal)
           retried = await this.#fetch(`${this.#baseUrl}${CLOUD_CHAT_PATH}`, {
             method: 'POST',
             headers,
@@ -382,6 +395,7 @@ export class CloudClient {
         const halved = Math.max(CLOUD_MIN_OUTPUT_TOKENS, Math.floor(current / 2))
         let retried: Response
         try {
+          if (this.#beforeRetry) await this.#beforeRetry(request.signal)
           retried = await this.#fetch(`${this.#baseUrl}${CLOUD_CHAT_PATH}`, {
             method: 'POST',
             headers,

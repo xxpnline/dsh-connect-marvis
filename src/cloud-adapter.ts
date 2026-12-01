@@ -322,6 +322,12 @@ export class CloudAdapter {
       // The client reads its credential through this indirection so a mid-call account switch
       // (see `stream`) applies to the very next request without rebuilding the client.
       credentials: () => this.#effectiveCredentials(),
+      // A turn that falls back sends twice. Without this the pacer would count one.
+      beforeRetry: async (signal?: AbortSignal) => {
+        if (!this.#pace) return
+        const id = await this.#pace(signal)
+        if (id !== null && this.#paceSettle) this.#paceSettle(id, true)
+      },
       ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
       ...(options.mint ? { mint: options.mint } : {}),
     })
