@@ -30,6 +30,7 @@
 import { renameSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { MarvisError } from './errors.js'
 import { readState, stateDir, updateState } from './state-store.js'
 import { isRecord } from './util.js'
 
@@ -195,6 +196,17 @@ export interface CloudPaceStore {
 }
 
 /**
+ * Lock budget for the pacing gate's own state file.
+ *
+ * `withStateLock` defaults to 5 s, which is right for a state file whose contents matter (a
+ * lost usage increment is a lost number). Here the contents are a cache of "when did we last
+ * speak", and the caller is waiting in front of the first token of a conversation. Waiting 5 s
+ * to *maybe* learn that a slot is free is worse than sending one request early, so the gate
+ * gives the lock 750 ms and then falls back to process-local pacing.
+ */
+export const CLOUD_PACE_LOCK_TIMEOUT_MS = 750
+
+/**
  * Read the pace state, rebuilding a damaged file.
  *
  * Same reasoning as `limiter.json` (v1.22): a corrupt pacing file means "we forgot when we
@@ -229,10 +241,15 @@ export function createCloudPaceStore(options: { home?: string; env?: NodeJS.Proc
       // Heal before locking: `updateState` reads inside its own critical section.
       await readPaceState(path)
       let produced: { state: CloudPaceState; result: T } | undefined
-      await updateState<CloudPaceState>(path, emptyPaceState(), (current) => {
-        produced = mutate(normalizePaceState(current))
-        return produced.state
-      })
+      await updateState<CloudPaceState>(
+        path,
+        emptyPaceState(),
+        (current) => {
+          produced = mutate(normalizePaceState(current))
+          return produced.state
+        },
+        { timeoutMs: CLOUD_PACE_LOCK_TIMEOUT_MS },
+      )
       return produced as { state: CloudPaceState; result: T }
     },
   }
@@ -262,6 +279,21 @@ export class CloudPacer {
   readonly sleep: (ms: number) => Promise<void>
   readonly random: () => number
   #queue: Promise<void> = Promise.resolve()
+  /**
+   * In-memory mirror used only when the state file cannot be used.
+   *
+   * Pacing is an optimisation layered on top of a request that would otherwise succeed, so its
+   * own bookkeeping must never be the reason a turn fails. A state directory that is read-only,
+   * on a disconnected network drive, or briefly locked by another DSH instance used to surface
+   * `MARVIS_STATE_LOCK_TIMEOUT` out of `acquire` and end the conversation. The fallback keeps a
+   * process-local clock instead: spacing still holds within this process, and the only thing lost
+   * is the cross-restart memory — which costs at most one early request.
+   */
+  #localAt = 0
+  #localNextAllowedAt = 0
+  #localMinuteStart = 0
+  #localMinuteCount = 0
+  #degraded = false
 
   constructor(options: CloudPacerOptions = {}) {
     this.config = normalizePaceConfig(options.config ?? {})
@@ -292,14 +324,57 @@ export class CloudPacer {
     for (;;) {
       if (signal?.aborted) throw new PaceAborted()
       const now = this.clock()
+      const result = await this.#admit(now)
+      if (result.ok) return this.clock() - startedAt
+      await this.#sleepAbortable(result.waitMs, signal)
+    }
+  }
+
+  /**
+   * Claim one slot, preferring the shared file and falling back to this process's own clock.
+   *
+   * A `MarvisError` here means the state file is unreachable (lock timeout, corrupt directory,
+   * read-only drive). Anything else is a programming error and is left to bubble: silently
+   * degrading on an unexpected exception would hide a real bug behind "it just got faster".
+   */
+  async #admit(now: number): Promise<PaceDecision> {
+    if (this.#degraded) return this.#admitLocally(now)
+    try {
       const { result } = await this.store.update((current) => {
         const decision = paceDecision({ state: current, config: this.config, now, random: this.random })
         if (decision.ok) return { state: paceCommit({ state: current, config: this.config, now, jitter: decision.jitter }), result: decision }
         return { state: current, result: decision }
       })
-      if (result.ok) return this.clock() - startedAt
-      await this.#sleepAbortable(result.waitMs, signal)
+      return result
+    } catch (err) {
+      if (!(err instanceof MarvisError)) throw err
+      this.#degraded = true
+      return this.#admitLocally(now)
     }
+  }
+
+  /** The degraded path: identical arithmetic, private state, never touches the disk. */
+  #admitLocally(_ignored: number): PaceDecision {
+    // The degraded path re-reads the clock instead of trusting the caller's `now`: the decision
+    // that got us here may have spent up to `CLOUD_PACE_LOCK_TIMEOUT_MS` waiting for a lock, and
+    // committing a deadline computed from a timestamp that old would let the next caller through
+    // immediately — exactly the burst the gate exists to prevent.
+    const now = this.clock()
+    const state: CloudPaceState = {
+      version: 1,
+      lastSentAt: this.#localAt,
+      nextAllowedAt: this.#localNextAllowedAt,
+      minuteStart: this.#localMinuteStart,
+      minuteCount: this.#localMinuteCount,
+    }
+    const decision = paceDecision({ state, config: this.config, now, random: this.random })
+    if (!decision.ok) return decision
+    const committed = paceCommit({ state, config: this.config, now, jitter: decision.jitter })
+    this.#localAt = committed.lastSentAt
+    this.#localNextAllowedAt = committed.nextAllowedAt
+    this.#localMinuteStart = committed.minuteStart
+    this.#localMinuteCount = committed.minuteCount
+    return decision
   }
 
   async #sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
@@ -320,7 +395,14 @@ export class CloudPacer {
 
   /** Read the current pacing picture for the console. Never throws. */
   async snapshot(): Promise<{ state: CloudPaceState; config: Required<CloudPaceConfig>; waitMs: number }> {
-    const state = await this.store.read()
+    let state: CloudPaceState
+    try {
+      state = await this.store.read()
+    } catch {
+      // The console asks for this on every diagnostics render; an unreadable state dir must
+      // show "we cannot see it" rather than break the whole diagnostics page.
+      state = emptyPaceState()
+    }
     const now = this.clock()
     const decision = paceDecision({ state, config: this.config, now, random: () => 0 })
     return { state, config: this.config, waitMs: decision.ok ? 0 : decision.waitMs }
