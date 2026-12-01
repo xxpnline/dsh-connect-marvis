@@ -119,3 +119,34 @@ endpoint accepts an empty refreshToken」），`expiresAt` 可能是 `0`。
 1 skip / 86 文件**；地板 1829 → **1833**、85 → **86**。
 
 **提交**：`v1.24.1 hardening R4：重新导入账号不再擦掉可用的 refresh token`
+
+## R5 限流 · 失败的续期不该每轮都重问一次
+
+**发现**：`ensureFreshCredentials()` 在租约进入刷新窗口时会向端点要新 token。**它不记得上一次
+刚刚被拒**：一个 refresh token 已死（401 / 被撤销 / 被风控拒绝这台机器）的账号，会在**每一轮
+对话**上多打一次 HTTPS 请求，然后再带着旧 token 去发那条注定失败的 chat。
+
+这正是最不该发生的地方——2026-12-01 那次拦截的判据就是请求密度。当时池里有八个账号，按每
+分钟 7 轮算，就是每分钟白白多打 7 次续期，喂给刚刚把我们封掉的那台机器的计数器。
+
+`cloud-renewer.ts` 在 v1.16 就学会了这件事（`retryAfter` map + `renewalCooldownMs`），但**每轮
+真正会走的那条路（适配器）从来没有**。
+
+**证据**：`tests/cloud-refresh-cooldown.test.mjs` 修复前 R5a（三次调用打了三次续期）、R5c、
+R5d 三条红。
+
+**修复**（`src/cloud-adapter.ts`）：
+1. 新增 `REFRESH_COOLDOWN_MS = 30 * 60 * 1000` 与纯函数 `refreshCoolingDown(failedAt, nowMs)`
+   （`failedAt` 非法或时钟回拨一律视为「已过期」，绝不把账号永久钉死）。
+2. 实例字段 `#refreshFailedAt: Map<openid, number>` —— **按账号记**，一个死号不能连累健康账号。
+3. `ensureFreshCredentials()` 在调 `#refresh` 之前先查冷却；成功时 `delete` 立刻解除。
+4. **两个失败分支都记账**：`result.ok === false` 与 `catch`（连接重置和 401 一样会重复）。
+5. 新增可注入的 `now`（适配器过去一直直接问 `Date.now`，测试没法造时间）。
+
+**为什么是 30 分钟而不是永远**：refresh token 被撤销后，重新扫码登录就能立刻恢复；冷却写在
+进程里不落盘，重启即清空，所以「检查登录状态」按钮永远能强制重试一次。
+
+**测试**：R5a–R5d（4 条）。全量 **1838 tests / 1837 pass / 0 fail / 1 skip / 87 文件**；地板
+1833 → **1837**、86 → **87**。
+
+**提交**：`v1.24.1 hardening R5：失败的续期不再每轮重问一次`
