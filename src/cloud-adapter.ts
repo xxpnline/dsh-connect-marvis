@@ -162,6 +162,23 @@ interface GenerateOptionsLike {
   purpose?: string
 }
 
+/**
+ * One conversation's credential view (v1.24.3).
+ *
+ * `override` is the account a fallback moved this call onto; `last` is the credential the call
+ * actually used, kept so the ledger can attribute the turn. Both used to live on the adapter,
+ * which is a singleton — see the field comment in `CloudAdapter`.
+ */
+export interface CallContext {
+  override: CloudCredentials | null
+  last: CloudCredentials | null
+}
+
+/** A fresh, empty context. One per `stream()` call. */
+export function newCallContext(): CallContext {
+  return { override: null, last: null }
+}
+
 export interface CloudAdapterOptions {
   credentials?: () => CloudCredentials
   fetchImpl?: typeof fetch
@@ -272,7 +289,8 @@ const LOCALE_DESC = {
 
 export class CloudAdapter {
   readonly #credentials: () => CloudCredentials
-  readonly #client: CloudClient
+  /** Transport dependencies shared by every per-call client. */
+  readonly #clientDeps: { fetchImpl?: typeof fetch; mint?: (credentials: CloudCredentials, model: string) => Ticket }
   readonly #refresh: (credentials: CloudCredentials) => Promise<{ ok: boolean; expiresInSeconds: number; accessToken: string; tokenChanged: boolean }>
   readonly #locale: 'zh-CN' | 'en'
   /** Local daily budget gate + usage ledger; absent when no config was injected (unit tests). */
@@ -294,10 +312,11 @@ export class CloudAdapter {
    */
   readonly #requestTimeoutMs: number
   readonly #idleTimeoutMs: number
-  /** Set while a call has switched away from the account in the vault. */
-  #override: CloudCredentials | null = null
-  /** Last credential snapshot (diagnostics only). */
-  #lastCredentials: CloudCredentials | null = null
+  /**
+   * v1.24.3: switch state is per CALL, not per adapter. One adapter serves every conversation in
+   * the process, so an instance field meant conversation A's fallback account silently served
+   * conversation B's next request — and whichever call finished first cleared the other's switch.
+   */
   /**
    * Machine-wide pacing gate (v1.24). The cloud endpoint's risk control counts the *machine*,
    * not the account (8 accounts, 4 models and 3 login types were all refused inside the same
@@ -318,19 +337,12 @@ export class CloudAdapter {
   readonly #now: () => number
   constructor(options: CloudAdapterOptions = {}) {
     this.#credentials = options.credentials ?? (() => readCredentials())
-    this.#client = new CloudClient({
-      // The client reads its credential through this indirection so a mid-call account switch
-      // (see `stream`) applies to the very next request without rebuilding the client.
-      credentials: () => this.#effectiveCredentials(),
-      // A turn that falls back sends twice. Without this the pacer would count one.
-      beforeRetry: async (signal?: AbortSignal) => {
-        if (!this.#pace) return
-        const id = await this.#pace(signal)
-        if (id !== null && this.#paceSettle) this.#paceSettle(id, true)
-      },
+    // v1.24.3: the client is built per call (see `#makeClient`) so its credential closure belongs
+    // to one conversation. Only these dependencies are shared.
+    this.#clientDeps = {
       ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
       ...(options.mint ? { mint: options.mint } : {}),
-    })
+    }
     this.#refresh = options.refresh ?? ((credentials) => refreshToken(credentials))
     this.#now = options.now ?? Date.now
     this.#locale = options.locale ?? 'en'
@@ -755,14 +767,14 @@ export class CloudAdapter {
   }
 
   /** Add this turn's tokens to the shared usage ledger (`usage.json`). */
-  async recordUsage(usage: DshTokenUsage | undefined): Promise<void> {
+  async recordUsage(usage: DshTokenUsage | undefined, ctx: CallContext = newCallContext()): Promise<void> {
     if (!this.#config || !usage) return
     try {
       await recordTurnUsage({
         file: usagePath({ home: this.#home, config: this.#config }),
         // The gateway path attributes a turn to the account that answered; the cloud path
         // did not, so a rotated turn was filed under nobody (v1.20 audit).
-        ...(this.#lastCredentials?.openid ? { accountId: this.#lastCredentials.openid } : {}),
+        ...(ctx.last?.openid ? { accountId: ctx.last.openid } : {}),
         tokens: {
           input: usage.inputTokens,
           cacheRead: usage.cacheReadTokens,
@@ -778,8 +790,28 @@ export class CloudAdapter {
    * The credential the next request should use: a switched-to account wins over the vault's
    * active one for the rest of that call.
    */
-  #effectiveCredentials(): CloudCredentials {
-    return this.#override ?? this.#credentials()
+  /**
+   * Build a client bound to one call's credential context.
+   *
+   * The alternative — one client with an instance-level "current override" — is what made two
+   * concurrent conversations overwrite each other's account. A client is cheap (four field
+   * assignments); correctness is not.
+   */
+  #makeClient(ctx: CallContext): CloudClient {
+    return new CloudClient({
+      credentials: () => this.#effectiveCredentials(ctx),
+      // A turn that falls back sends twice. Without this the pacer would count one.
+      beforeRetry: async (signal?: AbortSignal) => {
+        if (!this.#pace) return
+        const id = await this.#pace(signal)
+        if (id !== null && this.#paceSettle) this.#paceSettle(id, true)
+      },
+      ...this.#clientDeps,
+    })
+  }
+
+  #effectiveCredentials(ctx: CallContext): CloudCredentials {
+    return ctx.override ?? this.#credentials()
   }
 
   /**
@@ -792,9 +824,9 @@ export class CloudAdapter {
    * persist is logged and swallowed: renewal is still advisory, and a read-only state directory
    * must not turn a working turn into an error.
    */
-  async ensureFreshCredentials(): Promise<CloudCredentials> {
-    const credentials = this.#effectiveCredentials()
-    this.#lastCredentials = credentials
+  async ensureFreshCredentials(ctx: CallContext = newCallContext()): Promise<CloudCredentials> {
+    const credentials = this.#effectiveCredentials(ctx)
+    ctx.last = credentials
     if (!shouldRefresh(credentials)) return credentials
     // v1.24.1: a refresh that was refused minutes ago will be refused again. Ask once, remember
     // the "no", and skip the round-trip until the cooldown lapses — otherwise every turn spends
@@ -820,7 +852,7 @@ export class CloudAdapter {
           // degenerated into an hourly refresh after a few renewals.
           savedAt: leaseStart,
         }
-        this.#lastCredentials = updated
+        ctx.last = updated
         this.#persistRenewal(updated)
         return updated
       }
@@ -860,21 +892,19 @@ export class CloudAdapter {
    * exit, including an abandoned generator.
    */
   async *stream(options: GenerateOptionsLike): AsyncGenerator<CloudStreamChunk> {
-    try {
-      yield* this.#streamImpl(options)
-    } finally {
-      this.#override = null
-    }
+    // v1.24.3: the context is created here and dies here. An abandoned generator (DSH aborts a
+    // turn, the UI cancels, a test breaks out of `for await`) simply drops it — there is no
+    // shared field another call could inherit or clear.
+    yield* this.#streamImpl(options, newCallContext())
   }
 
-  async *#streamImpl(options: GenerateOptionsLike): AsyncGenerator<CloudStreamChunk> {
+  async *#streamImpl(options: GenerateOptionsLike, ctx: CallContext): AsyncGenerator<CloudStreamChunk> {
     const locale = this.#locale
+    const client = this.#makeClient(ctx)
     let finished = false
-    // A switched-to account lives for exactly one call. Clearing it on every exit path — error
-    // or success — keeps the next turn following the vault (the user may have picked another
-    // account by then).
+    // A switched-to account lives for exactly this call; the context dies with the generator.
     const clearOverride = () => {
-      this.#override = null
+      ctx.override = null
     }
     const finishError = function* (this: void, err: unknown): Generator<CloudStreamChunk> {
       if (finished) return
@@ -932,7 +962,7 @@ export class CloudAdapter {
 
     let credentials: CloudCredentials
     try {
-      credentials = await this.ensureFreshCredentials()
+      credentials = await this.ensureFreshCredentials(ctx)
     } catch (err) {
       yield* finishError(err)
       return
@@ -997,12 +1027,12 @@ export class CloudAdapter {
       const tried: string[] = [credentials.openid]
       for (;;) {
         try {
-          const { headers } = this.#client.prepare(model.id)
+          const { headers } = client.prepare(model.id)
           // v1.24.2: the slot is released here, not when it was reserved. Minting can take
           // seconds; measuring the gap from the reservation let the endpoint see two requests
           // bunched together while our own ledger showed a clean interval.
           if (paceSlot !== null && this.#paceSettle) this.#paceSettle(paceSlot, true)
-          response = await this.#client.post(
+          response = await client.post(
             {
               model: model.id,
               messages,
@@ -1041,12 +1071,12 @@ export class CloudAdapter {
           if (tried.includes(next.openid)) throw err
           tried.push(next.openid)
           switches += 1
-          this.#override = next
+          ctx.override = next
           credentials = next
-          this.#lastCredentials = next
+          ctx.last = next
           this.#onSwitch?.(failed, next, err as MarvisError)
           // Renewal belongs to the account we are about to use, not the one that refused.
-          credentials = await this.ensureFreshCredentials()
+          credentials = await this.ensureFreshCredentials(ctx)
         }
       }
     } catch (err) {
@@ -1128,7 +1158,7 @@ export class CloudAdapter {
         // contended lock it delayed the terminal signal by the full 5s timeout. `recordUsage`
         // never throws, so a detached write is safe and the caller sees the turn end at once.
         yield { type: 'usage', usage }
-        void this.recordUsage(usage)
+        void this.recordUsage(usage, ctx)
       }
 
       const finishReason = String(choice?.finish_reason ?? '')
@@ -1259,7 +1289,7 @@ export class CloudAdapter {
     if (usage) {
       // Emit before recording: see the non-streaming branch above.
       yield { type: 'usage', usage }
-      void this.recordUsage(usage)
+      void this.recordUsage(usage, ctx)
     }
     const reason = hadToolCalls || finishReason === 'tool_calls'
       ? { kind: 'tool-calls' as const }
