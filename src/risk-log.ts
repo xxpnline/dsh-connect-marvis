@@ -123,6 +123,22 @@ export function riskWindowFresh(state: unknown, now: number): boolean {
   return now - until <= RISK_HISTORY_WINDOW_MS
 }
 
+/**
+ * The view the console should render, or null when the record is too old to be a finding.
+ *
+ * v1.24.7. `riskWindowFresh` answered the freshness question but nothing asked it, so a window
+ * from any date in the past rendered as "上次风控". Splitting the two questions was the mistake:
+ * "is this still worth reporting" and "what should be reported" have exactly one right answer
+ * between them, and it belongs in one function.
+ *
+ * An OPEN window is always reported regardless of age — it is happening now, and a machine
+ * blocked for weeks is the last thing that should read as "nothing to report".
+ */
+export function freshRiskWindow(state: unknown, now: number): RiskWindowView | null {
+  if (!riskWindowFresh(state, now)) return null
+  return riskWindowView(state, now)
+}
+
 /** Where the history lives. */
 export function riskLogPath(options: { home?: string; env?: NodeJS.ProcessEnv } = {}): string {
   return join(stateDir({ home: options.home, env: options.env }), 'risk-log.json')
