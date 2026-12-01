@@ -92,7 +92,11 @@ test('A05 credentials are scrubbed before they reach the file', () => {
 test('A06 the log is bounded: it is trimmed once past MAX_BYTES', () => {
   const home = tempHome()
   try {
-    const filler = 'x'.repeat(400)
+    // v1.24.13: the filler must be long but not secret-SHAPED. A single 400-character run is now
+    // redacted to `<secret>` (R24), which would leave every line tiny and the trim never firing —
+    // the bound would still be correct, the test would just stop testing it. Words with spaces
+    // are what a real `label` looks like and are left alone.
+    const filler = 'filler text '.repeat(40)
     for (let i = 0; i < 800; i += 1) appendActivity(home, 'account-test', { label: `a${i}`, filler }, { env: {} })
     const size = statSync(fileOf(home)).size
     assert.ok(size <= MAX_BYTES + 2048, `log grew to ${size}`)
@@ -124,7 +128,10 @@ test('A08 activityPath honours MARVIS_STATE_DIR and scrubText keeps masked label
     const path = activityPath(home, { MARVIS_STATE_DIR: custom })
     assert.equal(path, join(custom, ACTIVITY_FILE))
     assert.equal(scrubText('tok-bbbb****(20)'), 'tok-bbbb****(20)')
-    assert.equal(scrubText('x'.repeat(900)).length, 400)
+    // v1.24.13: a 900-character unbroken run is redacted to `<secret>` (8 characters) before the
+    // 400-character bound applies — the bound still holds, it just is not what stops this one.
+    assert.ok(scrubText('x'.repeat(900)).length <= 400)
+    assert.equal(scrubText('sentence '.repeat(200)).length, 400, 'a long non-secret is still bounded, not redacted')
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
