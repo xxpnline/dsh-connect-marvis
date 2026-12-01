@@ -1,6 +1,6 @@
 {
   "name": "dsh-connect-marvis",
-  "version": "1.24.22",
+  "version": "1.24.23",
   "icon": "icons/dsh-connect-marvis.svg",
   "description": "Marvis (local gateway at 127.0.0.1:10123) as a DeepSeek Harness LLM provider.",
   "type": "module",

@@ -802,3 +802,23 @@ Chromium 形状的 `cookies` 表（参照 `tests/cloud-credentials.test.mjs:54-5
 **测试。** `tests/cloud-pace-recover.test.mjs` R33a–R33e（5 条）。R33a 证明窗口过后确实回到文件；R33b 证明间隔 40 秒时恢复不是「立刻发」；R33c 证明窗口内零锁尝试；R33d 证明失败要重计窗口；R33e 证明分钟额度不会被恢复重置。五条在修复前全红（`FILE_AFTER_RECOVERY ABSENT`），修复后 5/5。
 
 基线：1948 tests / 1947 pass / 1 skip / 112 文件。
+
+## R34 — 金库的锁还没学会 R25 那一课（v1.24.23）
+
+**缺陷。** R25 给共享状态锁（`withStateLockSync`）补上了一条规则：**mtime 老只是必要条件，不是充分条件** —— 必须再证明持有者真的不在了，才能回收。金库有自己的一套锁（v1.24.1 R3 的 `withVaultLock`），写在 R25 之前，`reclaimIfStale` 仍然只看年龄：超过 20 秒就抢。
+
+**为什么这个顺序很糟。** 抢锁的代价和文件里装的东西成正比。`cloud-accounts.json` 装着每一条 access token 和 refresh token，是这套插件里唯一「弄坏了没法从别处恢复」的文件。一个只是慢的写入者（被挂起、被 checkpoint、笔记本睡眠醒来后时钟跳了一大截）会眼看着自己的锁被拿走，然后两个写入者交错写同一份金库。
+
+**修法。** 把 `state-store.ts` 已经验证过的那套判据搬过来，三个条件全部满足才回收：
+
+1. mtime 超过 `VAULT_LOCK_STALE_MS`（20 秒）；
+2. 锁文件里读得出 `pid`；
+3. `holderIsGone(pid) === true` —— 只有 `process.kill(pid, 0)` 抛 `ESRCH` 才算「证明已死」。
+
+读不出 pid、读不出文件、pid 就是自己、或者 `kill` 抛的是 `EPERM`（存在但属于别的用户）一律**不回收**。往「还活着」错，代价是一个轮询周期；往「已经死了」错，代价是两个写入者同时改金库。
+
+**为什么不复用 `state-store` 的 `reclaimSync`。** 那个函数是私有的、和 `fsDefault` 绑定、并且带着 `withStateLockSync` 的 `staleMs` 默认值。金库这边有自己的 `VAULT_LOCK_STALE_MS`（20 秒）和 `VAULT_LOCK_POLL_MS`（15 ms），把两者强行合并只会让其中一个的调参变成另一个的意外。复制一份 18 行的判据，比耦合两个生命周期不同的锁便宜。
+
+**测试。** `tests/vault-lock-liveness.test.mjs` R34a–R34d（4 条）。R34a 用本进程 pid 造一把「两分钟前」的锁，证明它不会被抢、文件也没被动过；R34b 用 `0x7ffffff0`（不可能存在的 pid）证明真死的锁仍能回收；R34c 用空锁文件证明「读不出 pid」按活的处理；R34d 用「死 pid + 新鲜 mtime」证明年龄与存活缺一不可。修复前 R34a/R34c 红（2 pass / 2 fail），修复后 4/4。
+
+基线：1952 tests / 1951 pass / 1 skip / 113 文件。

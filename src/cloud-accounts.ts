@@ -268,6 +268,33 @@ function withVaultLock<T>(file: string, run: () => T): T {
  * `unlink`, the second one deletes the fresh lock the first just created, and two writers end up
  * inside the section. Renaming is atomic, so only one waiter can move that exact file.
  */
+/**
+ * Whether a pid is provably no longer running.
+ *
+ * `true` only on ESRCH — the kernel's own answer that no such process exists. Anything else
+ * (EPERM: exists but is another user's; EINVAL: nonsense pid; an exception) is `undefined`,
+ * which callers must treat as "still alive". Being wrong towards "alive" costs one wait cycle;
+ * being wrong the other way costs two writers on the same vault.
+ */
+function holderIsGone(pid: number): boolean | undefined {
+  if (!Number.isInteger(pid) || pid <= 0) return undefined
+  try {
+    process.kill(pid, 0)
+    return false
+  } catch (err) {
+    if (isRecord(err) && err.code === 'ESRCH') return true
+    return undefined
+  }
+}
+
+/**
+ * Take a lock away from a process that is demonstrably no longer there.
+ *
+ * Both conditions are required. Age alone let a suspended writer have its lock stolen mid-write;
+ * liveness alone cannot tell a live holder from a recycled pid on a lock that is seconds old.
+ * An unreadable or pid-less lock is never reclaimed: it cannot be proven abandoned, and the cost
+ * of assuming it was is silent corruption of the file that holds every token.
+ */
 function reclaimIfStale(lockPath: string): boolean {
   try {
     const stat = statSync(lockPath)
@@ -275,6 +302,14 @@ function reclaimIfStale(lockPath: string): boolean {
   } catch {
     return true
   }
+  let pid: number | undefined
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(lockPath, 'utf8'))
+    if (isRecord(parsed) && typeof parsed.pid === 'number') pid = parsed.pid
+  } catch {
+    // Unreadable body: cannot prove the holder is gone, so it is still a holder.
+  }
+  if (pid === undefined || pid === process.pid || holderIsGone(pid) !== true) return false
   const aside = `${lockPath}.stale-${randomBytes(4).toString('hex')}`
   try {
     renameSync(lockPath, aside)
