@@ -141,7 +141,11 @@ export function paceDecision(input: {
   const config = input.config
   if (!config.paceEnabled) return { ok: true, waitMs: 0, reason: 'disabled', jitter: 0 }
 
-  const bucketExpired = !state.minuteStart || input.now - state.minuteStart >= MINUTE_MS
+  // A bucket stamped in the future cannot be an honest one: either the file predates a
+  // wall-clock step backwards (NTP after sleep/hibernate, a restored VM snapshot, a machine
+  // dual-booting two timezones) or the file was edited. Treating it as expired costs one
+  // early request; trusting it blocks the machine until the clock catches up.
+  const bucketExpired = !state.minuteStart || state.minuteStart > input.now || input.now - state.minuteStart >= MINUTE_MS
   const bucketCount = bucketExpired ? 0 : state.minuteCount
   if (bucketCount >= config.paceMaxPerMinute) {
     const waitMs = Math.max(1, state.minuteStart + MINUTE_MS - input.now)
@@ -151,7 +155,13 @@ export function paceDecision(input: {
   // `nextAllowedAt` is 0 only when this machine has never sent (or the file was rebuilt);
   // a gate that refuses the very first request because "0 + interval is in the future" would
   // make a fresh install wait before it could say hello.
-  if (state.nextAllowedAt > input.now) {
+  //
+  // The wait is also bounded: `paceCommit` can only ever write `now + interval + jitter`, so a
+  // deadline beyond that ceiling was written by a clock that has since moved backwards. Sleeping
+  // through it would stall the first token of a conversation for hours with no error — and past
+  // 2^31-1 ms `setTimeout` fires immediately, turning the wait loop into a state-file spin.
+  const honestCeiling = config.paceMinIntervalMs + config.paceJitterMs
+  if (state.nextAllowedAt > input.now && state.nextAllowedAt - input.now <= honestCeiling) {
     return { ok: false, waitMs: state.nextAllowedAt - input.now, reason: 'interval', jitter: 0 }
   }
 
