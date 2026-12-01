@@ -38,6 +38,21 @@ export const CLOUD_WALLET_BASE = 'https://yybadaccess.3g.qq.com'
 export const CLOUD_WALLET_BUSINESS_ID = 'marvis_client'
 /** Sixty seconds, same as the reference implementation: the endpoint can take ten seconds. */
 export const WALLET_TTL_MS = 60000
+
+/**
+ * How many credit reads may be in flight at once (v1.24.10).
+ *
+ * The sweep walks the whole vault. `Promise.all` over eight accounts opened eight authenticated
+ * requests inside the same millisecond — from the same machine whose request density is what the
+ * risk layer counts, and re-opened on every forced refresh (the panel's refresh button bypasses
+ * the TTL cache). Two is the compromise: four rounds for eight accounts, but the first paint of
+ * the overview still never waits more than two round trips.
+ *
+ * One would also bound the burst, and would make a cold overview take eight sequential round
+ * trips; the endpoint answers a wallet read in well under a second, so two is enough to keep it
+ * honest without making the panel feel broken.
+ */
+export const WALLET_CONCURRENCY = 2
 /** Ceiling for one wallet call; the panel polls this route, so a hang cannot be left unbounded. */
 export const WALLET_TIMEOUT_MS = 15000
 
@@ -247,18 +262,43 @@ export interface CloudWalletOptions extends CloudAccountsOptions, WalletDeps {
 export async function cloudWalletReport(options: CloudWalletOptions = {}): Promise<CloudWalletReport> {
   const state = readCloudAccounts(options)
   const nowMs = Number((options.now ?? Date.now)())
-  const accounts = await Promise.all(
-    state.accounts.map(async (record) => {
-      const ttl = Number(options.ttlMs)
-      const life = Number.isFinite(ttl) && ttl > 0 ? ttl : WALLET_TTL_MS
-      const cached = CACHE.get(record.openid)
-      if (!options.force && cached && cached.token === record.accessToken && nowMs - cached.at < life) {
-        return cached.wallet
-      }
-      const wallet = await fetchAccountWallet(record, options)
-      CACHE.set(record.openid, { at: nowMs, wallet, token: record.accessToken })
-      return wallet
-    }),
-  )
+  const ttl = Number(options.ttlMs)
+  const life = Number.isFinite(ttl) && ttl > 0 ? ttl : WALLET_TTL_MS
+  const accounts = await mapWithLimit(state.accounts, WALLET_CONCURRENCY, async (record) => {
+    const cached = CACHE.get(record.openid)
+    if (!options.force && cached && cached.token === record.accessToken && nowMs - cached.at < life) {
+      return cached.wallet
+    }
+    const wallet = await fetchAccountWallet(record, options)
+    CACHE.set(record.openid, { at: nowMs, wallet, token: record.accessToken })
+    return wallet
+  })
   return { ok: true, checkedAt: nowMs, active: state.active, accounts }
+}
+
+/**
+ * `Array.prototype.map` with a ceiling on how many promises are outstanding (v1.24.10).
+ *
+ * Order is preserved — the panel prints the vault's order, and an unordered result would make
+ * two accounts swap rows between refreshes. A rejection propagates after the in-flight work
+ * settles, so one bad account cannot leave the caller's process holding sockets open.
+ */
+export async function mapWithLimit<T, R>(items: readonly T[], limit: number, run: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const size = Math.max(1, Math.min(Math.floor(limit) || 1, items.length || 1))
+  const out: R[] = new Array(items.length)
+  let next = 0
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const index = next
+      next += 1
+      if (index >= items.length) return
+      // `noUncheckedIndexedAccess` makes `items[index]` `T | undefined` even though the bounds
+      // check above proves it exists; read it once and narrow, rather than widening the signature.
+      const item = items[index]
+      if (item === undefined) return
+      out[index] = await run(item, index)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(size, items.length) }, () => worker()))
+  return out
 }
