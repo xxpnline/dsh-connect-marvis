@@ -21,7 +21,7 @@
  */
 import { join } from 'node:path'
 import { CODES, MarvisError } from './errors.js'
-import { readState, stateDir, writeState } from './state-store.js'
+import { readState, stateDir, withStateLockSync, writeState } from './state-store.js'
 import { readCloudAccounts } from './cloud-accounts.js'
 import { switchableOn } from './pool.js'
 
@@ -33,6 +33,13 @@ type CloudSwitchPolicy = Parameters<typeof switchableOn>[1]
 import type { CloudAccountRecord, CloudAccountsOptions } from './cloud-accounts.js'
 
 export const CLOUD_POOL_FILE = 'cloud-pool.json'
+
+/**
+ * How long a bench write waits for another writer. Short on purpose: this sits inside a turn
+ * that is about to retry a request, and a bench that cannot be recorded is a lost optimisation,
+ * not a lost turn.
+ */
+const CLOUD_POOL_LOCK_TIMEOUT_MS = 2_000
 
 export interface CloudBench {
   /** Unix ms after which the account may be tried again. */
@@ -86,46 +93,119 @@ export function readCloudPool(options: CloudPoolOptions = {}): CloudPoolState {
   return { version: 1, benched }
 }
 
-/** Persist the table. Returns the file path so callers can report it. */
+/**
+ * Rewrite the table, merging whatever is on disk at write time (v1.24.2 R9).
+ *
+ * The bench file has three independent writers — a turn rotating accounts, the console, and the
+ * renewal loop — and they are separate processes as soon as a second `dsh` window is open. The
+ * old read → mutate → write had nothing in between, so the later writer replaced the whole map
+ * and the other account's bench vanished. An account that had just been refused then got retried
+ * immediately: on a density-driven risk control that is the worst possible outcome, and it is
+ * the exact case a bench exists to prevent.
+ *
+ * So the merge happens *inside* the lock, against a fresh read, and the caller's intent is
+ * expressed as a delta rather than as a complete state object.
+ */
 export function writeCloudPool(state: CloudPoolState, options: CloudPoolOptions = {}): string {
   const file = cloudPoolPath(options)
-  const benched: Record<string, CloudBench> = {}
-  for (const [openid, bench] of Object.entries(state.benched ?? {})) {
-    if (!openid || !bench || !Number.isFinite(bench.until)) continue
-    benched[openid] = { until: Math.floor(bench.until), reason: bench.reason ?? '' }
-  }
-  try {
-    writeState(file, { version: 1, benched })
-  } catch {
-    // A read-only state directory must not fail a turn: the bench is an optimisation, and the
-    // in-memory caller already knows which accounts it exhausted.
-  }
+  const rows = normaliseRows(state.benched)
+  // A caller that hands us a complete table means "make the file look like this" — that is what
+  // the console's explicit set does, and what the unit tests assert. Merging is for the two
+  // delta writers below; here the delta is the whole table, so rows the caller dropped stay
+  // dropped. Expired rows are still filtered out on the way in and on the way out.
+  mergeCloudPool(file, () => rows, options)
   return file
 }
 
-/** Take one account out of rotation for `ms` milliseconds. */
+/**
+ * Take one account out of rotation for `ms` milliseconds.
+ *
+ * Delta write: only this account's row is touched, so a concurrent bench of a different account
+ * survives. Returns the table as it stands after the write.
+ */
 export function benchCloudAccount(openid: string, ms: number, reason: string, options: CloudPoolOptions = {}): CloudPoolState {
   if (!openid) return readCloudPool(options)
   const now = Number((options.now ?? Date.now)())
   const clamped = Number.isFinite(ms) ? Math.max(0, Math.min(24 * 60 * 60 * 1000, Math.trunc(ms))) : 0
   if (clamped === 0) return readCloudPool(options)
-  const state = readCloudPool(options)
-  state.benched[openid] = { until: now + clamped, reason: reason || '' }
-  writeCloudPool(state, options)
-  return state
+  mergeCloudPool(cloudPoolPath(options), (current) => ({ ...current, [openid]: { until: now + clamped, reason: reason || '' } }), options)
+  return readCloudPool(options)
 }
 
 /** Put an account back in rotation — used after a call succeeds. */
 export function clearCloudBench(openid: string, options: CloudPoolOptions = {}): CloudPoolState {
-  const state = readCloudPool(options)
-  // Plain indexing instead of a presence primitive: the environment gate bans those outright
-  // (they can read a Proxy target without tripping a get trap), and a bench row is always a
-  // truthy object, so the lookup and the check are the same expression.
-  if (openid && state.benched[openid]) {
-    delete state.benched[openid]
-    writeCloudPool(state, options)
+  if (!openid) return readCloudPool(options)
+  mergeCloudPool(
+    cloudPoolPath(options),
+    (current) => {
+      // Plain indexing instead of a presence primitive: the environment gate bans those outright
+      // (they can read a Proxy target without tripping a get trap), and a bench row is always a
+      // truthy object, so the lookup and the check are the same expression.
+      if (!current[openid]) return current
+      const next: Record<string, CloudBench> = {}
+      for (const [key, row] of Object.entries(current)) {
+        if (key !== openid) next[key] = row
+      }
+      return next
+    },
+    options,
+  )
+  return readCloudPool(options)
+}
+
+/** Drop anything the file format cannot represent, before it reaches the disk. */
+function normaliseRows(input: Record<string, CloudBench> | undefined): Record<string, CloudBench> {
+  const rows: Record<string, CloudBench> = {}
+  for (const [openid, bench] of Object.entries(input ?? {})) {
+    if (!openid || !bench || !Number.isFinite(bench.until)) continue
+    rows[openid] = { until: Math.floor(bench.until), reason: bench.reason ?? '' }
   }
-  return state
+  return rows
+}
+
+/**
+ * Apply one delta to the file under the cross-process lock.
+ *
+ * A read-only state directory must not fail a turn — the bench is an optimisation and the caller
+ * already knows which accounts it exhausted — so every filesystem failure here is swallowed.
+ * Lock contention is *not* swallowed the same way: `withStateLockSync` bounds it with a
+ * timeout and it surfaces as STATE_LOCK_TIMEOUT, which the router already knows how to phrase.
+ * In practice the lock is held for one small JSON write, so that timeout means something is
+ * genuinely wrong rather than merely busy.
+ */
+function mergeCloudPool(file: string, mutate: (current: Record<string, CloudBench>) => Record<string, CloudBench>, options: CloudPoolOptions): void {
+  try {
+    withStateLockSync(`${file}.lock`, () => {
+      const now = Number((options.now ?? Date.now)())
+      const current = liveRows(file, now)
+      writeState(file, { version: 1, benched: normaliseRows(mutate(current)) })
+    }, { timeoutMs: CLOUD_POOL_LOCK_TIMEOUT_MS })
+  } catch (err) {
+    if (err instanceof MarvisError && err.code === CODES.STATE_LOCK_TIMEOUT) throw err
+    // Anything else is a filesystem problem (read-only dir, no permission): keep the turn alive.
+  }
+}
+
+/** Rows still in the future, read straight off the file so a merge cannot resurrect an expired one. */
+function liveRows(file: string, now: number): Record<string, CloudBench> {
+  let raw: unknown = null
+  try {
+    raw = readState(file, null)
+  } catch {
+    return {}
+  }
+  if (!raw || typeof raw !== 'object') return {}
+  const benchedRaw = (raw as { benched?: unknown }).benched
+  if (!benchedRaw || typeof benchedRaw !== 'object') return {}
+  const rows: Record<string, CloudBench> = {}
+  for (const [openid, value] of Object.entries(benchedRaw as Record<string, unknown>)) {
+    if (!value || typeof value !== 'object') continue
+    const until = Number((value as { until?: unknown }).until)
+    if (!Number.isFinite(until) || until <= now) continue
+    const reason = typeof (value as { reason?: unknown }).reason === 'string' ? String((value as { reason: unknown }).reason) : ''
+    rows[openid] = { until: Math.floor(until), reason }
+  }
+  return rows
 }
 
 /**

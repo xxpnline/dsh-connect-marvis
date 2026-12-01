@@ -64,7 +64,7 @@ export const APPROVED_EXPORT_SURFACE = Object.freeze({
   "risk-log": Object.freeze(["RISK_HISTORY_WINDOW_MS", "closeRiskWindow", "emptyRiskLog", "normalizeRiskLog", "noteRiskInLog", "noteRiskRecovered", "openRiskWindow", "readRiskLog", "riskLogPath", "riskWindowFresh", "riskWindowView"]),
   "settings-ns": Object.freeze(["FALLBACK_SETTINGS_NAMESPACE", "settingsNamespaceOf"]),
   "snapshots": Object.freeze(["SNAPSHOTS_FILE", "emptySnapshots", "readSnapshotPoints", "readSnapshots", "recordSnapshot", "snapshotsPath"]),
-  "state-store": Object.freeze(["STATE_DEFAULTS", "readState", "resetConfiguredStateDir", "setConfiguredStateDir", "stateDir", "updateState", "withStateLock", "writeState"]),
+  "state-store": Object.freeze(["STATE_DEFAULTS", "readState", "resetConfiguredStateDir", "setConfiguredStateDir", "stateDir", "updateState", "withStateLock", "withStateLockSync", "writeState"]),
   "stream-map": Object.freeze(["createStreamMapper"]),
   "tokens": Object.freeze(["accountFingerprint", "cachePath", "identityPath", "login", "maskToken", "readCache", "readRememberedIdentity", "rememberIdentity", "resolveToken", "writeCache"]),
   "usage": Object.freeze(["BUDGET_RULE", "STATE_DEFAULTS", "USAGE_FILE", "checkBudget", "checkBudgetFile", "dayKey", "emptyUsageState", "fetchUsageLogs", "mergeUsageLogs", "migrateBudget", "normalizeUsageLogs", "readUsage", "recordTurnUsage", "rememberWallet", "summarizeUsage", "usagePath", "writeUsageFile"]),

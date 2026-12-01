@@ -515,6 +515,102 @@ interface UpdateOptions extends LockOptions, WriteOptions {
   lockPath?: string
 }
 
+/**
+ * The blocking twin of `withStateLock`, for callers that cannot await.
+ *
+ * Most of the state layer is async because the caller is async anyway. Two writers are not:
+ * the vault (`cloud-accounts.ts`) and the bench table (`cloud-pool.ts`) are called from
+ * synchronous paths — a rotate decision inside a stream, a console read — where threading a
+ * promise would push `await` out through the router for no behavioural gain. They used to each
+ * grow their own copy of an O_EXCL lock, which is the kind of duplication that drifts.
+ *
+ * Same primitive, same reasoning: `open(path, 'wx')` is atomic on both NTFS and POSIX, the
+ * rename-aside reclaim is what stops two waiters from deleting the lock each other just made,
+ * and the deadline is measured on `Date.now()` here because a blocking loop cannot sample a
+ * monotonic clock while it is blocked.
+ *
+ * `run` must not throw across an await: there is none. A throwing body still releases the lock.
+ */
+export function withStateLockSync<T>(
+  lockPath: string,
+  run: () => T,
+  options: { timeoutMs?: number; staleMs?: number; pollMs?: number } = {},
+): T {
+  const timeoutMs = options.timeoutMs ?? LOCK_TIMEOUT_MS
+  const staleMs = options.staleMs ?? LOCK_STALE_MS
+  const pollMs = options.pollMs ?? 10
+  fsDefault.mkdirSync(dirname(lockPath), { recursive: true })
+  const deadline = Date.now() + timeoutMs
+  const token = randomBytes(8).toString('hex')
+  for (;;) {
+    let fd: number | null = null
+    try {
+      fd = fsDefault.openSync(lockPath, 'wx', 0o600)
+      try {
+        fsDefault.writeSync(fd, JSON.stringify({ pid: process.pid, at: Date.now(), token }))
+      } finally {
+        fsDefault.closeSync(fd)
+        fd = null
+      }
+      break
+    } catch (err) {
+      const code = isRecord(err) ? err.code : undefined
+      const contended = code === 'EEXIST' || code === 'EPERM' || code === 'EACCES' || code === 'EBUSY'
+      if (!contended) throw err
+      // Only an EEXIST open tells us there is a file to reason about; a sharing violation means
+      // the holder is mid-unlink and is leaving, so it just waits.
+      if (code === 'EEXIST' && reclaimSync(lockPath, staleMs)) continue
+      if (Date.now() > deadline) throw new MarvisError(CODES.STATE_LOCK_TIMEOUT, { detail: lockPath })
+      blockingSleep(pollMs)
+    }
+  }
+  try {
+    return run()
+  } finally {
+    // Delete only our own lock: see the long comment on the async release path. Leaving our lock
+    // behind costs the next writer one visible timeout; deleting a stranger's costs a lost update.
+    let ours = false
+    try {
+      const identity: unknown = JSON.parse(fsDefault.readFileSync(lockPath, 'utf8'))
+      ours = isRecord(identity) && identity.token === token
+    } catch {
+      /* cannot tell whose lock this is; do not delete it */
+    }
+    if (ours) {
+      try {
+        fsDefault.unlinkSync(lockPath)
+      } catch {
+        /* already gone */
+      }
+    }
+  }
+}
+
+/** Rename-aside reclaim: only one waiter can move that exact file, so none deletes a fresh lock. */
+function reclaimSync(lockPath: string, staleMs: number): boolean {
+  let stat: { mtimeMs: number }
+  try {
+    stat = fsDefault.statSync(lockPath)
+  } catch {
+    // Provably absent: the holder finished between the failed open and this stat.
+    return true
+  }
+  if (Date.now() - Number(stat.mtimeMs) <= staleMs) return false
+  const aside = `${lockPath}.stale-${randomBytes(4).toString('hex')}`
+  try {
+    fsDefault.renameSync(lockPath, aside)
+    fsDefault.unlinkSync(aside)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Block the thread. `Atomics.wait` on a throwaway buffer is the only portable way in Node. */
+function blockingSleep(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
 /** Read-modify-write one state file under its lock. */
 export async function updateState<T>(
   file: string,
