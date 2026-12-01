@@ -28,15 +28,16 @@ import { resolveLocale } from './i18n.js'
 import { maskToken } from './tokens.js'
 import { registerWebRoutes } from './web-routes.js'
 import { CloudAdapter, CLOUD_PROVIDER_ID } from './cloud-adapter.js'
-import { activeAccount, credentialsFromAccount, selectAccount, tailOf } from './cloud-accounts.js'
+import { activeAccount, credentialsFromAccount, tailOf } from './cloud-accounts.js'
 import { readCredentials } from './cloud-credentials.js'
 import { cloudEnabled, cloudOnly, CLOUD_SETTINGS_NAMESPACE } from './cloud-config.js'
 import { settingsNamespaceOf } from './settings-ns.js'
 import { liveConfig, unwrapConfig } from './volatile.js'
 import { appendActivity } from './activity.js'
-import { benchCloudAccount, cloudBenchMsFor, cloudSwitchableOn, pickCloudAccount } from './cloud-pool.js'
+import { cloudSwitchableOn } from './cloud-pool.js'
 import { startRenewalLoop } from './cloud-renewer.js'
 import { readPolicy } from './pool.js'
+import { planRotation } from './cloud-rotate.js'
 import { CloudPacer } from './cloud-pace.js'
 import { noteRiskInLog, noteRiskRecovered } from './risk-log.js'
 import { attachmentStoreOf, createImageResolver } from './cloud-images.js'
@@ -191,21 +192,11 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
             }
           },
           rotate: (failed, error, tried) => {
-            if (live.autoSwitch === false) return null
-            const policy = readPolicy({ home })
-            try {
-              benchCloudAccount(failed.openid, cloudBenchMsFor(error.code, policy), error.code, { home })
-            } catch {
-              /* an unwritable bench is an optimisation loss, not a failed turn */
-            }
-            const next = pickCloudAccount({ home, exclude: tried })
-            if (!next) return null
-            try {
-              selectAccount(next.openid, { home })
-            } catch {
-              /* the vault may have become read-only; the call can still use `next` */
-            }
-            return credentialsFromAccount(next)
+            // v1.24.9: the decision lives in its own module so it can be tested without mounting
+            // the plugin. It returns the account for THIS call only; the stored selection is the
+            // user's, and a 429 does not get to overrule it.
+            const plan = planRotation({ credentials: failed, code: error.code, tried, options: { home }, enabled: live.autoSwitch !== false })
+            return plan.next
           },
           // v1.24: the gate. Waits for a machine-wide slot before the first byte goes out.
           ...(cloudPacer ? { pace: (signal?: AbortSignal) => cloudPacer.acquire(signal),
