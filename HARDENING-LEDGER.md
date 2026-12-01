@@ -726,3 +726,23 @@ single-flight），按作用域分键；`src/web-routes.ts` 的钱包分支改�
 另一处：测试文件写成了 `.mjs` 却带着 `new Promise<void>(...)` 的 TypeScript 泛型，Node 直接
 `SyntaxError: Unexpected token '>'`——`.mjs` 里没有类型。
 全量 **1935 tests / 1934 pass / 0 fail / 1 skip / 108 文件**；地板 1934、108。
+
+## R30 — 两扇窗同时保存策略，其中一次编辑会消失
+
+**缺陷**：`writePolicy` 是读文件 → 合并补丁 → 整份写回，**没有锁**。同进程内两半都是同步的，
+所以进程内看起来没问题；但控制台不止一个进程：桌面 app、第二个窗口、CLI、以及任何共用状态目录
+的东西，各自读到旧文档、各自写自己的合并结果，后写的那次把前一次**悄无声息地回滚**，而两次都
+报了「已保存」。而读侧是**故意宽容**的（坏文件降级成默认值），于是这个丢失连异常都不会有：
+面板上只是某个开关自己弹回去了。
+
+**修法**：`writePolicy` 整段读-合并-写包进 `withStateLock(`${file}.lock`, ..., { timeoutMs: POLICY_LOCK_TIMEOUT_MS })`
+（4 秒——这是用户按保存键，可以比重试路径等更久，但不能被一个死进程留下的锁挂住）。
+**锁要包住整个读-合并-写，不能只包写**：用锁外读到的文档算出来的合并，是同一个丢失更新换了个写法。
+
+**测试**：`tests/pool-policy-race.test.mjs` + `tests/fixtures/policy-writer.mjs`——真实两个子进程，
+各自「先读」→ 写 ready 文件 → 等 barrier 文件 → 再写补丁，父进程等两个 ready 都出现才放行。
+**修复前连跑 5 次 5 次红**（每次都是先写的那次消失），修复后连跑 5 次全绿。
+**测试踩坑**：第一版写成同进程 `Promise.all([writePolicy(...), writePolicy(...)])`，3/3 全绿——
+因为两半都是同步的，根本没并发窗口。**同进程测试证明不了跨进程竞态**，必须真开子进程。
+另外 `.mjs` 里不能写 `new Promise<void>`（TypeScript 泛型），Node 直接 `SyntaxError`。
+全量 **1937 tests / 1936 pass / 0 fail / 1 skip / 109 文件**；地板 1936、109。
