@@ -33,7 +33,7 @@ export const APPROVED_EXPORT_SURFACE = Object.freeze({
   "cdp": Object.freeze(["discoverServicePorts", "evaluate", "listTargets", "pickPageTarget"]),
   "check-hints": Object.freeze(["CHECK_HINTS", "checkHintFor"]),
   "cloud-accounts": Object.freeze(["CLOUD_ACCOUNTS_FILE", "CLOUD_LOGIN_AUTHORIZE_QQ", "CLOUD_LOGIN_AUTHORIZE_WX", "CLOUD_LOGIN_CALLBACK", "activeAccount", "authorizeUrl", "cloudAccountsPath", "credentialsFromAccount", "discardStaging", "exchangeCallback", "importLiveAccount", "listAccounts", "loginTypeId", "maskAccount", "parseCallback", "readCloudAccounts", "removeAccount", "renameAccount", "selectAccount", "tailOf", "updateAccountTokens", "upsertAccount", "writeCloudAccounts"]),
-  "cloud-adapter": Object.freeze(["CLOUD_PROVIDER_ID", "CloudAdapter", "cloudModelIds"]),
+  "cloud-adapter": Object.freeze(["CLOUD_PROVIDER_ID", "CloudAdapter", "REFRESH_COOLDOWN_MS", "cloudModelIds", "refreshCoolingDown"]),
   "cloud-beacon": Object.freeze(["BEACON_APP_KEY", "beaconLoginType", "buildBusInfo", "loadBeaconAddon", "mintTicket", "newTicketContext", "resetBeaconState"]),
   "cloud-checks": Object.freeze(["STRANDED_WINDOW_MS", "cloudFacts", "cloudVerdicts"]),
   "cloud-client": Object.freeze(["CLOUD_BASE_URL", "CLOUD_CHAT_PATH", "CLOUD_MAX_OUTPUT_TOKENS", "CLOUD_MIN_OUTPUT_TOKENS", "CLOUD_USER_AGENT", "CloudClient", "buildBusInfo", "buildHeaders", "classifyCloudError", "clientVersionOf", "foldSystemIntoUser", "parseSseLine", "platformOsVersion", "readSse", "toCloudUsage"]),

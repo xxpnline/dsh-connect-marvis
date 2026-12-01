@@ -169,6 +169,8 @@ export interface CloudAdapterOptions {
   mint?: (credentials: CloudCredentials, model: string) => Ticket
   /** Injectable for tests: skips the real renewal round-trip. */
   refresh?: (credentials: CloudCredentials) => Promise<{ ok: boolean; expiresInSeconds: number; accessToken: string; tokenChanged: boolean }>
+  /** Injectable for tests: the clock the refresh cooldown is measured against. */
+  now?: () => number
   locale?: 'zh-CN' | 'en'
   /**
    * Normalised config + home, only for the local daily budget gate and the usage ledger.
@@ -233,6 +235,29 @@ export interface CloudAdapterOptions {
 }
 
 const LOCALE_NAME = { 'zh-CN': 'Marvis 云端（免客户端）', en: 'Marvis Cloud (client-free)' }
+/**
+ * How long a refused refresh is remembered, in milliseconds.
+ *
+ * A refresh that answers "no" (401, a revoked refresh token, or the risk layer refusing this
+ * machine) will answer "no" to the next turn too. Retrying it per turn adds one HTTPS request to
+ * every conversation on the one path whose refusal is triggered by request density — the
+ * 2026-12-01 block had eight dead accounts issuing an extra request per turn while already
+ * being throttled. `cloud-renewer.ts` learned this in v1.16; the per-turn path did not.
+ *
+ * Thirty minutes, not forever: a revoked token can be renewed by signing in again, and the
+ * console's "check sign-in" button should then work immediately rather than wait out a day.
+ */
+export const REFRESH_COOLDOWN_MS = 30 * 60 * 1000
+
+/** Whether a recorded failure instant still suppresses another attempt. */
+export function refreshCoolingDown(failedAt: number | undefined, nowMs: number): boolean {
+  if (typeof failedAt !== 'number' || !Number.isFinite(failedAt) || failedAt <= 0) return false
+  const elapsed = nowMs - failedAt
+  // A clock that moved backwards must not pin the cooldown forever: treat it as elapsed.
+  if (elapsed < 0) return false
+  return elapsed < REFRESH_COOLDOWN_MS
+}
+
 const LOCALE_DESC = {
   'zh-CN': '直接调用 Marvis 云端对话端点：不需要本地 Marvis 客户端运行，凭据与票据来自本机已登录的客户端。',
   en: 'Calls the Marvis cloud chat endpoint directly: no local Marvis client needs to run; credentials and tickets come from a previous sign-in on this machine.',
@@ -276,6 +301,13 @@ export class CloudAdapter {
   readonly #onRiskBlock: ((at: number) => void) | undefined
   /** Observes recovery, which closes the recorded window. */
   readonly #onRiskClear: ((at: number) => void) | undefined
+  /**
+   * When the last refresh attempt was refused, per openid (v1.24.1). Keyed by account because a
+   * dead account must not silence renewal for the healthy ones.
+   */
+  readonly #refreshFailedAt = new Map<string, number>()
+  /** Clock for the refresh cooldown; injectable so a test does not have to wait 30 minutes. */
+  readonly #now: () => number
   constructor(options: CloudAdapterOptions = {}) {
     this.#credentials = options.credentials ?? (() => readCredentials())
     this.#client = new CloudClient({
@@ -286,6 +318,7 @@ export class CloudAdapter {
       ...(options.mint ? { mint: options.mint } : {}),
     })
     this.#refresh = options.refresh ?? ((credentials) => refreshToken(credentials))
+    this.#now = options.now ?? Date.now
     this.#locale = options.locale ?? 'en'
     this.#config = options.config
     this.#home = options.home
@@ -748,9 +781,15 @@ export class CloudAdapter {
     const credentials = this.#effectiveCredentials()
     this.#lastCredentials = credentials
     if (!shouldRefresh(credentials)) return credentials
+    // v1.24.1: a refresh that was refused minutes ago will be refused again. Ask once, remember
+    // the "no", and skip the round-trip until the cooldown lapses — otherwise every turn spends
+    // an extra request on an account that cannot be renewed, on the one path where request
+    // density is what gets the machine blocked.
+    if (refreshCoolingDown(this.#refreshFailedAt.get(credentials.openid), this.#now())) return credentials
     try {
       const result = await this.#refresh(credentials)
       if (result.ok) {
+        this.#refreshFailedAt.delete(credentials.openid)
         // v1.16: the refresh reply always claims 7200s, while a QQ login is granted 60 days.
         // Writing `now + 7200` unconditionally shortened a healthy account to two hours and
         // made the console report it as expiring today. A renewal may extend, never truncate.
@@ -770,9 +809,13 @@ export class CloudAdapter {
         this.#persistRenewal(updated)
         return updated
       }
+      // The endpoint answered and said no. Remember it, so the next turns skip the question.
+      this.#refreshFailedAt.set(credentials.openid, this.#now())
     } catch {
       // Renewal is advisory: a stale timestamp does not mean the call fails
-      // (CLOUD-FACTS §17), so fall through and let the request decide.
+      // (CLOUD-FACTS §17), so fall through and let the request decide. A throw is still an
+      // answer worth cooling down on — a connection reset repeats just as reliably as a 401.
+      this.#refreshFailedAt.set(credentials.openid, this.#now())
     }
     return credentials
   }
