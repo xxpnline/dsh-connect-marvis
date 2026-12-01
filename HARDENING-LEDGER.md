@@ -580,3 +580,21 @@ R16d 失败是因为它被当成候选返回。改成「active 是健康的，�
 **测试**：`tests/cloud-pace-slot-leak.test.mjs` R22a–R22d 4/4（签票失败释放为 abandoned；失败后
 下一轮只claim一次；每个请求恰好结算一次；传输失败后重试拿到**新的**槽位）。
 全量 **1905 tests / 1904 pass / 0 fail / 1 skip / 101 文件**；地板 1904、101。
+
+## R23 — 连点两下「检查登录状态」，不该扫两遍金库
+
+**问题**：R14 给了一轮扫描内部账号之间的间隔，但**没有限制同时存在几轮扫描**。按钮在请求在途
+时不禁用，路由也不限制并发 POST，于是两次点击交错出两轮八账号探测；每一轮各自按自己的计数器
+暂停 1.5 秒，端点看到的密度接近两倍——而且打的正是登录/探测端点，与风控记账的同一个 host。
+
+**修法**（`src/web-routes-cloud.ts`）：`cloudCheckPayload` 拆成薄壳 + `runCloudCheck`，薄壳做
+single-flight（与 `/summary` 背后的钱包读同一形状）：同 key 的并发调用共享一个 promise，settle
+后立刻删除条目。
+- **key 里必须带 scope**（`all` / `one:<openid>`）：单账号检查问的是另一个问题，用全量结果回答
+  它等于报告了用户没问的账号。
+- **刻意不缓存已完成的结果**：按钮的语义是「现在活着吗」，五秒前的答案回答的是别的问题。
+
+**测试**：`tests/cloud-check-inflight.test.mjs` R23a–R23d 4/4（并发两轮只扫一遍、settle 后再点
+真的重扫、scope 不串味、失败不被当成缓存）。
+全量 **1909 tests / 1908 pass / 0 fail / 1 skip / 102 文件**；地板 1908、102；导出面加
+`resetCloudCheckInflight`。
