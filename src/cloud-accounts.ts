@@ -310,6 +310,41 @@ export function tailOf(openid: string): string {
   return clean.slice(-4)
 }
 
+/**
+ * Fields where an empty value means "this source does not know", not "the value became empty".
+ *
+ * A live cookie is allowed to omit its refresh token (documented in `cloud-credentials.ts`) and
+ * its expiry. Before this merge, re-importing an account that was already in the vault replaced
+ * a working refresh token with `''` and a real expiry with `0`. Nothing failed at import time —
+ * the account simply died at its next access-token expiry, weeks later, with no line in any log
+ * connecting the death to the import.
+ *
+ * This is not a freeze: a *non-empty* value from the capture always wins (R4c).
+ */
+const VAULT_INHERIT_WHEN_BLANK = Object.freeze(['refreshToken', 'expiresAt', 'savedAt', 'guid', 'qimei36'] as const)
+
+/**
+ * Merge a freshly captured record over the stored one.
+ *
+ * Two rules, both learned from real defects:
+ *   1. a blank string / zero number in the capture inherits the stored value, so a partial
+ *      capture cannot erase a credential;
+ *   2. `savedAt` is the lease start that `shouldRefresh` measures the 50% window from, so a
+ *      capture that does not genuinely carry a new issue time keeps the stored one. Overwriting
+ *      it on every import re-arms the v0.9 bug where a 60-day lease is treated as fresh.
+ */
+function mergeAccount(stored: CloudAccountRecord, incoming: CloudAccountRecord): CloudAccountRecord {
+  const merged: CloudAccountRecord = { ...stored, ...incoming }
+  for (const field of VAULT_INHERIT_WHEN_BLANK) {
+    const next = merged[field]
+    const blank = next === undefined || next === '' || next === 0
+    if (blank && stored[field] !== undefined && stored[field] !== '' && stored[field] !== 0) {
+      ;(merged as unknown as Record<string, unknown>)[field] = stored[field]
+    }
+  }
+  return merged
+}
+
 export function maskAccount(record: CloudAccountRecord, activeOpenid: string | null, nowMs = Date.now()): CloudAccountView {
   return {
     openid: record.openid,
@@ -334,7 +369,8 @@ export function listAccounts(options: CloudAccountsOptions = {}): { active: stri
 export function upsertAccount(record: CloudAccountRecord, options: CloudAccountsOptions = {}): CloudAccountState {
   return mutateVaultSync(options, (state) => {
     const index = state.accounts.findIndex((item) => item.openid === record.openid)
-    if (index >= 0) state.accounts[index] = { ...state.accounts[index], ...record }
+    const stored = index >= 0 ? state.accounts[index] : undefined
+    if (stored) state.accounts[index] = mergeAccount(stored, record)
     else state.accounts.push(record)
     if (!state.active) state.active = record.openid
     return state
