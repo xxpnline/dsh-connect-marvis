@@ -42,6 +42,7 @@ import { ACTION_PATHS, runAction } from './web-routes-actions.js'
 import { handleSummary } from './web-routes-summary.js'
 import { cloudAccountsPayload, cloudAuthorizePayload, cloudPoolPayload, runCloudAction, type CloudRouteContext } from './web-routes-cloud.js'
 import { cloudWalletReport } from './cloud-wallet.js'
+import { cloudWalletOnce } from './web-routes-cloud.js'
 import { capabilitiesPayload, diagnosticsPayload, modelsPayload, poolPayload } from './web-routes-console.js'
 import { TRANSPORT_CODES, cacheStamp, errorObject, failure, isLoopback, parseDays, safeMessage, sanitizeParam, sendJson, warning } from './web-routes-util.js'
 
@@ -376,7 +377,14 @@ function readEndpoint(o: Context, spec: RouteSpec) {
         // `?force=1` bypasses the 60s cache: the panel's explicit refresh should not print a
         // minute-old number as if it were new.
         const force = url.searchParams.get('force') === '1'
-        payload = { ...(await cloudWalletReport({ ...cloudContext(o), force, ttlMs: Number((o.config as Record<string, unknown>)?.usageRefreshMs) })), ...cacheStamp(now, now, 0) }
+        // v1.24.16: `force` skips the cache, not the in-flight sweep. Two clicks used to start
+        // two full walks of the vault against the same endpoint.
+        payload = {
+          ...(await cloudWalletOnce('all', () =>
+            cloudWalletReport({ ...cloudContext(o), force, ttlMs: Number((o.config as Record<string, unknown>)?.usageRefreshMs) }),
+          )),
+          ...cacheStamp(now, now, 0),
+        }
       }
       else if (spec.id === 'cloud-pool') payload = { ...cloudPoolPayload(cloudContext(o)), ...cacheStamp(now, now, 0) }
       else if (spec.id === 'cloud-authorize') payload = cloudAuthorizePayload(cloudContext(o), url.searchParams.get('type') ?? 'QC')

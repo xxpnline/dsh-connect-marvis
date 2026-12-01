@@ -43,6 +43,7 @@ import {
   type QrSessionOptions,
   type QrSessionView,
 } from './qr-login.js'
+import type { CloudWalletReport } from './cloud-wallet.js'
 import { safeMessage } from './web-routes-util.js'
 
 const MAX_BODY = 16 * 1024
@@ -121,6 +122,25 @@ function requireString(body: Record<string, unknown>, key: string): string {
  * but the row already shows the account's login type and expiry, and a third badge would be
  * noise. The code is visible in the activity log's `switch` rows.
  */
+/**
+ * One wallet sweep per scope at a time. Returns the shared promise while one is in flight.
+ *
+ * Deliberately does NOT cache the finished report: `?force=1` means "ask again", and answering
+ * a request with a result computed before it arrived is the bug this replaces.
+ */
+export function cloudWalletOnce(
+  key: string,
+  run: () => Promise<CloudWalletReport>,
+): Promise<CloudWalletReport> {
+  const existing = walletInflight.get(key)
+  if (existing) return existing
+  const task = run().finally(() => {
+    if (walletInflight.get(key) === task) walletInflight.delete(key)
+  })
+  walletInflight.set(key, task)
+  return task
+}
+
 export function cloudPoolPayload(context: CloudRouteContext = {}): {
   ok: true
   checkedAt: number
@@ -275,6 +295,25 @@ export interface CloudHealthReport {
  * fifteen seconds (a click the user will tolerate) while never looking like machine traffic.
  */
 export const CLOUD_CHECK_SPACING_MS = 1500
+
+/**
+ * Concurrent wallet sweeps are the same sweep, not two (v1.24.16).
+ *
+ * `?force=1` deliberately bypasses the 60s cache so the panel's refresh button shows a number
+ * that is actually new. It does not follow that a second click should start a second walk of the
+ * vault: the first one is already in flight, and both open `WALLET_CONCURRENCY` sockets against
+ * the same endpoint from the same machine. The panel also polls, so a double-click on a slow
+ * link routinely produced two overlapping sweeps.
+ *
+ * Keyed by scope for the same reason as `runCloudCheck`: a future per-account wallet read asks a
+ * different question and must not be answered with a whole-vault result.
+ */
+const walletInflight = new Map<string, Promise<CloudWalletReport>>()
+
+/** Test seam: forget in-flight sweeps between cases. */
+export function resetCloudWalletInflight(): void {
+  walletInflight.clear()
+}
 
 /**
  * In-flight sweeps, keyed by scope (v1.24.12).

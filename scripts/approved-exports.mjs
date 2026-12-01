@@ -74,7 +74,7 @@ export const APPROVED_EXPORT_SURFACE = Object.freeze({
   "wallet": Object.freeze(["assertQuota", "getWallet", "normalizeWallet", "peekWalletCache", "resetWalletCache", "summarizeWallet"]),
   "web-routes": Object.freeze(["ROUTE_PATHS", "WEB_ROUTE_PREFIX", "createWebRoutes", "registerWebRoutes", "resetSummaryInflight"]),
   "web-routes-actions": Object.freeze(["ACTION_PATHS", "detectMachineAccount", "maskAccount", "policyPath", "readBody", "readPolicy", "runAction"]),
-  "web-routes-cloud": Object.freeze(["CLOUD_CHECK_SPACING_MS", "cloudAccountsPayload", "cloudAuthorizePayload", "cloudCheckPayload", "cloudPoolPayload", "cloudQrPollPayload", "cloudQrStartPayload", "resetCloudCheckInflight", "runCloudAction"]),
+  "web-routes-cloud": Object.freeze(["CLOUD_CHECK_SPACING_MS", "cloudAccountsPayload", "cloudWalletOnce", "resetCloudWalletInflight", "cloudAuthorizePayload", "cloudCheckPayload", "cloudPoolPayload", "cloudQrPollPayload", "cloudQrStartPayload", "resetCloudCheckInflight", "runCloudAction"]),
   "web-routes-console": Object.freeze(["ABSENT_CAPABILITIES", "SNAPSHOT_STALE_MS", "WALLET_STALE_MS", "buildChecks", "canWrite", "capabilitiesPayload", "diagnosticsPayload", "modelsPayload", "newestSnapshotAt", "poolPayload", "summarizeChecks"]),
   "web-routes-summary": Object.freeze(["handleSummary", "resetSummaryInflight"]),
   "web-routes-util": Object.freeze(["DAYS_MAX", "DAYS_MIN", "TRANSPORT_CODES", "cacheStamp", "errorObject", "failure", "isLoopback", "parseDays", "safeMessage", "sanitizeParam", "sendJson", "warning"]),
