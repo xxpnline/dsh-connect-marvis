@@ -30,7 +30,7 @@
  * why the QR flow keeps the callback host unreachable and comes here instead.
  */
 import { randomBytes } from 'node:crypto'
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import { defaultCookieDb, readCredentials, type CloudCredentials } from './cloud-credentials.js'
@@ -743,13 +743,41 @@ export function loginTypeId(loginType: string): string {
   return LOGIN_TYPE_ID[loginType] ?? '1'
 }
 
-/** Best-effort cleanup for a staging file left behind by a crashed write. */
+/**
+ * Sweep staging files left behind by writers that are no longer running.
+ *
+ * A staging file is a byte-for-byte copy of the vault, tokens included, so one that survives a
+ * crash is a credential leak sitting in the user's state directory. It is only ever debris,
+ * though, when its writer is gone: a file owned by this process may belong to a write that is
+ * happening right now (the renewal loop persists one account while the console renames another),
+ * and deleting it would fail that write for no reason.
+ *
+ * Only the `.tmp-` shape is considered. Everything else in the directory — other state files, a
+ * user's own backup — is left exactly where it is.
+ *
+ * Runs best-effort: a state directory we cannot enumerate must not fail the caller. It is called
+ * at plugin start, where a crashed predecessor's leftovers are the common case.
+ */
 export function discardStaging(options: CloudAccountsOptions = {}): void {
   const file = cloudAccountsPath(options)
-  const staging = `${file}.tmp-${process.pid}`
+  const dir = dirname(file)
+  const prefix = `${file.slice(dir.length + 1)}.tmp-`
+  let names: string[] = []
   try {
-    if (existsSync(staging)) rmSync(staging, { force: true })
+    names = readdirSync(dir)
   } catch {
-    /* nothing to do */
+    return
+  }
+  const ownPrefix = `${prefix}${process.pid}-`
+  for (const name of names) {
+    if (!name.startsWith(prefix)) continue
+    // Our own live staging file is not debris. Matched on the pid segment only, because the
+    // random suffix differs per write and says nothing about ownership.
+    if (name.startsWith(ownPrefix)) continue
+    try {
+      rmSync(join(dir, name), { force: true })
+    } catch {
+      /* a handle still open on Windows: the next start sweeps it */
+    }
   }
 }

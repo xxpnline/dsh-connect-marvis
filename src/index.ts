@@ -28,7 +28,7 @@ import { resolveLocale } from './i18n.js'
 import { maskToken } from './tokens.js'
 import { registerWebRoutes } from './web-routes.js'
 import { CloudAdapter, CLOUD_PROVIDER_ID } from './cloud-adapter.js'
-import { activeAccount, credentialsFromAccount, tailOf } from './cloud-accounts.js'
+import { activeAccount, credentialsFromAccount, discardStaging, tailOf } from './cloud-accounts.js'
 import { readCredentials } from './cloud-credentials.js'
 import { cloudEnabled, cloudOnly, CLOUD_SETTINGS_NAMESPACE } from './cloud-config.js'
 import { settingsNamespaceOf } from './settings-ns.js'
@@ -127,6 +127,15 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
   // "Settings → Models" -- see `settings-ns.ts`.
   const settingsNs = settingsNamespaceOf(ctx)
   const home = dshHome()
+  // v1.24.24: a writer that died between staging and rename leaves a full copy of the vault —
+  // tokens included — beside the real file. Only the next process can clean up after it, so the
+  // sweep runs here, once, and never throws: an unreadable state directory is reported by the
+  // console, it is not a reason to fail the plugin load.
+  try {
+    discardStaging({ home })
+  } catch (err) {
+    ctx.logger?.debug?.('marvis staging sweep skipped', err instanceof Error ? err.message : String(err))
+  }
   const locale = resolveLocale({ configLocale: config.locale, home })
   const adapter = new MarvisAdapter({ config: live as AdapterCtorOptions['config'], home, locale })
 
