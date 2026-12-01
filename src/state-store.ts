@@ -586,7 +586,16 @@ export function withStateLockSync<T>(
   }
 }
 
-/** Rename-aside reclaim: only one waiter can move that exact file, so none deletes a fresh lock. */
+/**
+ * Rename-aside reclaim: only one waiter can move that exact file, so none deletes a fresh lock.
+ *
+ * An old mtime is necessary but not sufficient — the same rule the async path learned in S01.
+ * The holder may be alive and simply slower than `staleMs` (an fsync on a busy Windows machine, a
+ * large usage file, a process paused by a debugger). This function is what the credential vault
+ * and the bench table lock through, so reclaiming a live holder here loses a token write or a
+ * cooldown. Reclaim only when the pid in the lock is provably gone (ESRCH); an unreadable or
+ * reused pid is not proof, and an absent pid predates the token field — also not proof.
+ */
 function reclaimSync(lockPath: string, staleMs: number): boolean {
   let stat: { mtimeMs: number }
   try {
@@ -596,6 +605,14 @@ function reclaimSync(lockPath: string, staleMs: number): boolean {
     return true
   }
   if (Date.now() - Number(stat.mtimeMs) <= staleMs) return false
+  let pid: number | undefined
+  try {
+    const parsed: unknown = JSON.parse(fsDefault.readFileSync(lockPath, 'utf8'))
+    if (isRecord(parsed) && typeof parsed.pid === 'number') pid = parsed.pid
+  } catch {
+    // keep `pid` undefined: cannot prove the holder is gone
+  }
+  if (pid === undefined || pid === process.pid || holderIsGone(pid) !== true) return false
   const aside = `${lockPath}.stale-${randomBytes(4).toString('hex')}`
   try {
     fsDefault.renameSync(lockPath, aside)
