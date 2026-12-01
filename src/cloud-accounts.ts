@@ -33,7 +33,7 @@ import { randomBytes } from 'node:crypto'
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import { readCredentials, type CloudCredentials } from './cloud-credentials.js'
+import { defaultCookieDb, readCredentials, type CloudCredentials } from './cloud-credentials.js'
 import { decodeNickname } from './identity.js'
 import { CODES, MarvisError } from './errors.js'
 import { stateDir } from './state-store.js'
@@ -531,7 +531,12 @@ export function credentialsFromAccount(record: CloudAccountRecord, cookieDb = ''
  * that failure into a human sentence instead of a stack trace.
  */
 export function importLiveAccount(options: CloudAccountsOptions = {}): CloudAccountView {
-  const credentials = readCredentials()
+  // v1.24.21: read the jar the caller named. `readCredentials()` defaults to `defaultCookieDb()`,
+  // which consults `process.env` — so a caller passing `env` (the HTTP route does, tests do, a
+  // portable profile would) got the machine's real profile read anyway. Resolve the path from
+  // `options.env` when it is present and let the no-argument default stand otherwise, so the
+  // behaviour of every existing caller is unchanged.
+  const credentials = readCredentials(options.env ? defaultCookieDb(options.env) : undefined)
   const nowMs = (options.now ?? Date.now)()
   const record: CloudAccountRecord = {
     openid: credentials.openid,
