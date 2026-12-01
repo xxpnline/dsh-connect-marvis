@@ -199,6 +199,29 @@ test('C-CLD11 five verdicts are always emitted, in a stable order', () => {
   assert.deepEqual(ids, ['cloud.vault', 'cloud.usable', 'cloud.renewal', 'cloud.credits', 'cloud.active'])
 })
 
+test('C-CLD19 a finished risk window is reported as history, not as a fault', () => {
+  const item = verdict(facts({ riskWindow: { minutes: 335, open: false, startedAt: 1, endedAt: 2, count: 12 } }), 'cloud.riskHistory')
+  assert.equal(item.level, 'ok', 'a window that ended is not a fault')
+  assert.equal(item.label, '上次风控')
+  assert.match(item.detail, /5 小时 35 分/)
+  assert.match(item.detail, /12 次拒绝/)
+  assert.match(item.detail, /恢复正常/)
+})
+
+test('C-CLD20 an open risk window is a warning and says how long it has lasted', () => {
+  const item = verdict(facts({ riskPausedMs: 30_000, riskWindow: { minutes: 42, open: true, startedAt: 1, endedAt: 0, count: 3 } }), 'cloud.riskHistory')
+  assert.equal(item.level, 'warn')
+  assert.equal(item.label, '风控中')
+  assert.match(item.detail, /42 分钟/)
+  assert.match(item.detail, /3 次拒绝/)
+  assert.match(item.detail, /不要连续重试/)
+  // The short-window branch has to render minutes, not a zero-hour prefix.
+  const short = verdict(facts({ riskWindow: { minutes: 9, open: false, startedAt: 1, endedAt: 2, count: 1 } }), 'cloud.riskHistory')
+  assert.match(short.detail, /9 分钟/)
+  // No window at all: no line. `null` is 'not probed', and a healthy machine has nothing to say.
+  assert.equal(cloudVerdicts(facts()).some((v) => v.id === 'cloud.riskHistory'), false)
+})
+
 test('C-CLD12 every verdict is bilingual and says something in both languages', () => {
   for (const item of cloudVerdicts(facts())) {
     assert.equal(typeof item.label, 'string')

@@ -37,6 +37,8 @@ import { appendActivity } from './activity.js'
 import { benchCloudAccount, cloudBenchMsFor, cloudSwitchableOn, pickCloudAccount } from './cloud-pool.js'
 import { startRenewalLoop } from './cloud-renewer.js'
 import { readPolicy } from './pool.js'
+import { CloudPacer } from './cloud-pace.js'
+import { noteRiskInLog, noteRiskRecovered } from './risk-log.js'
 import { attachmentStoreOf, createImageResolver } from './cloud-images.js'
 import { setConfiguredStateDir } from './state-store.js'
 
@@ -153,6 +155,12 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
     // The NORMALISED config carries the frozen budget defaults (the raw input may not), so the
     // cloud path honours the same local daily gate and writes the same usage ledger. v0.7.1:
     // it used to bypass both.
+    // v1.24: one pacer per process. The cloud endpoint's risk control counts the machine, so
+    // two concurrent turns must queue on the same gate instead of each holding a copy.
+    const cloudPacer = cloud
+      ? new CloudPacer({ home, env: process.env, config: live as unknown as Record<string, unknown> })
+      : null
+
     const cloudAdapter = cloud
       ? new CloudAdapter({
           locale,
@@ -198,6 +206,21 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
               /* the vault may have become read-only; the call can still use `next` */
             }
             return credentialsFromAccount(next)
+          },
+          // v1.24: the gate. Waits for a machine-wide slot before the first byte goes out.
+          ...(cloudPacer ? { pace: (signal?: AbortSignal) => cloudPacer.acquire(signal) } : {}),
+          // v1.24: the durable half of the risk history. `cloud-guard` stays in memory on
+          // purpose; this records *when* it happened so the console can show the window after
+          // it is over. Fire-and-forget: history must never delay a turn.
+          onRiskBlock: () => {
+            noteRiskInLog({ home, env: process.env }).catch(() => {
+              /* history is a convenience, not a gate */
+            })
+          },
+          onRiskClear: () => {
+            noteRiskRecovered({ home, env: process.env }).catch(() => {
+              /* nothing to close, or the state dir is read-only */
+            })
           },
           onSwitch: (from, to, error) => {
             appendActivity(

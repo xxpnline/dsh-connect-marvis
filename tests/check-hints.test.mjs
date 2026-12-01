@@ -43,7 +43,20 @@ test('H03 every check the server emits has a hint, and every hint has a check', 
     // this fixture means by "nothing configured"; null would mean the read threw.
     // v1.21: a live risk cooldown is a verdict of its own, so the fixture has to show one —
     // otherwise the `cloud.risk` hint row would look like dead advice left by a removed check.
-    cloud: { accounts: 0, usable: 0, active: null, renewing: 0, stranded: 0, expired: 0, nearestDays: null, addon: { found: true, version: '1.0.0' }, riskPausedMs: 30_000 },
+    cloud: {
+      accounts: 0,
+      usable: 0,
+      active: null,
+      renewing: 0,
+      stranded: 0,
+      expired: 0,
+      nearestDays: null,
+      addon: { found: true, version: '1.0.0' },
+      riskPausedMs: 30_000,
+      // v1.24: a finished window is its own verdict, so the fixture carries one; otherwise
+      // the `cloud.riskHistory` hint row would look like dead advice.
+      riskWindow: { minutes: 335, open: false, startedAt: 1, endedAt: 2, count: 12 },
+    },
   }
   const report = {
     gateway: { host: '127.0.0.1', port: 10123, reachable: false, agentReady: false, authSource: '', maskedToken: '' },

@@ -42,6 +42,7 @@ import { describeCandidates, policyPath, readPolicy } from './pool.js'
 import { canWrite, newestSnapshotAt } from './fs-probe.js'
 import { findBeaconAddon } from './cloud-credentials.js'
 import { riskRemainingMs } from './cloud-guard.js'
+import { readRiskLog, riskWindowView } from './risk-log.js'
 import type { MarvisConfig } from './config.js'
 
 /** Compile-time view of the shared request context; runtime logic is untouched. */
@@ -411,6 +412,13 @@ export async function diagnosticsPayload(o: ConsoleContext) {
     cloud.riskPausedMs = riskRemainingMs()
   } catch {
     /* a guard that cannot answer must not fail the whole diagnostics page */
+  }
+  // v1.24: the durable window. Advisory — a state file that cannot be read leaves the line
+  // out entirely rather than claiming the machine was never blocked.
+  try {
+    cloud.riskWindow = riskWindowView(readRiskLog({ home: o.home, env: o.env }), now)
+  } catch {
+    cloud.riskWindow = null
   }
   const addon = findBeaconAddon(undefined, o.env)
       cloud.addon = { found: addon !== null, version: addon?.version ?? null }

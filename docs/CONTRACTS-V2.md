@@ -897,3 +897,24 @@ ctx.slots.register({
 - 基线：`H:/DeepSeek Harness/.study/marvis-v051`，`HEAD e69ec9d`，v0.5.1。
 
 CONTRACTS_OK 54330
+
+### C-P13 云端节流：先排队，再发请求（v1.24）
+
+| 项 | 值 |
+| --- | --- |
+| 位置 | `src/cloud-pace.ts`，由 `src/index.ts` 注入 `CloudAdapter` 的 `pace` 选项 |
+| 顺序 | 内存冷却门 → 预算 → 凭据 → **节流** → 换号循环 → HTTP |
+| 默认 | 2000ms 间隔 / 600ms 抖动 / 每分钟 12 次 / 开启 |
+| 可取消 | 等待期间 abort → `CODES.ABORTED`，代价为零字节 |
+| 状态 | `cloud-pace.json`，跨重启保存 `nextAllowedAt`；损坏时隔离为 `.corrupt-<ts>` 后重建 |
+| 不变量 | 预算拒绝的回合不消耗配额；同一进程内并发请求串行通过闸 |
+
+### C-P14 风控窗口：记录发生过什么，不决定能不能发（v1.24）
+
+| 项 | 值 |
+| --- | --- |
+| 位置 | `src/risk-log.ts`，由适配器的 `onRiskBlock` / `onRiskClear` 驱动 |
+| 状态 | `risk-log.json`：`{startedAt, lastAt, endedAt, count}` 单窗口 |
+| 写入 | 首次 4100404 开窗；窗口内重复只累加；首次成功后闭合 |
+| 读取 | 诊断页 `cloud.riskHistory`（闭合 = ok / 开着 = warn），7 天后不再展示 |
+| 不变量 | 健康回合不写盘（`noteRiskRecovered` 先读后判）；冷却本身仍然只在内存里 |
