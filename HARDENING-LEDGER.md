@@ -707,3 +707,22 @@ single-flight），按作用域分键；`src/web-routes.ts` 的钱包分支改�
 只影响冷却记账，不影响租约判断；另外 `savedAt` 是**毫秒**、`expiresAt` 是**秒**，混用会让租约看起来
 长达几十年，从而把后面每一条续期断言都变成空转。夹具改为锚在真实时钟上、两个单位分开写。
 全量 **1931 tests / 1930 pass / 0 fail / 1 skip / 107 文件**；地板 1930、107。
+
+## R29 — 后台续期循环会和自己撞车
+
+**缺陷**：`startRenewalLoop` 用 `setInterval` 直接调 `renewDueAccounts`，没有任何重入保护。
+一次 sweep 是「最多八个账号 × 3 秒间隔 + 每个一次网络往返」，足够长：端点卡顿、或机器睡眠后
+恢复带着一整批到期 tick 醒来时，下一拍就在上一趟还没走完金库时开始，两趟会去续期同一批账号。
+**用户没有触发这件事**，但登录端点看到的密度翻倍——正是风控在意的那一维。
+
+**修法**：新增 `createSweepRunner(sweep)` 单飞包装（`running` 标志在任何用户代码执行之前就置位，
+`Promise.resolve().then(sweep)` 调度、`finally` 解锁；抛错也解锁）。`startRenewalLoop` 改用它。
+丢一拍是这里正确的失败模式：下一次只隔五分钟，而它本来要加入的那趟正在做同样的事。
+
+**测试**：`tests/cloud-renewer-overlap.test.mjs` R29a–R29d（密集三拍只跑一次、落地后下一拍照跑、
+抛错不卡死、stop 幂等且首拍前停住）。
+**测试踩坑**：R29a 最初在 `run()` 之后立刻断言 `calls === 1`，但 body 是**调度**执行不是同步调用——
+这恰恰是「先置位再跑用户代码」这条要求的可见证据，断言改到 `setTimeout(0)` 之后。
+另一处：测试文件写成了 `.mjs` 却带着 `new Promise<void>(...)` 的 TypeScript 泛型，Node 直接
+`SyntaxError: Unexpected token '>'`——`.mjs` 里没有类型。
+全量 **1935 tests / 1934 pass / 0 fail / 1 skip / 108 文件**；地板 1934、108。

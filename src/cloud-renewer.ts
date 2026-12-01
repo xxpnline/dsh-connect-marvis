@@ -185,6 +185,45 @@ export async function renewDueAccounts(options: RenewerOptions = {}): Promise<Re
   return sweep
 }
 
+/** A sweep body wrapped so that overlapping calls are dropped rather than queued. */
+export interface SweepRunner {
+  /** True when this call actually started a sweep; false when one was already in flight. */
+  (): boolean
+  /** True while a sweep is running. Exposed for the loop and for tests. */
+  busy: () => boolean
+}
+
+/**
+ * Single-flight wrapper around one renewal sweep.
+ *
+ * v1.24.18: the interval below had no re-entrancy guard. A sweep is up to eight accounts with a
+ * 3 s gap plus a network round trip each — long enough that a stalled endpoint, or a machine that
+ * slept and resumed with a backlog, starts the next tick while the previous sweep is still
+ * walking the same vault. Both then refresh the same accounts, doubling traffic on the login
+ * endpoint for a user action nobody triggered.
+ *
+ * A dropped tick is the right failure mode here: the next one is only five minutes away, and the
+ * sweep it would have joined is already doing the same work.
+ */
+export function createSweepRunner(sweep: () => Promise<unknown>): SweepRunner {
+  let running = false
+  const run = ((): boolean => {
+    if (running) return false
+    running = true
+    void Promise.resolve()
+      .then(sweep)
+      .catch(() => {
+        /* renewDueAccounts contains its own failures */
+      })
+      .finally(() => {
+        running = false
+      })
+    return true
+  }) as SweepRunner
+  run.busy = () => running
+  return run
+}
+
 /**
  * Start the loop. Returns a stop function; calling it twice is a no-op.
  *
@@ -196,11 +235,10 @@ export function startRenewalLoop(options: RenewerOptions = {}): () => void {
   let stopped = false
   let timer: ReturnType<typeof setTimeout> | null = null
 
+  const sweep = createSweepRunner(() => renewDueAccounts(options))
   const run = () => {
     if (stopped) return
-    void renewDueAccounts(options).catch(() => {
-      /* renewDueAccounts already contains its own failures */
-    })
+    sweep()
   }
 
   timer = setTimeout(() => {

@@ -46,7 +46,7 @@ export const APPROVED_EXPORT_SURFACE = Object.freeze({
   "cloud-rotate": Object.freeze(["planRotation"]),
   "cloud-pool": Object.freeze(["CLOUD_POOL_FILE", "assertCloudPoolReadable", "benchCloudAccount", "benchOf", "clearCloudBench", "cloudBenchMsFor", "cloudPoolPath", "cloudSwitchableOn", "pickCloudAccount", "readCloudPool", "writeCloudPool"]),
   "cloud-refresh": Object.freeze(["CHECK_LOGIN_PATH", "REFRESH_ACCESS_KEY", "REFRESH_BUSINESS_ID", "REFRESH_PATH", "REFRESH_TIMEOUT_MS", "checkLogin", "parseRefreshResponse", "refreshAccessKey", "refreshBody", "refreshHeaders", "refreshNonce", "refreshSignature", "refreshToken", "renewedExpiry", "shouldRefresh"]),
-  "cloud-renewer": Object.freeze(["RENEW_FIRST_DELAY_MS", "RENEW_SPACING_MS", "RENEW_TICK_MS", "forgetRenewalCooldown", "renewDueAccounts", "renewalCooldownMs", "startRenewalLoop"]),
+  "cloud-renewer": Object.freeze(["RENEW_FIRST_DELAY_MS", "RENEW_SPACING_MS", "RENEW_TICK_MS", "createSweepRunner", "forgetRenewalCooldown", "renewDueAccounts", "renewalCooldownMs", "startRenewalLoop"]),
   "cloud-wallet": Object.freeze(["CLOUD_WALLET_BASE", "CLOUD_WALLET_BUSINESS_ID", "CLOUD_WALLET_PATH", "WALLET_CONCURRENCY", "WALLET_TIMEOUT_MS", "WALLET_TTL_MS", "cloudWalletReport", "fetchAccountWallet", "mapWithLimit", "parseWalletResponse", "resetWalletCache", "walletBody", "walletHeaders", "walletSignature"]),
   "config": Object.freeze(["Config", "DEFAULTS", "VOLATILE_FIELDS", "envDefaults", "normalizeConfig"]),
   "daily": Object.freeze(["CHECKIN_EVIDENCE", "CHECKIN_REASON", "buildDailySnapshot", "dailyDir", "writeDailySnapshot"]),
