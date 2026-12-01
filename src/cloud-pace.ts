@@ -280,6 +280,18 @@ export class CloudPacer {
   readonly random: () => number
   #queue: Promise<void> = Promise.resolve()
   /**
+   * Slots handed out but not yet settled.
+   *
+   * An id is not bookkeeping for its own sake: minting a request takes time (the beacon addon
+   * signs it, the client reads a live cookie jar), and until v1.24.2 the gap between requests
+   * was measured from the moment a slot was *reserved*, not from the moment bytes actually left.
+   * On a slow turn that let two requests reach the endpoint closer together than the interval the
+   * gate believed it was enforcing. Settling at send time is what makes our clock agree with the
+   * endpoint's.
+   */
+  #slots = new Set<number>()
+  #nextSlotId = 1
+  /**
    * In-memory mirror used only when the state file cannot be used.
    *
    * Pacing is an optimisation layered on top of a request that would otherwise succeed, so its
@@ -320,12 +332,16 @@ export class CloudPacer {
   }
 
   async #waitTurn(signal?: AbortSignal): Promise<number> {
-    const startedAt = this.clock()
     for (;;) {
       if (signal?.aborted) throw new PaceAborted()
       const now = this.clock()
       const result = await this.#admit(now)
-      if (result.ok) return this.clock() - startedAt
+      if (result.ok) {
+        const id = this.#nextSlotId
+        this.#nextSlotId += 1
+        this.#slots.add(id)
+        return id
+      }
       await this.#sleepAbortable(result.waitMs, signal)
     }
   }
@@ -351,6 +367,48 @@ export class CloudPacer {
       this.#degraded = true
       return this.#admitLocally(now)
     }
+  }
+
+  /**
+   * Report that a reserved slot has been used (or abandoned), and push the interval to now.
+   *
+   * `sent: false` means the request never went out — the reservation is simply dropped and the
+   * deadline it already published lapses on its own. `sent: true` re-arms the interval from the
+   * moment the bytes left, which is the whole reason this method exists.
+   *
+   * Never throws. It runs after the request has been minted but before it is sent; failing the
+   * turn because a timing nudge could not be persisted would trade a millisecond of precision for
+   * a lost answer. A `MarvisError` therefore degrades to the in-process mirror, and anything else
+   * is swallowed for the same reason.
+   */
+  async settle(id: number, sent = true): Promise<boolean> {
+    if (!this.#slots.has(id)) return false
+    this.#slots.delete(id)
+    if (!sent) return true
+    try {
+      if (this.#degraded) {
+        this.#armLocal(this.clock())
+        return true
+      }
+      await this.store.update((current) => {
+        const now = this.clock()
+        const jitter = Math.trunc(Math.max(0, Math.min(1, this.random())) * this.config.paceJitterMs)
+        const nextAllowedAt = Math.max(current.nextAllowedAt, now + this.config.paceMinIntervalMs + jitter)
+        return { state: { ...current, lastSentAt: now, nextAllowedAt }, result: null }
+      })
+    } catch (err) {
+      if (err instanceof MarvisError) {
+        this.#degraded = true
+        this.#armLocal(this.clock())
+      }
+    }
+    return true
+  }
+
+  /** Re-arm the in-process mirror; used by both the degraded path and a failed settle. */
+  #armLocal(now: number): void {
+    this.#localAt = now
+    this.#localNextAllowedAt = Math.max(this.#localNextAllowedAt, now + this.config.paceMinIntervalMs)
   }
 
   /** The degraded path: identical arithmetic, private state, never touches the disk. */

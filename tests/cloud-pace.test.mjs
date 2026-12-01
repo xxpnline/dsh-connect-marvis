@@ -165,9 +165,11 @@ test('P110: two concurrent acquirers are spaced, not fired together', async () =
   }
 
   const order = []
+  // v1.24.2: acquire() hands back a slot id, and settle() is what re-arms the interval. Claiming
+  // a slot and then settling it is the full lifecycle of one request.
   await Promise.all([
-    pacer.acquire().then(() => order.push('a')),
-    pacer.acquire().then(() => order.push('b')),
+    pacer.acquire().then(async (id) => { await pacer.settle(id); order.push('a') }),
+    pacer.acquire().then(async (id) => { await pacer.settle(id); order.push('b') }),
   ])
   assert.deepEqual(order, ['a', 'b'])
   // The second acquisition had to wait out the interval.
@@ -185,14 +187,14 @@ test('P111: an aborted wait rejects with PaceAborted and does not poison the que
     return produced
   }
 
-  await pacer.acquire()
+  await pacer.settle(await pacer.acquire())
   const controller = new AbortController()
   controller.abort()
   await assert.rejects(() => pacer.acquire(controller.signal), (err) => err instanceof PaceAborted)
   // Aborting did not consume a slot: exactly one admission was ever committed.
   assert.equal(state.minuteCount, 1)
   // The next caller still gets through, after waiting out the window.
-  await pacer.acquire()
+  await pacer.settle(await pacer.acquire())
   assert.equal(state.minuteCount, 2)
 })
 

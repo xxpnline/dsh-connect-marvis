@@ -39,9 +39,9 @@ test('R2c: an unacquirable state lock degrades to in-memory pacing instead of fa
     holdLock(store.path)
     const pacer = new CloudPacer({ home: box.home, env: box.env, store })
     const started = Date.now()
-    const waited = await pacer.acquire()
+    const slot = await pacer.acquire()
     const elapsed = Date.now() - started
-    assert.equal(typeof waited, 'number')
+    assert.equal(typeof slot, 'number', 'the slot id is a number')
     assert.ok(elapsed < 6_000, `acquire must not sit out the 5 s lock timeout, took ${elapsed}ms`)
   } finally {
     box.dispose()
@@ -56,8 +56,8 @@ test('R2d: the in-memory fallback still spaces two callers apart', async () => {
     const pacer = new CloudPacer({ home: box.home, env: box.env, store, config: { paceMinIntervalMs: 300, paceJitterMs: 0 } })
     const stamps = []
     await Promise.all([
-      pacer.acquire().then(() => stamps.push(Date.now())),
-      pacer.acquire().then(() => stamps.push(Date.now())),
+      pacer.acquire().then(async (id) => { await pacer.settle(id); stamps.push(Date.now()) }),
+      pacer.acquire().then(async (id) => { await pacer.settle(id); stamps.push(Date.now()) }),
     ])
     const gap = Math.abs(stamps[1] - stamps[0])
     assert.ok(gap >= 250, `fallback gap ${gap}ms`)
