@@ -43,6 +43,7 @@ export const APPROVED_EXPORT_SURFACE = Object.freeze({
   "cloud-images": Object.freeze(["DEFAULT_MAX_REQUEST_BYTES", "DEFAULT_MAX_REQUEST_PIXELS", "attachmentStoreOf", "createImageResolver", "encodeImageBytes", "imageTargetFor", "requestImageDimensions"]),
   "cloud-models": Object.freeze(["CLOUD_DEFAULT_MODEL_ID", "CLOUD_MODELS", "CLOUD_MODEL_MAX_TOKENS", "REJECTED_UPSTREAM_IDS", "findCloudModel", "resolveCloudModel"]),
   "cloud-pace": Object.freeze(["CLOUD_JITTER_MS", "CLOUD_MAX_PER_MINUTE", "CLOUD_MIN_INTERVAL_MS", "CLOUD_PACE_DEFAULTS", "CLOUD_PACE_LOCK_TIMEOUT_MS", "CloudPacer", "PaceAborted", "createCloudPaceStore", "emptyPaceState", "normalizePaceConfig", "normalizePaceState", "paceCommit", "paceDecision", "pacePath", "readPaceState"]),
+  "cloud-rotate": Object.freeze(["planRotation"]),
   "cloud-pool": Object.freeze(["CLOUD_POOL_FILE", "assertCloudPoolReadable", "benchCloudAccount", "benchOf", "clearCloudBench", "cloudBenchMsFor", "cloudPoolPath", "cloudSwitchableOn", "pickCloudAccount", "readCloudPool", "writeCloudPool"]),
   "cloud-refresh": Object.freeze(["CHECK_LOGIN_PATH", "REFRESH_ACCESS_KEY", "REFRESH_BUSINESS_ID", "REFRESH_PATH", "REFRESH_TIMEOUT_MS", "checkLogin", "parseRefreshResponse", "refreshAccessKey", "refreshBody", "refreshHeaders", "refreshNonce", "refreshSignature", "refreshToken", "renewedExpiry", "shouldRefresh"]),
   "cloud-renewer": Object.freeze(["RENEW_FIRST_DELAY_MS", "RENEW_SPACING_MS", "RENEW_TICK_MS", "forgetRenewalCooldown", "renewDueAccounts", "renewalCooldownMs", "startRenewalLoop"]),

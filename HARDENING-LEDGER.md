@@ -486,3 +486,42 @@ R16d 失败是因为它被当成候选返回。改成「active 是健康的，�
 全量 **1890 tests / 1889 pass / 0 fail / 1 skip / 98 文件**；地板 1884 → **1889**、97 → **98**。
 
 **提交**：`v1.24.8 hardening R16：换号换到一个明知答不了的账号，等于白送一个请求`
+
+## R20 — 换号不该改变「下一轮从哪个账号开始」
+
+**问题**：`rotate()` 在冷却掉被拒账号之后调 `selectAccount(next.openid)`，把
+`cloud-accounts.json` 的 `active` 改写成「这一发碰巧排在后面的那个账号」。两处后果都是静默的：
+
+1. 换号只是为了让**这一轮**跑完。写成默认值等于用一次 429 覆盖掉用户亲手选的账号。
+2. 冷却的本意是让被拒的账号休息，可选择落到了替补身上，于是下一轮从替补开始、再下一轮谁都不
+   知道自己在哪个账号上——而「按机器算密度」的风控最不想要的就是账号在会话中途漂移。
+
+**修法**：把决策从 `index.ts` 的内联闭包里抽成 `src/cloud-rotate.ts` 的纯函数
+`planRotation({ credentials, code, tried, options, enabled })`，返回
+`{ ok, next, reason: 'disabled' | 'not-switchable' | 'exhausted' | 'picked', benched }`：
+
+- 仍然**写冷却**（`benchCloudAccount`，这是账号得以休息的机制）；
+- 仍然**返回本轮的替补凭据**（适配器通过 `CallContext.override` 只在本次调用内使用）；
+- **不再调 `selectAccount`**。`index.ts` 的闭包因此从 17 行缩到 3 行，`selectAccount` 与
+  `pickCloudAccount` / `benchCloudAccount` / `cloudBenchMsFor` 三处导入一并移除。
+
+`enabled: live.autoSwitch !== false` 作为**硬上限**单独传入，因为 config 的 `autoSwitch` 与面板
+里的 `pool-policy.autoSwitch` 是两个不同的问题：前者是「插件允许你换号吗」，后者是「用户此刻要
+不要换」。两者都关时 `reason === 'disabled'`；只有后者关、或这个错误码不可换时
+`reason === 'not-switchable'`。面板要能说清是哪一种，所以状态不能合并成一个 `null`。
+
+**测试踩坑**（两处，都是我自己写错）：
+- 测试里用了 `MARVIS_QUOTA`，而 `CODES.QUOTA` 的实际值是 **`'QUOTA'`** —— 于是 `cloudSwitchableOn`
+  一律返回 false，四条用例全红在「不可换号」上。错误码是字符串常量，写错不会编译报错。
+- R20c 断言 `reason === 'disabled'`，实现却先判 `cloudSwitchableOn` 再判 `autoSwitch`，返回
+  `'not-switchable'`。这不是测试错：**面板想让用户区分「我关了总开关」和「这类错误不换号」**，
+  所以实现里把 `policy.autoSwitch === false` 提到前面单独判。
+
+**测试**：`tests/cloud-rotate-select.test.mjs` R20a–R20f 6/6。其中 R20f 是源码守卫——行为测试
+全绿也拦不住将来有人在闭包里重新加回 `selectAccount`，所以直接断言那段闭包文本里没有这个词。
+
+全量 **1896 tests / 1895 pass / 0 fail / 1 skip / 99 文件**；地板 1889 → **1895**、98 → **99**；
+新运行时模块 `src/cloud-rotate.ts`（MIGRATION-MAP 57 → 58、approved-modules、approved-exports 的
+`planRotation`），导出面 56 模块 → **57 模块**。
+
+**提交**：`v1.24.9 hardening R20：换号不该改变「下一轮从哪个账号开始」`

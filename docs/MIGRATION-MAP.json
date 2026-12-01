@@ -2,8 +2,8 @@
   "source": "lib/*.js @ v0.5.1 (e69ec9d)",
   "target": "src/*.ts (v0.6.0 / v2)",
   "note": "31 runtime JS modules. V0 ports 3 leaf pilots; client is deferred to V3. VERIFIED by lead 2026-11-23: 31 files, 0 cycles.",
-  "runtimeTotal": 57,
-  "approvedRuntimeTotal": 57,
+  "runtimeTotal": 58,
+  "approvedRuntimeTotal": 58,
   "entries": [
     {
       "from": "lib/errors.js",
@@ -219,6 +219,12 @@
       "to": "src/cloud-guard.ts",
       "status": "ported",
       "note": "v1.21: process-local circuit breaker for the endpoint's risk-control refusal (403/4100404)"
+    },
+    {
+      "from": "src/cloud-rotate.ts",
+      "to": "src/cloud-rotate.ts",
+      "status": "ported",
+      "note": "v1.24.9 rotation decision: bench the refused account, continue this call elsewhere, never rewrite the stored selection"
     },
     {
       "from": "src/cloud-config.ts",
