@@ -67,6 +67,7 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'cloud-adapter-concurrency.test.mjs', sha256: 'df2d59496e2e977d6f88b964034cb37784c223c293729ae89d7705e915224b2e' },
   { name: 'cloud-adapter.test.mjs', sha256: '82203318d3eeb73136dfd768b811954204022fe98c4cf6fcd6ed1ce56052b344' },
   { name: 'cloud-beacon.test.mjs', sha256: '96054d89cd696ef7daf8a2903fd92acdf4c546a9e0ecc0f8e74c329d193ab58b' },
+  { name: 'cloud-check-inflight.test.mjs', sha256: '436dd8cb399faf4fbf37cece59818ddf9816a97816f1b7ce793c590a00bf5ea2' },
   { name: 'cloud-check-spacing.test.mjs', sha256: 'dacf1fb9064976d17c659a9f6283f9e3934059ea731be62f7c2be06717258af9' },
   { name: 'cloud-checks.test.mjs', sha256: 'e8960f8db4501d370a9aa30b2fbf2300ca28ad049376121038601ca97057fd68' },
   { name: 'cloud-client.test.mjs', sha256: 'f966331148fa691e9aec8dc106a4748f5d4c5ee9ec72892e22b8d760c381201c' },
@@ -166,10 +167,10 @@ export const APPROVED_TEST_FILES = Object.freeze([
  * and a one-sided edit is red. Neither copy is privileged — the PAIR is the anchor, which is why
  * the failure message says "the two copies disagree" rather than "you edited the wrong file".
  */
-export const ANCHOR_MIN_PASS = 1904
+export const ANCHOR_MIN_PASS = 1908
 
 /** Second anchor for the minimum test-file count. See `ANCHOR_MIN_PASS`. */
-export const ANCHOR_MIN_TEST_FILES = 101
+export const ANCHOR_MIN_TEST_FILES = 102
 
 const BEGIN = '// --- BEGIN GENERATED ROWS'
 const END = '// --- END GENERATED ROWS'

@@ -276,7 +276,45 @@ export interface CloudHealthReport {
  */
 export const CLOUD_CHECK_SPACING_MS = 1500
 
+/**
+ * In-flight sweeps, keyed by scope (v1.24.12).
+ *
+ * R14 spaced the probes inside one sweep; nothing stopped two sweeps from running at once. The
+ * button is not disabled while its request is open, and the route accepts any number of POSTs,
+ * so an impatient second click interleaved a second eight-account pass. Each pass spaces its own
+ * counter, so the endpoint saw roughly double the density the gate was tuned for — on the same
+ * host whose request density is what the risk layer counts.
+ *
+ * Same shape as the wallet single-flight in `web-routes-summary.ts`: concurrent calls with the
+ * same key await one promise, and the entry is dropped as soon as it settles. A finished sweep is
+ * never reused, because the button's question is "is it alive right now".
+ */
+const checkInflight = new Map<string, Promise<{ ok: true; checked: CloudHealthReport[] }>>()
+
+/** Test-only handle so one suite's leftovers cannot answer another's call. */
+export function resetCloudCheckInflight(): void {
+  checkInflight.clear()
+}
+
 export async function cloudCheckPayload(
+  context: CloudRouteContext = {},
+  openid?: string,
+): Promise<{ ok: true; checked: CloudHealthReport[] }> {
+  // The scope is part of the key: a single-account check asks a different question than the
+  // whole-vault sweep, and answering it with the sweep's result would report accounts the user
+  // did not ask about. An explicit openid also lets the same account be re-checked while a full
+  // sweep is still running.
+  const key = openid ? `one:${openid}` : 'all'
+  const pending = checkInflight.get(key)
+  if (pending !== undefined) return pending
+  const task = runCloudCheck(context, openid).finally(() => {
+    if (checkInflight.get(key) === task) checkInflight.delete(key)
+  })
+  checkInflight.set(key, task)
+  return task
+}
+
+async function runCloudCheck(
   context: CloudRouteContext = {},
   openid?: string,
 ): Promise<{ ok: true; checked: CloudHealthReport[] }> {
