@@ -1046,6 +1046,22 @@ export class CloudAdapter {
       const tried: string[] = [credentials.openid]
       for (;;) {
         try {
+          // v1.24.4: one slot per REQUEST, not per turn.
+          //
+          // The claim above belongs to the opening attempt only. A rotated retry is a second
+          // request arriving right behind the first — reusing the settled slot meant the gate
+          // never saw it, so a refusal that burned three accounts produced three back-to-back
+          // requests with a single interval between them: the exact burst the gate exists to
+          // prevent, on the path whose refusal is density-driven.
+          //
+          // The first iteration skips this because it already holds the slot claimed above.
+          if (switches > 0 && this.#pace) {
+            try {
+              paceSlot = await this.#pace(options.signal)
+            } catch (err) {
+              throw err instanceof PaceAborted ? new MarvisError(CODES.ABORTED) : err
+            }
+          }
           const { headers } = client.prepare(model.id)
           // v1.24.2: the slot is released here, not when it was reserved. Minting can take
           // seconds; measuring the gap from the reservation let the endpoint see two requests
