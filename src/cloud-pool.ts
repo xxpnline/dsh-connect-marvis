@@ -224,7 +224,8 @@ export function pickCloudAccount(
     if (exclude.has(account.openid)) return false
     const bench = pool.benched[account.openid]
     if (bench && bench.until > now) return false
-    return Boolean(account.accessToken)
+    if (!account.accessToken) return false
+    return canStillAnswer(account, now)
   })
   // Prefer a different login type when several are available: a rate limit is usually per
   // account, but a provider-wide outage (one login type's endpoint) is not.
@@ -232,6 +233,28 @@ export function pickCloudAccount(
   const activeType = state.accounts.find((account) => account.openid === active)?.loginType
   const preferred = candidates.find((account) => account.loginType !== activeType)
   return preferred ?? candidates[0] ?? null
+}
+
+/**
+ * Whether this record has any path to a working token (v1.24.8).
+ *
+ * An account is unusable when its lease has run out AND there is no refresh token to renew it
+ * with: the call would be a guaranteed 401, which the adapter turns into a second request, a
+ * 30-minute auth bench, and one more count on the machine whose density is what gets it blocked.
+ *
+ * Two deliberate non-rules:
+ *
+ *   - Expiry alone is not disqualifying. The lease is advisory, the upstream honours a token for
+ *     a while past it, and `ensureFreshCredentials` renews before the call — an expired account
+ *     WITH a refresh token is exactly the case rotation exists for.
+ *   - `expiresAt: 0` (lease never learned, as in the earliest captures) is uncertainty, not
+ *     death. Treating it as dead would silently truncate every old record out of the pool.
+ */
+function canStillAnswer(account: CloudAccountRecord, nowMs: number): boolean {
+  const expiresAt = Number(account.expiresAt)
+  if (!Number.isFinite(expiresAt) || expiresAt <= 0) return true
+  if (expiresAt * 1000 > nowMs) return true
+  return Boolean(account.refreshToken)
 }
 
 /** Whether an account is currently benched; null when it is free. */
