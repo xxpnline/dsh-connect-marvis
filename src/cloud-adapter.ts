@@ -333,6 +333,16 @@ export class CloudAdapter {
    * dead account must not silence renewal for the healthy ones.
    */
   readonly #refreshFailedAt = new Map<string, number>()
+  /**
+   * Renewals currently in flight, keyed by openid (v1.24.3).
+   *
+   * Two conversations on the same account both read the same lease and both decide it is due.
+   * Before this, both asked the refresh endpoint: two requests where one would do, on the path
+   * whose refusal is triggered by density, and two replies that can disagree — the later write
+   * then replacing a newer token with an older one. Sharing the promise makes the second caller
+   * observe the first call's answer, including a refusal.
+   */
+  readonly #refreshInFlight = new Map<string, Promise<{ ok: boolean; expiresInSeconds: number; accessToken: string; tokenChanged: boolean }>>()
   /** Clock for the refresh cooldown; injectable so a test does not have to wait 30 minutes. */
   readonly #now: () => number
   constructor(options: CloudAdapterOptions = {}) {
@@ -834,7 +844,16 @@ export class CloudAdapter {
     // density is what gets the machine blocked.
     if (refreshCoolingDown(this.#refreshFailedAt.get(credentials.openid), this.#now())) return credentials
     try {
-      const result = await this.#refresh(credentials)
+      // v1.24.3: one exchange per account at a time. The promise is removed in a `finally` so a
+      // throw cannot leave an account permanently marked "renewing".
+      const key = credentials.openid
+      let pending = this.#refreshInFlight.get(key)
+      if (!pending) {
+        pending = this.#refresh(credentials)
+        this.#refreshInFlight.set(key, pending)
+        void pending.catch(() => {}).then(() => this.#refreshInFlight.delete(key))
+      }
+      const result = await pending
       if (result.ok) {
         this.#refreshFailedAt.delete(credentials.openid)
         // v1.16: the refresh reply always claims 7200s, while a QQ login is granted 60 days.
