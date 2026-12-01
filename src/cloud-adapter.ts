@@ -1062,11 +1062,27 @@ export class CloudAdapter {
               throw err instanceof PaceAborted ? new MarvisError(CODES.ABORTED) : err
             }
           }
-          const { headers } = client.prepare(model.id)
+          // v1.24.11: a slot claimed for a request that never got minted must be handed back.
+          //
+          // `prepare` signs the request through the beacon addon, which throws when the addon is
+          // missing, the uskey comes back too short or the live cookie jar is locked. The slot was
+          // already reserved at that point; without this release it stays in `#slots` forever —
+          // one entry per failed mint in a long-running process, and, worse, `settle` is what
+          // re-arms the interval, so the gate keeps a deadline that no request owns.
+          let prepared: { headers: Record<string, string> }
+          try {
+            prepared = client.prepare(model.id)
+          } catch (err) {
+            if (paceSlot !== null && this.#paceSettle) this.#paceSettle(paceSlot, false)
+            paceSlot = null
+            throw err
+          }
+          const { headers } = prepared
           // v1.24.2: the slot is released here, not when it was reserved. Minting can take
           // seconds; measuring the gap from the reservation let the endpoint see two requests
           // bunched together while our own ledger showed a clean interval.
           if (paceSlot !== null && this.#paceSettle) this.#paceSettle(paceSlot, true)
+          paceSlot = null
           response = await client.post(
             {
               model: model.id,
