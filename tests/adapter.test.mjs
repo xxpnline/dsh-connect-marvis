@@ -153,7 +153,14 @@ test('U51 prepareCall exposes the exact model metadata DSH validates', async () 
   assert.equal(called.model.id, 'default')
   assert.deepEqual(called.model.context, { contextWindow: 49152 })
   assert.equal(typeof called.stream, 'function')
-  assert.equal(typeof adapter.providerRetryPolicy(), 'undefined')
+  // v1.20 audit F2: the gateway vocabulary (MARVIS_TRANSPORT/TIMEOUT/GATEWAY_ERROR) matched none
+  // of the host default list, so a dropped socket surfaced with zero retries. The shape must stay
+  // flat — DSH consumes this object verbatim (the v1.20.0 NaN incident came from nesting it).
+  const retry = adapter.providerRetryPolicy()
+  assert.equal(retry.mode, 'normal')
+  assert.ok(retry.retryableCodes.includes('MARVIS_TRANSPORT'))
+  assert.equal(typeof retry.initialDelayMs, 'number')
+  assert.equal('backoff' in retry, false)
   const models = await adapter.listModels('marvis')
   assert.deepEqual(models.map((m) => m.id), ['default'])
   assert.equal(models[0].provider, 'marvis')

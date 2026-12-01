@@ -5,7 +5,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, existsSync, statSync, readdirSync, chmodSync, openSync, closeSync, writeSync, unlinkSync, utimesSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { tmpdir, homedir } from 'node:os'
 import { join, basename } from 'node:path'
 import { CODES, MarvisError } from '../.v2-test/targets/errors.js'
 import { normalizeConfig } from '../.v2-test/targets/config.js'
@@ -16,7 +16,7 @@ function tmpDir(prefix = 'marvis-v2-') {
 const NOW = Date.parse('2026-11-24T04:00:00.000Z')
 const ISO_NOW = new Date(NOW).toISOString()
 
-import { STATE_DEFAULTS, readState, writeState, stateDir, updateState, withStateLock } from '../.v2-test/targets/state-store.js'
+import { STATE_DEFAULTS, readState, writeState, stateDir, setConfiguredStateDir, resetConfiguredStateDir, updateState, withStateLock } from '../.v2-test/targets/state-store.js'
 
 test('D100 stateDir honours MARVIS_STATE_DIR', () => {
   const dir = tmpDir()
@@ -31,6 +31,43 @@ test('D101 stateDir trims MARVIS_STATE_DIR and ignores whitespace-only values', 
 test('D102 stateDir defaults to <home>/marvis', () => {
   const home = tmpDir()
   assert.equal(stateDir({ home, env: {} }).replace(/\\/g, '/'), join(home, 'marvis').replace(/\\/g, '/'))
+})
+test('D102b a configured stateDir beats the default root the plugin passes', () => {
+  // v1.20.2 (audit-docs F1). The plugin always calls stateDir({ home: dshHome() }) and dshHome()
+  // is never empty, so "explicit home wins" silently parked the vault, the pool policy, the
+  // activity log and the model catalogue in the old directory while only usage/budget followed
+  // config.stateDir. The plugin's home *is* the fallback root, so equality is not a deliberate
+  // scope; any other root still means "read that other install" and keeps its say.
+  const configured = tmpDir()
+  const dshHome = typeof process.env.DSH_HOME === 'string' && process.env.DSH_HOME.trim()
+    ? process.env.DSH_HOME.trim()
+    : join(homedir(), '.dsh')
+  try {
+    setConfiguredStateDir(configured)
+    assert.equal(stateDir({ home: dshHome, env: {} }).replace(/\\/g, '/'), configured.replace(/\\/g, '/'))
+    // A caller that names some other install still wins over the configured default.
+    const other = tmpDir()
+    assert.equal(stateDir({ home: other, env: {} }).replace(/\\/g, '/'), join(other, 'marvis').replace(/\\/g, '/'))
+    // MARVIS_STATE_DIR still outranks everything.
+    const forced = tmpDir()
+    assert.equal(stateDir({ home: dshHome, env: { MARVIS_STATE_DIR: forced } }).replace(/\\/g, '/'), forced.replace(/\\/g, '/'))
+  } finally {
+    resetConfiguredStateDir()
+  }
+  // After the reset the caller's own root is back in charge.
+  assert.equal(stateDir({ home: dshHome, env: {} }).replace(/\\/g, '/'), join(dshHome, 'marvis').replace(/\\/g, '/'))
+})
+test('D102c a configured stateDir survives a home that equals the default root', () => {
+  // The plugin passes dshHome(), which is DSH_HOME or ~/.dsh — the same root stateDir() would
+  // fall back to. Equality must not be read as "the caller insisted", or the fix would only work
+  // when DSH_HOME is customised.
+  const configured = tmpDir()
+  try {
+    setConfiguredStateDir(configured)
+    assert.equal(stateDir({ env: {} }).replace(/\\/g, '/'), configured.replace(/\\/g, '/'))
+  } finally {
+    resetConfiguredStateDir()
+  }
 })
 test('D103 readState returns a deep clone of the fallback for a missing file', () => {
   const file = join(tmpDir(), 'missing.json')

@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import { CLOUD_PROVIDER_ID, CloudAdapter, cloudModelIds } from '../.v2-test/targets/cloud-adapter.js'
 import { CODES } from '../.v2-test/targets/errors.js'
 import { activeAccount, cloudAccountsPath, upsertAccount } from '../.v2-test/targets/cloud-accounts.js'
+import { noteRiskBlock, resetRiskGuard, riskRemainingMs, riskStrikes } from '../.v2-test/targets/cloud-guard.js'
 
 const credentials = {
   accessToken: 'mv_test_token_0000000000000001',
@@ -64,6 +65,11 @@ function adapterWith(responses, options = {}) {
 
 function chatResponse(payload, status = 200) {
   return new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } })
+}
+
+/** A rejected chat request with a JSON body, which is how the endpoint reports 4100404. */
+function chatFailure(status, body) {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 }
 
 /** Collect the whole generator into an array. */
@@ -791,4 +797,70 @@ test('C-ADP50 the retry policy is the resolved flat shape the host reads, never 
   }
   assert.deepEqual(JSON.parse(JSON.stringify(eventData)), eventData)
   assert.equal(JSON.stringify(eventData).includes('"delayMs":null'), false, 'no NaN may reach the session log')
+})
+
+// C-ADP51: v1.21 — a risk block must not behave like an auth failure anywhere in the adapter.
+// The endpoint answers 403/4100404 for requests it classifies as machine traffic while the same
+// token keeps answering 200 from the wallet and refresh endpoints, so the adapter has to:
+//   1. arm the local cooldown the moment it sees the code,
+//   2. never spend a rotation on it,
+//   3. refuse the next call without sending a request while the cooldown runs.
+test('C-ADP51 a risk block arms the local cooldown, never rotates, and refuses the next call', async () => {
+  resetRiskGuard()
+  try {
+    const rotated = []
+    const { adapter, calls } = adapterWith(
+      [chatFailure(403, { code: 4100404, msg: '客户端通用错误:请求被风控拦截' })],
+      {
+        rotate: (failed, error) => {
+          rotated.push({ openid: failed.openid, code: error.code })
+          return { ...credentials, openid: 'rotated-account', accessToken: 'mv_rotated' }
+        },
+      },
+    )
+    const first = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: 'q' }] }))
+    assert.equal(first.at(-1).reason.kind, 'error')
+    assert.equal(first.at(-1).reason.failure.code, CODES.RISK_BLOCKED, '4100404 must not be reported as MARVIS_AUTH')
+    assert.equal(calls.length, 1, 'the first attempt does reach the endpoint')
+    assert.deepEqual(rotated, [], 'a risk block must never spend a rotation')
+    assert.ok(riskRemainingMs() > 0, 'the block must arm the local cooldown')
+
+    // While the cooldown runs, a second call must not touch the network at all.
+    const before = calls.length
+    const second = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: 'q' }] }))
+    assert.equal(second.at(-1).reason.kind, 'error')
+    assert.equal(second.at(-1).reason.failure.code, CODES.RISK_BLOCKED)
+    assert.equal(calls.length, before, 'a call inside the cooldown must not send a request')
+    assert.equal(rotated.length, 0, 'still no rotation during the cooldown')
+  } finally {
+    resetRiskGuard()
+  }
+})
+
+test('C-ADP52 a response that arrives clears the cooldown and the strike count', async () => {
+  resetRiskGuard()
+  try {
+    // Arm and immediately clear to get a non-zero ladder without a network call.
+    noteRiskBlock()
+    noteRiskBlock()
+    assert.equal(riskStrikes(), 2)
+    resetRiskGuard()
+    const { adapter, calls } = adapterWith([
+      chatResponse({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 3, completion_tokens: 1 } }),
+    ])
+    const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: 'q' }] }))
+    assert.equal(chunks.at(-1).reason.kind, 'stop')
+    assert.equal(calls.length, 1)
+    assert.equal(riskRemainingMs(), 0)
+    assert.equal(riskStrikes(), 0, 'a call that got an answer resets the ladder')
+  } finally {
+    resetRiskGuard()
+  }
+})
+
+test('C-ADP53 the retry policy makes a risk block retryable but not a dead login', () => {
+  const { adapter } = adapterWith([])
+  const policy = adapter.providerRetryPolicy()
+  assert.ok(policy.retryableCodes.includes(CODES.RISK_BLOCKED), 'the host must be allowed to wait and retry a risk block')
+  assert.equal(policy.retryableCodes.includes('MARVIS_AUTH'), false, 'a dead login is not retried: the user has to act')
 })

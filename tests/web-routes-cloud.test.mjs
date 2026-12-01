@@ -217,6 +217,61 @@ test('K-WRC09 a 30-day lease with one day left is renewed and the new expiry is 
   }
 })
 
+test('K-WRC09b two probes in a row never shrink the lease the server granted', async () => {
+  const box = sandbox()
+  try {
+    const DAY = 86_400
+    const nowSeconds = 1_700_000_000
+    // A 60-day lease captured 31 days ago: 29 days left, so `shouldRefresh` is true
+    // (half of the 60-day lease is 30 days, and 29 < 30).
+    seedAged(box, nowSeconds + 29 * DAY, (nowSeconds - 31 * DAY) * 1000)
+    // The endpoint answers `expires_in: 7200` to every call regardless of what was granted.
+    const fetchImpl = fakeFetch([
+      [CHECK_URL, { code: 0, user_info: { access_token: 'mv_secret_token', expires_in: '7200' } }],
+      [REFRESH_URL, { code: 0, user_info: { access_token: 'mv_secret_token', expires_in: '7200' } }],
+    ])
+    const now = () => nowSeconds * 1000
+    await cloudCheckPayload({ ...box, now, fetchImpl }, 'openid-aaaa')
+    const first = cloudAccountsPayload({ ...box, now }).accounts[0]
+    // 7200 < the 29 days that were left, so `renewedExpiry` keeps the old expiry: the lease did
+    // not grow, therefore the capture stamp must stay put.
+    assert.equal(first.expiresAt, nowSeconds + 29 * DAY, 'a shorter grant never truncates the lease')
+    assert.equal(first.savedAt, (nowSeconds - 31 * DAY) * 1000, 'the lease start is untouched')
+
+    // Second probe, one hour later. If the first click had rewritten `savedAt` to "now" the
+    // derived lifetime would have collapsed to the time since that click and this assertion
+    // would see a lease of hours instead of days.
+    const later = nowSeconds + 3600
+    await cloudCheckPayload({ ...box, now: () => later * 1000, fetchImpl }, 'openid-aaaa')
+    const second = cloudAccountsPayload({ ...box, now: () => later * 1000 }).accounts[0]
+    assert.equal(second.savedAt, (nowSeconds - 31 * DAY) * 1000, 'two clicks still leave the lease start alone')
+    const leaseDays = (second.expiresAt - second.savedAt / 1000) / DAY
+    assert.equal(leaseDays, 60, 'the lease is still the 60 days that were granted, not 2 hours')
+  } finally {
+    box.dispose()
+  }
+})
+
+test('K-WRC09c a probe that does grant a longer lease still moves the capture stamp', async () => {
+  const box = sandbox()
+  try {
+    const DAY = 86_400
+    const nowSeconds = 1_700_000_000
+    seedAged(box, nowSeconds + DAY, (nowSeconds - 29 * DAY) * 1000)
+    const fetchImpl = fakeFetch([
+      [CHECK_URL, { code: 0, user_info: { access_token: 'mv_secret_token', expires_in: '7200' } }],
+      [REFRESH_URL, { code: 0, user_info: { access_token: 'mv_secret_token', expires_in: String(60 * DAY) } }],
+    ])
+    const now = () => nowSeconds * 1000
+    await cloudCheckPayload({ ...box, now, fetchImpl }, 'openid-aaaa')
+    const after = cloudAccountsPayload({ ...box, now }).accounts[0]
+    assert.equal(after.expiresAt, nowSeconds + 60 * DAY)
+    assert.equal(after.savedAt, nowSeconds * 1000, 'a real grant restarts the lease here')
+  } finally {
+    box.dispose()
+  }
+})
+
 test('K-WRC10 an unknown openid is refused instead of silently checking nothing', async () => {
   const box = sandbox()
   try {

@@ -9,7 +9,7 @@ import { PACKAGE_ID, SECTION_SLOT, ICON_SLOT, SECTION_ORDER, PILL_SLOT, LABEL_SL
 import { COPY, copy, copyKeys, copyValue, readLocaleService, setHostLocale } from './locale.js'
 import { formatText, formatBalance, formatPercent, formatDays, formatCompact, formatFull, connectionText, cloudUsable, errorIsStale, diagnosticsText, relativeTime, usageDays, shortDate } from './format.js'
 import { createPoller, MarvisClientError, describeError, fetchJson, postJson, readAll, readFailures } from './data.js'
-import { recordModelSelection, activeSelection, liveSelection, shouldShowPill, providerIdOf, subscribeSelection, labelText, modelCardHint, modelLabelTitle, resetSelection, isMarvisProvider } from './selection.js'
+import { recordModelSelection, activeSelection, liveSelection, shouldShowPill, providerIdOf, subscribeSelection, labelText, modelCardHint, modelLabelTitle, modelBadgeText, resetSelection, isMarvisProvider } from './selection.js'
 import { CSS, STYLE_ID, installStyles } from './styles.js'
 import { TabBar, Card, Row, Section, ActionResult, LoadError, PanelBoundary, Modal, EmptyState, PartialLoad } from './ui.js'
 import { UsageTrend, ProgressBar, Sparkline, trendTicks } from './charts.js'
@@ -162,4 +162,6 @@ export const __test = {
   // v1.19 seam: the vault cache behind the model-label tail. Normally written by useCloudVault;
   // the harness has no effects, so the tests fill it through the same function the live path uses.
   publishAccounts,
+  // v1.21 seam: the host badge our single-slot label replaces for every foreign provider.
+  modelBadgeText,
 }

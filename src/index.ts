@@ -80,14 +80,23 @@ interface PluginContext {
    * Added by the DSH Loader, not by Cordis, so it is absent on a bare test harness. Read only
    * by {@link settingsNamespaceOf} — the host publishes settings under the Loader entry id.
    */
-  fiber?: { entry?: { options?: { id?: string } } }
+  //  is Cordis's *raw* input for the next activation: it bypasses
+  // `Config['~standard'].validate`, which is the only thing the Loader runs before calling
+  // us. `validate` renormalises through the frozen field table, so anything outside that table
+  // (`cloudOnly`, `cloudEnabled`) is gone by the time `rawConfig` arrives (v1.21 audit F1).
+  fiber?: { entry?: { options?: { id?: string } }; config?: unknown }
 }
 
 export function apply(ctx: PluginContext, rawConfig: unknown): void {
   // Live config references (see `config.ts` `VOLATILE_FIELDS`) must be resolved before
   // `normalizeConfig` sees them: a reference is an object, so leaving it wrapped would make
   // every marked field fail its `typeof` check and silently fall back to the default.
-  const unwrapped = unwrapConfig(rawConfig)
+  // Read the switches from the input the user actually wrote. The Loader validates config
+  // through `Config['~standard'].validate` before activation, and that normaliser rebuilds the
+  // object from the frozen field table -- dropping `cloudOnly`/`cloudEnabled` entirely. Cordis
+  // keeps the untouched input on the fiber, which is the only place those two keys survive.
+  const rawInput = ((ctx?.fiber as { config?: unknown } | undefined)?.config ?? rawConfig)
+  const unwrapped = unwrapConfig(rawInput)
   // Explicit config wins; MARVIS_GATEWAY_* only supplies defaults when a field is absent.
   const merged = { ...envDefaults(process.env), ...unwrapped }
   const config = normalizeConfig(merged)
@@ -99,7 +108,7 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
   // The adapters read their config at call time, so hand them a view that re-reads the live
   // reference for each volatile field. Without this a settings write is only visible after a
   // plugin reload, which is exactly what the settings card promises it is not.
-  const live = liveConfig(config, rawConfig)
+  const live = liveConfig(config, rawInput)
   // `cloudEnabled` is deliberately NOT part of the frozen normalizeConfig field table, so the
   // normalised object never carries it — reading the switch from `config` would silently ignore
   // the documented `cloudEnabled: false` and only the env var would work. Read it from the
@@ -308,7 +317,12 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
   if (typeof ctx.inject === 'function') {
     try {
       ctx.inject(['webServer'], (webCtx) => {
-        webCtx.effect(() => registerWebRoutes(webCtx as RegisterWebCtx, { config, home, locale }))
+        // `merged`, not `config`: `context()` re-normalises what it is given and then stamps
+        // `cloudOnly`/`cloudEnabled` back on from the raw input. Passing the already-normalised
+        // object made that stamp a no-op (the two keys are not in the frozen field table), so a
+        // documented `cloudOnly: false` registered both adapters while the console still reported
+        // "cloud". Handing over the merged input keeps the web view and `apply()` on one source.
+        webCtx.effect(() => registerWebRoutes(webCtx as RegisterWebCtx, { config: merged, home, locale }))
       })
     } catch (err) {
       ctx.logger?.debug?.('marvis web routes unavailable', err instanceof Error ? err.message : String(err))

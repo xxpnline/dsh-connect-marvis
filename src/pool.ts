@@ -143,6 +143,11 @@ export function switchableOn(code: string, policy: PoolPolicy): boolean {
   if (code === CODES.AUTH) return policy.switchOnAuth === true
   if (code === CODES.QUOTA) return policy.switchOnQuota === true
   if (code === CODES.RATE_LIMITED || code === CODES.COOLDOWN) return policy.switchOnRateLimit === true
+  // v1.21: a risk block is provider-wide and is *caused* by the rotation pattern itself
+  // (several accounts from one machine in one second), so this never rotates regardless of the
+  // three switches. Retrying on another account makes the next block more certain, and each
+  // attempt costs a full round trip. The host's retry backoff handles the delay instead.
+  if (code === CODES.RISK_BLOCKED) return false
   return false
 }
 
@@ -150,6 +155,8 @@ export function switchableOn(code: string, policy: PoolPolicy): boolean {
 export function benchMsFor(code: string, policy: PoolPolicy): number {
   if (code === CODES.QUOTA) return policy.benchQuotaMs
   if (code === CODES.RATE_LIMITED || code === CODES.COOLDOWN) return policy.benchRateLimitMs
+  // Never the 30-minute auth bench: the account is healthy, the provider is refusing us.
+  if (code === CODES.RISK_BLOCKED) return policy.benchRateLimitMs
   return policy.benchAuthMs
 }
 

@@ -170,6 +170,8 @@ export function benchOf(openid: string, options: CloudPoolOptions = {}): CloudBe
  */
 export function cloudSwitchableOn(code: string, policy?: CloudSwitchPolicy | null): boolean {
   if (policy) return switchableOn(code, policy)
+  // v1.21: no policy means "the caller cannot tell us"; default to the conservative answer for
+  // a provider-wide risk block (do not rotate) while keeping the three account-specific kinds.
   return code === CODES.AUTH || code === CODES.QUOTA || code === CODES.RATE_LIMITED || code === CODES.COOLDOWN
 }
 
@@ -177,6 +179,10 @@ export function cloudSwitchableOn(code: string, policy?: CloudSwitchPolicy | nul
 export function cloudBenchMsFor(code: string, policy: { benchQuotaMs: number; benchRateLimitMs: number; benchAuthMs: number }): number {
   if (code === CODES.QUOTA) return policy.benchQuotaMs
   if (code === CODES.RATE_LIMITED || code === CODES.COOLDOWN) return policy.benchRateLimitMs
+  // v1.21: a risk block is provider-wide, so the account is not at fault and must not sit out
+  // the 30-minute auth window. Bench it for the short rate-limit window instead, which also
+  // means a risk block never writes a "暂停 30 分钟" badge over a perfectly good account.
+  if (code === CODES.RISK_BLOCKED) return policy.benchRateLimitMs
   return policy.benchAuthMs
 }
 

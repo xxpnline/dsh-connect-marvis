@@ -8,7 +8,7 @@
  *
  * The local checks in `web-routes-console.ts` answer "is the Marvis gateway healthy", which
  * stopped being the question once the console became cloud-only: a machine with no Marvis
- * client installed at all is a perfectly healthy install. These four verdicts describe the
+ * client installed at all is a perfectly healthy install. These six verdicts describe the
  * vault the cloud provider actually reads.
  *
  * Split out of `web-routes-console.ts` for the same reason `fs-probe.ts` was: that module sits
@@ -39,6 +39,14 @@ export interface CloudFacts {
    * instead of claiming a machine is broken.
    */
   addon: { found: boolean; version: string | null } | null
+  /**
+   * Milliseconds left on the local risk-control cooldown, or 0.
+   *
+   * v1.21: the endpoint occasionally refuses the whole machine (403 / 4100404) while the
+   * accounts are fine. The adapter backs off instead of retrying, and the console has to say
+   * so — otherwise a paused plugin looks like a broken one.
+   */
+  riskPausedMs: number
 }
 
 /** A verdict before the hint table is applied; the console turns it into a `Check`. */
@@ -86,11 +94,12 @@ export function cloudFacts(options: { home: string; env: NodeJS.ProcessEnv; now:
     // Left for the console to fill: this module never touches the addon loader, so a bare
     // vault read stays a pure file read (and the unit tests keep no native dependency).
     addon: null,
+    riskPausedMs: 0,
   }
 }
 
 /**
- * The four cloud verdicts. `cloud === null` means the vault read threw, which is itself a
+ * The six cloud verdicts. `cloud === null` means the vault read threw, which is itself a
  * finding: it must not degrade into "the vault looks fine".
  */
 export function cloudVerdicts(facts: CloudFacts | null | undefined): CloudVerdict[] {
@@ -98,6 +107,19 @@ export function cloudVerdicts(facts: CloudFacts | null | undefined): CloudVerdic
   // absent vault read is the same finding as a failed one, never a silently clean vault.
   const cloud = facts ?? null
   const verdicts: CloudVerdict[] = []
+
+  // v1.21: a cooldown is not a fault in the install, but it *is* why the next message will
+  // fail, so it must not be buried in a log.
+  if (cloud !== null && Number(cloud.riskPausedMs) > 0) {
+    const seconds = Math.ceil(Number(cloud.riskPausedMs) / 1000)
+    verdicts.push({
+      id: 'cloud.risk',
+      level: 'warn',
+      label: '风控退避',
+      labelEn: 'Risk backoff',
+      detail: `云端以风控码拒绝了最近的请求，正在退避 ${seconds} 秒；这与账号无关，期间不会发出请求`,
+    })
+  }
 
   // v1.20: the addon signs every ticket. A vault full of live accounts is worthless without it,
   // and until now nothing in the console looked for the file at all.

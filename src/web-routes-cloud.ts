@@ -287,9 +287,15 @@ export async function cloudCheckPayload(
     try {
       const renewed = await refreshToken(observed, { fetchImpl: context.fetchImpl })
       const renewedExpiry = renewedExpiryOf(observed.expiresAt, renewed.expiresInSeconds, nowMs)
+      // The same rule the heartbeat and the adapter follow: `savedAt` moves only when the lease
+      // itself grew. Writing now() on every probe made `shouldRefresh` recompute the lifetime
+      // from "time since I last clicked", so one click on a 30-day-remaining QQ account turned a
+      // 60-day lease into 30, the next into 15, and so on until the 2-hour floor took over
+      // (measured with a 61-day sweep: 8643 refreshes and a lease of 0.08 days).
+      const leaseStart = renewedExpiry > observed.expiresAt ? nowMs : observed.savedAt
       updateAccountTokens(
         record.openid,
-        { accessToken: renewed.accessToken || observed.accessToken, expiresAt: renewedExpiry, savedAt: nowMs },
+        { accessToken: renewed.accessToken || observed.accessToken, expiresAt: renewedExpiry, savedAt: leaseStart },
         context,
       )
       checked.push({

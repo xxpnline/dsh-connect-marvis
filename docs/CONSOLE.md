@@ -1,13 +1,13 @@
 # CONSOLE · Marvis 设置页控制台（v0.4，v0.8 加云端账号，v0.9 加登录体检，v1.1 加扫码登录）
 
-这份文档回答三件事：六个 tab 各展示什么、数据来自哪条路由；十九个写动作（账号池 8 + 池策略 1 + 能力分组 1 + 云端账号 9）的语义、请求体与状态码；以及为什么这里没有签到和积分。
+这份文档回答三件事：四个 tab 各展示什么、数据来自哪条路由；十八个写动作（账号池 8 + 池策略 1 + 云端账号 9）的语义、请求体与状态码；以及为什么这里没有签到和积分。
 
 > **v1.0.0 起还有两个对话侧座位**（不在设置页）：`conversation.composer.dock` 的 `Marvis · N 个账号` 一行，
 > 以及 `conversation.input.model.options` 的模型菜单账号入口。两者都只在 `marvis` / `marvis-cloud` provider
 > 下渲染，读的是同一条 `/marvis/cloud-accounts`；切号走 `cloud-select`，体检走 `cloud-check`。
 > 输入框胶囊点开后的面板底部也是同一张账号表（`MailboxBody`）。
 
-给两种人看：照着用的人，和照着审的人。每条断言都能在下面六个文件里 grep 到。
+给两种人看：照着用的人，和照着审的人。每条断言都能在下面几个文件里 grep 到。
 
 | 事实来源 | 本文引用的部分 |
 | --- | --- |
@@ -17,30 +17,33 @@
 | `lib/web-routes-cloud.js` | 云端账号的九个写动作（含 `cloud-check` 与三条 `cloud-qr-*`）、`readJsonBody()`（16 KiB 上限） |
 | `lib/web-routes-console.js` | models / capabilities / diagnostics payload、`ABSENT_CAPABILITIES` |
 | `lib/capabilities.js` | 7 条 lane、31 + 2 条 action 的 tier 与 risk |
-| `lib/client.js` | 六个 tab 的取数与渲染、活动记录 |
+| `lib/client.js` | 四个 tab 的取数与渲染、活动记录 |
 
 行号核对于 2026-11-23 19:05。`web-routes.js` 与 `web-routes-actions.js` 已稳定，`client.js` 仍在被并行改动，行号漂了就按函数名 grep。
 
-## 1. 六个 tab：看到什么，来自哪里
+## 1. 四个 tab：看到什么，来自哪里
 
-tab 列表是 `client.js` 的 `TABS`（当前 :1471），中文标题在 `COPY`（:57）。取数**全局一次**：`readAll()`（:407）用 `Promise.allSettled` 同时打七个 GET，任一条失败只让对应 tab 空着：
+tab 列表是 `client.js` 的 `TABS`（v1.15 起四个：总览 / 模型 / 云端账号 / 诊断），中文标题在 `COPY`。
+取数**全局一次**：`readAll()` 用 `Promise.allSettled` 同时打九个 GET，任一条失败只让对应 tab 空着：
 
 ```
 /marvis/summary?fresh=0   /marvis/snapshots?days=7   /marvis/usage-days?days=7
 /marvis/models            /marvis/capabilities      /marvis/diagnostics
-/marvis/activity?limit=20
+/marvis/activity?limit=20 /marvis/cloud-accounts    /marvis/cloud-wallets
 ```
 
-轮询周期 `REFRESH_MS = 5 * 60 * 1000`（:47），失败时保留上一份数据（`useMarvisData`，:634），顶部刷新按钮立即重取。
+轮询周期 `REFRESH_MS = 5 * 60 * 1000`（`src/client/types.ts`），失败时保留上一份数据
+（`useMarvisData`），顶部刷新按钮立即重取。
 
 | tab | 标题 | 展示 | 数据 |
 | --- | --- | --- | --- |
-| `overview` | 总览 | 7 张卡：`account`/`balance`/`today`/`days`/`accounts`/`rate`/`model`，下方用量趋势与快照 | summary、usage-days、snapshots |
-| `accounts` | 账号池 | 账号池（勾选/批量测试/重新探测）+ 导入导出 + 活动记录 | summary、activity、8 个 POST |
-| `models` | 模型 | 本机 gateway 单模型 + `marvis-cloud` 的 7 个 slot（上下文/输出上限/vision/routedTo）、推理强度缺失说明 | models、cloud-models |
-| `capabilities` | 能力 | 7 条 lane 的分组与 action 名，末尾 `absent` 清单 | capabilities |
-| `cloud` | 云端账号 | 云端账号列表（登录方式、到期时间、当前/过期徽章、体检四态）+ 检查登录状态 + 死号「重新登录」+ 导入/扫码/粘贴回调三条入口 | cloud-accounts、cloud-authorize、6 个 cloud-* POST |
-| `diagnostics` | 诊断 | `report` 五段：连接、状态、限流、预算、错误 | diagnostics |
+| `overview` | 总览 | 5 张卡：`cloud`/`credits`/`today`/`health`/`model`，下方每日用量趋势 | summary、usage-days、cloud-accounts、cloud-wallets |
+| `models` | 模型 | `marvis-cloud` 的 7 个 slot（上下文/输出上限/vision/routedTo/inputModalities）、默认标记、推理强度缺失说明。**v1.15 起本机 gateway 段不再渲染**，`/marvis/models` 仍是同一条读 | models |
+| `cloud` | 云端账号 | 顶部「当前使用 <尾号>」+ 每账号一行（积分/到期/状态徽标/换号·重登·改名·删除）+ 加账号（导入/扫码）+ 活动记录（筛选/翻页/导出） | summary、cloud-accounts、cloud-wallets、cloud-pool、activity、9 个 cloud-* POST |
+| `diagnostics` | 诊断 | `report` 段：连接、状态、限流（仅 gateway 模式）、预算、出票组件、错误；标题行「复制诊断信息」 | diagnostics |
+
+> 账号池 / 能力这两个 tab 在 v1.15 从 UI 下线（模块与路由都还在，只是没有入口）。`TABS` 见
+> `src/client/shell.tsx`，`DASHBOARD_READS` 见 `src/client/data.ts`。
 
 - **overview**（`OverviewTab`，:957）：`balance` 显示 `wallet.avail` 与 `remainingPct` 进度条；`today` 是 `budget.usedTokens`，提示里给 `remainingTokens` 与 `over`；`days` 是 `estimatedDaysLeft`，`observedDays < 2` 时 hint 只显示"观测不足 (n/2)"；`rate` 是 `limiter.today429`；`model` 显示 `selection.model`。
 - **accounts**（`AccountsTab`，:1088）分三段。账号池：每行 checkbox、label、active/benched 徽章、`lastOkAt` 相对时间、余额进度条、`tokenMasked`、`lastError.code`，按钮是切换（仅非 active）/测试/刷新额度/移除；顶部有全选、全不选、批量测试（`{refs}`）、重新探测。导入导出：导出按钮（`includeTokens:false`，永远只给掩码）、merge/replace 下拉、文件选择后 `FileReader` 读 JSON 并 POST。**含 token 的导出已从 UI 移除**（C-A09 裁决）：需要明文备份时走 CLI `dsh-connect-marvis accounts export --include-tokens --out <file>`，文件以 0600 写入。活动记录：`activity.items` 每条渲染 `kind`、时间、`label`/`passed/tested`/`+added`/`code`/`reason`。空池时只显示 `addViaCli` 的 CLI 命令与"重新探测"。
@@ -312,6 +315,8 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' -d '{}' $B/marvis/cloud
   `cloudVerdicts()`（`cloud.vault/usable/renewal/credits/active`）；
   `web-routes-console.ts` 拆出 `sharedChecks()` 收拢 `budget.over`/`state.dir`/`models.count`
   三项两条路径共用的 verdict。云端模式出 **9 项**（v1.20 加上 `cloud.addon`），本机模式仍是 10 项。
+  v1.21 起云端还可能多出第 10 项 `cloud.risk`——它**只在风控退避生效期间出现**，用来解释「为什么这句
+  话现在发不出去」；退避一过这一项就消失，所以常态下仍然是 9 项。
 - **接口**：路由 29 → 30、写动作仍 18 个、运行时模块 47 → **49**、导出面 46/332 → 48/341、
   文案 256 → **261** 键、测试文件 67、测试 1595（1594 pass / 1 skip）。存储格式未变。
 - 详见 `docs/UI.md` §25。

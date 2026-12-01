@@ -41,6 +41,7 @@ import { cloudFacts, cloudVerdicts, type CloudFacts } from './cloud-checks.js'
 import { describeCandidates, policyPath, readPolicy } from './pool.js'
 import { canWrite, newestSnapshotAt } from './fs-probe.js'
 import { findBeaconAddon } from './cloud-credentials.js'
+import { riskRemainingMs } from './cloud-guard.js'
 import type { MarvisConfig } from './config.js'
 
 /** Compile-time view of the shared request context; runtime logic is untouched. */
@@ -405,7 +406,13 @@ export async function diagnosticsPayload(o: ConsoleContext) {
     // Passive scan of a memoised candidate list: no addon is loaded here. A miss is reported as
     // a failed check instead of letting the tab stay green until the first message dies.
     try {
-      const addon = findBeaconAddon(undefined, o.env)
+      // v1.21: the adapter's local cooldown, read from the same process state it writes.
+  try {
+    cloud.riskPausedMs = riskRemainingMs()
+  } catch {
+    /* a guard that cannot answer must not fail the whole diagnostics page */
+  }
+  const addon = findBeaconAddon(undefined, o.env)
       cloud.addon = { found: addon !== null, version: addon?.version ?? null }
     } catch {
       cloud.addon = null

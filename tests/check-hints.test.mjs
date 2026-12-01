@@ -41,7 +41,9 @@ test('H03 every check the server emits has a hint, and every hint has a check', 
     modelCount: 0,
     // v1.15: BuildFacts carries the cloud vault. An empty vault is still a read, which is what
     // this fixture means by "nothing configured"; null would mean the read threw.
-    cloud: { accounts: 0, usable: 0, active: null, renewing: 0, stranded: 0, expired: 0, nearestDays: null, addon: { found: true, version: '1.0.0' } },
+    // v1.21: a live risk cooldown is a verdict of its own, so the fixture has to show one —
+    // otherwise the `cloud.risk` hint row would look like dead advice left by a removed check.
+    cloud: { accounts: 0, usable: 0, active: null, renewing: 0, stranded: 0, expired: 0, nearestDays: null, addon: { found: true, version: '1.0.0' }, riskPausedMs: 30_000 },
   }
   const report = {
     gateway: { host: '127.0.0.1', port: 10123, reachable: false, agentReady: false, authSource: '', maskedToken: '' },

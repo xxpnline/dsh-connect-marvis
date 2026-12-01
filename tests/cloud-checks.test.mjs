@@ -56,6 +56,9 @@ function facts(overrides = {}) {
     stranded: 0,
     expired: 0,
     nearestDays: 30,
+    // No `addon` key: a hand-built facts object that never probed the addon must stay quiet,
+    // which is exactly the behaviour those five-verdict assertions pin down.
+    riskPausedMs: 0,
     ...overrides,
   }
 }

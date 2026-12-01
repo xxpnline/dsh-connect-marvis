@@ -350,6 +350,10 @@ export const CSS = [
   '.dcm-panel-row{display:flex;justify-content:space-between;gap:24px;font-size:12px;line-height:22px}',
   '.dcm-model-label{white-space:nowrap}',
   '.dcm-model-tail{color:var(--dsw-alias-label-tertiary)}',
+  // The host paints a model `badge` (the "new" marker) inside its own label; this slot is
+  // `single`, so our component replaces that label for every provider and has to redraw the
+  // badge itself. Keep it visually identical to the host tag: small, rounded, quiet.
+  '.dcm-model-badge{margin-left:4px;padding:1px 6px;border-radius:999px;font-size:0.85em;line-height:1.4;background:var(--dsw-alias-fill-secondary, rgba(127,127,127,0.16));color:var(--dsw-alias-label-secondary, inherit)}',
   '.dcm-dock{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--dsw-alias-label-secondary)}',
   '.dcm-dock-k{color:var(--dsw-alias-label-tertiary)}',
   '.dcm-dock-v{color:var(--dsw-alias-label-primary)}',

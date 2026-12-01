@@ -39,9 +39,14 @@ export const CLOUD_MODELS: readonly CloudModel[] = Object.freeze([
   {
     id: 'main-auto',
     name: 'Marvis 省心组合',
-    description: '默认自动路由（实测落到 default）；兼容性最好，适合日常对话。',
+    description: '默认自动路由（实测落到 default）；兼容性最好，适合日常对话。该上游不读图（v1.20.2 核实）。',
     contextWindow: 1000000,
     maxTokens: CLOUD_MODEL_MAX_TOKENS,
+    // v1.20.2 (audit-images F3): the `default` route and `venus-vision-llm` used to disagree --
+    // same upstream, opposite vision flags. Capabilities.md records the only direct observation
+    // of this route: an image was accepted and the model answered in text that it cannot
+    // describe images. So "vision" here would be a promise the route does not keep, and an
+    // over-window image on a 1M context is the expensive way to find out.
     vision: false,
     routedTo: 'default',
   },
@@ -93,10 +98,11 @@ export const CLOUD_MODELS: readonly CloudModel[] = Object.freeze([
   {
     id: 'venus-vision-llm',
     name: 'Venus 视觉',
-    description: '实测路由到 default；与 main-auto 同路由。',
+    description: '实测路由到 default；与 main-auto 同路由，因此同样不读图（v1.20.2 起两边一致）。要看图请选 HY-Vision-2.0-instruct。',
     contextWindow: 1000000,
     maxTokens: CLOUD_MODEL_MAX_TOKENS,
-    vision: true,
+    // v1.20.2 (audit-images F3): was `true` next to a `false` on the identical upstream.
+    vision: false,
     routedTo: 'default',
   },
 ] as const)

@@ -279,3 +279,38 @@ test('C-WAL14 the cache answers inside the TTL and re-reads after it (or on forc
     box.dispose()
   }
 })
+
+test('C-WAL30 the cache lifetime follows ttlMs, so config.usageRefreshMs is not decorative', async () => {
+  // v1.20.2 (audit-docs F8). `usageRefreshMs` shipped in `Config.dict()` with a 5 minute default
+  // and was read by nobody: changing it in the settings panel did nothing and said nothing. It now
+  // sets this cache's lifetime, which is the only usage-shaped number the console polls.
+  const box = sandbox()
+  try {
+    seedVault(box, [record('openid-a-0001')])
+    let calls = 0
+    let clock = 1_700_000_000_000
+    const fetchImpl = async () => {
+      calls += 1
+      return { text: async () => JSON.stringify(okPayload()) }
+    }
+    await cloudWalletReport({ ...box, now: () => clock, fetchImpl, ttlMs: 1000 })
+    await cloudWalletReport({ ...box, now: () => clock, fetchImpl, ttlMs: 1000 })
+    assert.equal(calls, 1, 'inside a one-second lifetime the cache answers')
+
+    clock += 1001
+    await cloudWalletReport({ ...box, now: () => clock, fetchImpl, ttlMs: 1000 })
+    assert.equal(calls, 2, 'past the configured lifetime the endpoint is asked again -- this is the whole point')
+
+    // The default is still one minute when the option is absent or nonsense, otherwise a typo in
+    // the config would turn every panel poll into a wallet request.
+    clock += 1001
+    await cloudWalletReport({ ...box, now: () => clock, fetchImpl, ttlMs: Number.NaN })
+    assert.equal(calls, 2, 'a non-numeric ttl falls back to WALLET_TTL_MS, not to zero')
+    clock += WALLET_TTL_MS
+    await cloudWalletReport({ ...box, now: () => clock, fetchImpl })
+    assert.equal(calls, 3, 'and the fallback is still one minute, not immediate expiry')
+  } finally {
+    resetWalletCache()
+    box.dispose()
+  }
+})

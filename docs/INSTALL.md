@@ -1,4 +1,4 @@
-# 安装与升级（v1.16.3）
+# 安装与升级（v1.20.2）
 
 本插件是 DSH bundle：一个 `package.json` + `cordis.patch.yml` + `lib/`，**没有运行时依赖**
 （`dependencies: {}`，只用 `node:` 内置模块 + 全局 `fetch`）。装完即用，不需要额外 `npm install`。
@@ -41,7 +41,7 @@ sha256sum dsh-connect-marvis-<version>.tgz   # 一起发过去，对方可以核
 | Node | `^22.19 \|\| >=24`（`engines.node`） | `node:sqlite` 与全局 `fetch` |
 | **装过一次 Marvis 客户端** | 安装目录要还在（**不要求它一直运行**） | 云端通道要两样东西：`%APPDATA%\Tencent\Marvis\electron_data\Network\Cookies`（登录态）和 `<安装目录>\<版本>\win32-native\beacon_napi.node`（出票组件） |
 | 浏览器 | Chrome 或 Edge（任一） | 扫码登录会起一个一次性 Chromium 会话去画二维码 |
-| 平台 | **Windows**（当前） | 凭据与出票组件的发现路径只写了 Windows |
+| 平台 | **仅 Windows** | `dsh.bundle.platforms: ["win32"]`，宿主在安装期即拒绝其他平台；凭据与出票组件的发现路径也只写了 Windows |
 
 **从没装过 Marvis 的机器用不了云端通道。** 出票算法未公开，`beacon_napi.node` 是随客户端发布的
 N-API 模块；这是该方案的已知限制（见 `CAPABILITIES-v0.7.md` 的 N1 / N7）。扫码登录本身只需要
@@ -73,7 +73,7 @@ exclusively by the Electron application`）。三条路，任选：
 1. 侧栏 → **插件** → **添加插件**
 2. 选 **安装第三方插件**（说明文字：「支持 npm 包、Git 仓库和本地目录」）
 3. 输入框填 **tgz 的绝对路径**，例如
-   `C:\Users\张三\Downloads\dsh-connect-marvis-1.16.3.tgz`
+   `C:\Users\张三\Downloads\dsh-connect-marvis-<version>.tgz`
    - 也可以填一个**绝对路径的目录**（源码目录）。相对路径会被拒绝。
    - `.tgz` / `.tar.gz` 结尾会被识别为压缩包，其余绝对路径当作本地目录。
 4. 装完按提示重启 DSH，或刷新页面。
@@ -81,7 +81,7 @@ exclusively by the Electron application`）。三条路，任选：
 ### B. 让 agent 调插件管理器
 
 ```js
-plugin_manager({ action: "install_bundle", target: "C:/Users/张三/Downloads/dsh-connect-marvis-1.16.3.tgz" })
+plugin_manager({ action: "install_bundle", target: "C:/Users/张三/Downloads/dsh-connect-marvis-<version>.tgz" })
 ```
 
 插件管理器自带 pnpm，不需要 PATH 上有 pnpm。返回里 `application: failed` 且
@@ -105,7 +105,7 @@ DSH="H:/deepseek/DeepSeek Harness.exe"
 BIN="H:/deepseek/resources/app.asar/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js"
 
 # 顺序很重要：plugin 必须在 --profile 前面
-"$DSH" "$BIN" plugin --profile <profile> add "C:/path/to/dsh-connect-marvis-1.16.3.tgz"
+"$DSH" "$BIN" plugin --profile <profile> add "C:/path/to/dsh-connect-marvis-<version>.tgz"
 
 # 也可以直接指向源码目录（symlink 方式，改完源码重开进程即生效）
 "$DSH" "$BIN" plugin --profile <profile> add "H:/DeepSeek Harness/.study/marvis-v051"
@@ -177,7 +177,7 @@ profile 里必须有的 bundle：
 
 ```bash
 node lib/bin.js version
-# dsh-connect-marvis 1.16.3
+# dsh-connect-marvis 1.20.2
 ```
 
 ## 卸载 / 回退
@@ -197,6 +197,13 @@ timeout 120 "$DSH" "$BIN" plugin --profile <profile> remove dsh-connect-marvis
 如果在 `cordis.patch.yml` 里加过 `- id: dsh-connect-marvis` 的配置段，`remove` 后要一并删掉，
 否则 `--dump-config` 里仍有这个 id。
 
+## 授权与商业使用
+
+**源码可见 ≠ 可以商用。** 个人学习、研究、自用、团队内部不收费的部署都可以直接用。
+**商业用途或任何直接/间接获利用途（付费部署、SaaS 收费、改名发布、闭源二次分发、以本项目提供付费支持）
+必须先取得作者书面授权**，未获授权即属侵权，依法追究。完整条款见仓库根的 `NOTICE.md`；
+`LICENSE` 里的 MIT 只覆盖非商业语境。申请授权请开标题以 `[Commercial License]` 开头的 issue。
+
 ## 常见问题
 
 | 现象 | 原因 | 动作 |
@@ -206,9 +213,10 @@ timeout 120 "$DSH" "$BIN" plugin --profile <profile> remove dsh-connect-marvis
 | **设置 → 模型 里看不到 Marvis** | 装的是 v1.16.0 或更早 | v1.16.0 的 `Config` 形状会让宿主整个目录报「加载提供商目录失败」；升到 v1.16.1+ |
 | 点「编辑」卡片是空的，只有一句提示 | 宿主对非内置 provider 只渲染 `advancedHint`（`layoutOf()` 只认 `llm-deepseek` / `llm-pi-ai`） | 正常。WorkBuddy / Qoder 也一样。开关写在 `cordis.patch.yml` 的 `- id: dsh-connect-marvis` 段 |
 | `MARVIS_CLOUD_UNAVAILABLE`（提示没有 beacon 组件） | 本机没装过 Marvis，或安装目录被删 | 装一次 Marvis 客户端并登录。装在别处就用 `MARVIS_BEACON_ADDON` 指向 `beacon_napi.node` 或它的 `Application` 目录，然后重启 DSH（v1.19 起会自动扫 `%ProgramFiles%`、各盘的 `Program Files (x86)`、`%LOCALAPPDATA%\Programs`） |
+| `MARVIS_RISK_BLOCKED`（403 / `4100404 请求被风控拦截`），或状态行说「凭据被拒、去重新登录」 | 云端把**这台机器**判成了机器流量；账号和 token 都是好的（同一 token 打钱包与续期接口仍是 200）。旧版本把它归成 `MARVIS_AUTH`，文案误导成登录失效，还把好账号打成 30 分钟的「暂停」 | 升到 **v1.21.0+**。之后会显示「风控退避 N 秒」、**不换号**、也不写 auth bench；等退避结束自动恢复。降低命中率：关掉自动换号固定一个账号、别连续发、必要时重启一次 Marvis 客户端 |
 | `session event "llm/retry" carries non-JSON-serializable data` | v1.20.0 的 `providerRetryPolicy()` 把 backoff 三个参数嵌在 `backoff` 对象里，宿主原样采用后 `localDelay()` 算出 `NaN`，重试事件过不了无损 JSON 校验 | 升到 **v1.20.1+**；原始错误被这句盖住了，升级后重试会正常发生 |
 | 诊断页「出票组件」是红的 | v1.20 起新增的一项检查：找不到 `beacon_napi.node` 时，健康检查不再全绿 | 同上；这一项出现的意义就是不让「八个绿勾配一条发不出去的请求」 |
-| 扫码后账号不出现 | 二维码过期（默认 3 分钟） | 点「取消」重来 |
+| 扫码后账号不出现 | 二维码过期（默认 4 分钟） | 点「取消」重来 |
 | 微信账号「当天就过期」 | 微信登录端点只发 **2 小时**租约（QQ 是 60 天） | 不用管：后台心跳会在过半时自动续；也可点「检查登录状态」手动续 |
 | `/plugins/dsh-connect-marvis/client.js` 返回 404 | 单包路径本来就不存在 | 真实地址是 `/plugins/??dsh-connect-marvis/client.js&rev=<rev>`，从 `__DSH_BOOT__.entries` 取 |
 | `QUOTA` / 「当前请求的额度已用尽」 | 插件**本地**日预算闸（只计新增输入 + 输出），不是 Marvis 额度 | 默认值为 `0` = 不设上限；如果自己配过数字，调大它或改回 `0`；见下 |
@@ -238,8 +246,10 @@ timeout 120 "$DSH" "$BIN" plugin --profile <profile> remove dsh-connect-marvis
     maxSwitchesPerCall: 2     # 0..5
 ```
 
-`stateDir` 优先级：`MARVIS_STATE_DIR` > `<DSH_HOME>/marvis` > `~/.dsh/marvis`。换到新目录后
-当天 `usage.json` 从 0 开始。
+`stateDir` 优先级：`MARVIS_STATE_DIR` > `config.stateDir` > `<DSH_HOME>/marvis` > `~/.dsh/marvis`。
+**v1.20.2 起它真的搬走全部十类文件**（账号金库、云池、池策略、活动日志、模型目录、`usage.json`、
+`budget.json`、限流器、快照）——v1.20.1 及更早只有 usage/budget/limiter/snapshots 跟随，其余六类
+仍留在旧目录且不报错。换到新目录后当天 `usage.json` 从 0 开始。
 
 ### 配置项在哪改
 
@@ -252,13 +262,14 @@ timeout 120 "$DSH" "$BIN" plugin --profile <profile> remove dsh-connect-marvis
 ## 最小验证清单
 
 ```bash
-node lib/bin.js version      # dsh-connect-marvis 1.16.3
+node lib/bin.js version      # dsh-connect-marvis 1.20.2
 
 # 云端账号是否可用（不会打印 token）
-curl -sS http://127.0.0.1:10024/marvis/cloud-accounts | head -c 400
+# 端口换成你自己 DSH Web 实例的端口（插件不监听任何端口，路由挂在宿主的 web server 上）
+curl -sS http://127.0.0.1:<DSH Web 端口>/marvis/cloud-accounts | head -c 400
 # {"ok":true,...,"active":"...","accounts":[{"label":"...","tail":"ORIs","loginType":"WX","expired":false,...}]}
 
-curl -sS http://127.0.0.1:10024/marvis/summary | head -c 300
+curl -sS http://127.0.0.1:<DSH Web 端口>/marvis/summary | head -c 300
 # 里应有 "mode":"cloud" 与 "cloud":{"accounts":N,"usable":N,"active":"..."}
 ```
 

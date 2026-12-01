@@ -14,6 +14,7 @@ import {
   providerIdOf,
   isMarvisProvider,
   labelText,
+  modelBadgeText,
   modelLabelTitle,
 } from './selection.js'
 import { MailboxBody, activeAccountTail } from './composer.js'
@@ -178,7 +179,21 @@ export function ModelLabel(props: ModelLabelProps): React.ReactElement {
   recordModelSelection(props)
   var owner = isMarvisProvider(providerIdOf(props))
   var text = labelText(props)
-  if (!owner) return React.createElement(React.Fragment, null, text)
+  if (!owner) {
+    // This slot is `kind: 'single'` with a negative priority, so our renderer also replaces the
+    // host's own label for DeepSeek/Magpie rows. Returning bare text silently dropped the host's
+    // badge (the `new` marker on a freshly released model) from every provider that is not ours
+    // (audit-client-ui F1). Reproduce what the fallback rendered: name, space, badge text.
+    var badge = modelBadgeText(props)
+    if (!badge) return React.createElement(React.Fragment, null, text)
+    return React.createElement(
+      'span',
+      { className: 'dcm-model-label', 'data-dsh-ui': 'marvis-model-label' },
+      text,
+      ' ',
+      React.createElement('span', { className: 'dcm-model-badge' }, badge),
+    )
+  }
   // The host renders `model.name` as a plain string, so the only place a plugin can add a
   // second reading is this cell. The tail names the cloud account that will pay for the
   // call; it stays absent until a vault read has told us which account is active.

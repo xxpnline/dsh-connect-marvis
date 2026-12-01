@@ -39,6 +39,10 @@ export const CHECK_HINTS: Record<string, CheckHint> = {
     zh: '跑 dsh-marvis login 重新抓一次凭据；确认本机 Marvis 已登录。',
     en: 'Run dsh-marvis login to capture a fresh credential; make sure the desktop app is signed in.',
   },
+  'cloud.risk': {
+    zh: '风控是按机器算的：把自动换号关掉、只用一个账号，等退避结束后再发；连续失败会拉长退避到最多 5 分钟。',
+    en: 'The block is per machine: turn automatic switching off, use one account, and retry after the cooldown; repeated blocks stretch it to five minutes.',
+  },
   'cloud.addon': {
     zh: '云端通道真正干活的是一个随 Marvis 客户端安装的原生组件。没找到它时，账号再健康也发不出请求；装一次客户端，或用 MARVIS_BEACON_ADDON 指向那个文件。',
     en: 'The cloud channel is signed by a native addon that ships with the Marvis client. Without it, healthy accounts still cannot send a request; install the client once, or point MARVIS_BEACON_ADDON at the file.',

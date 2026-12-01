@@ -140,7 +140,13 @@ export function classifyCloudError(status: number, body: CloudErrorBody | null):
   // prompt tripped its content filter (CLOUD-FACTS §18). Callers retry with the prompt folded
   // into the first user turn; if that fails too the request itself is the problem.
   if (code === 4100406) return new MarvisError(CODES.CONFIG, { detail, status, raw: body })
-  if (status === 403 || code === 4100404) return new MarvisError(CODES.AUTH, { detail, status, raw: body })
+  // v1.21: 403 / 4100404 is the endpoint's *generic risk-control* refusal, not a dead login.
+  // Proof (r54 probes): with the very same token the wallet and refresh endpoints answer 200,
+  // an unsigned request and a signed-looking one both get 4100404, and no header/UA/version
+  // variant changes the outcome. Reporting AUTH sent users to "log in again", and the pool
+  // benched every healthy account for 30 minutes. It gets its own code so it can neither
+  // masquerade as a credential problem nor trigger an auth bench.
+  if (status === 403 || code === 4100404) return new MarvisError(CODES.RISK_BLOCKED, { detail, status, raw: body })
   if (code === 3000100) return new MarvisError(CODES.CONTEXT_WINDOW_EXCEEDED, { detail, status, raw: body })
   if (code === 4130001) return new MarvisError(CODES.CONFIG, { detail, status, raw: body })
   if (status === 429) {
@@ -458,7 +464,12 @@ export function parseSseLine(line: string): SseDelta | null {
 
   // A frame that carries a failure is thrown, not decoded: the stream is over even though the
   // socket still looks healthy (see SseFrame.error).
-  const failure = frame.error ?? (frame.code !== undefined && !frame.choices ? { code: frame.code, msg: frame.msg } : undefined)
+  // `choices: []` is a shape this endpoint really uses (its usage trailer is exactly
+  // `{"choices":[],"usage":{...}}`), so "the key is missing" is the wrong test: an error frame
+  // carrying an empty choices array used to be read as an empty delta, the stream then ended
+  // "normally" and a half answer was reported as success.
+  const noChoice = !Array.isArray(frame.choices) || frame.choices.length === 0
+  const failure = frame.error ?? (frame.code !== undefined && noChoice ? { code: frame.code, msg: frame.msg } : undefined)
   if (failure !== undefined) {
     const body = { code: failure.code, msg: failure.msg ?? failure.message }
     if (Number(body.code ?? 0) !== 0) throw classifyCloudError(200, body)

@@ -50,6 +50,34 @@ export interface RenewerOptions extends CloudAccountsOptions {
   firstDelayMs?: number
 }
 
+/**
+ * When an exchange did not extend the lease, remember it until a later retry is worth making.
+ *
+ * `shouldRefresh` is a pure function of the lease, so an account the endpoint declines to extend
+ * stays "due" forever and the five-minute heartbeat re-asks every tick. Measured on a 60-day QQ
+ * lease over a 61-day sweep: 8643 refresh calls, 24 of them on the last day alone, every one of
+ * them returning the same `expires_in: 7200`. The account was never in danger; the loop was
+ * just hammering an endpoint that had nothing to give.
+ *
+ * A cooldown, not a permanent skip: a token that really was revoked still gets retried, just at
+ * a rate derived from the lease it holds (a tenth of what is left, between an hour and a day).
+ */
+const retryAfter = new Map<string, number>()
+
+/** Drop the cooldown for one account (or all). Exported for tests and for a manual retry. */
+export function forgetRenewalCooldown(openid?: string): void {
+  if (typeof openid === 'string') retryAfter.delete(openid)
+  else retryAfter.clear()
+}
+
+/** How long to wait before re-asking an account whose lease did not grow. */
+export function renewalCooldownMs(remainingSeconds: number): number {
+  const hour = 60 * 60 * 1000
+  const day = 24 * hour
+  const tenth = Number.isFinite(remainingSeconds) && remainingSeconds > 0 ? (remainingSeconds * 1000) / 10 : hour
+  return Math.min(day, Math.max(hour, Math.round(tenth)))
+}
+
 export interface RenewalSweep {
   /** Accounts whose lease was inside the window and were attempted. */
   attempted: string[]
@@ -76,10 +104,19 @@ export async function renewDueAccounts(options: RenewerOptions = {}): Promise<Re
     return sweep
   }
 
-  const nowSeconds = Math.floor(now() / 1000)
+  const nowMs = now()
+  const nowSeconds = Math.floor(nowMs / 1000)
   for (const record of state.accounts) {
     const credentials = credentialsFromAccount(record)
+    const coolUntil = retryAfter.get(record.openid)
+    if (coolUntil !== undefined && nowMs < coolUntil) {
+      // Tried recently and the endpoint granted nothing: asking again five minutes later only
+      // produces the same answer. See `renewalCooldownMs`.
+      sweep.skipped += 1
+      continue
+    }
     if (!shouldRefresh(credentials, nowSeconds)) {
+      retryAfter.delete(record.openid)
       sweep.skipped += 1
       continue
     }
@@ -100,6 +137,8 @@ export async function renewDueAccounts(options: RenewerOptions = {}): Promise<Re
       // keep started when it started — moving the marker would make the next `shouldRefresh`
       // measure the *new* expiry against a *newer* start and shorten the window every time.
       const leaseStart = expiresAt > credentials.expiresAt ? now() : credentials.savedAt
+      if (expiresAt > credentials.expiresAt) retryAfter.delete(record.openid)
+      else retryAfter.set(record.openid, nowMs + renewalCooldownMs(expiresAt - nowSeconds))
       updateAccountTokens(
         record.openid,
         // v1.20: `savedAt` is the START of the lease, not "when we last touched it". Writing

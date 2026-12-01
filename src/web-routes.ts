@@ -4,7 +4,7 @@
  * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
  */
 /**
- * `/marvis` HTTP routes for the settings console: 6 read routes, 4 POST actions, one
+ * `/marvis` HTTP routes for the settings console: 31 exact routes (13 GET, 18 POST) plus one prefix fallback, one
  * static self-description route and one JSON-404 catch-all for the rest of the namespace.
  *
  * ── Response envelope (locked by T32) ───────────────────────────────────────────────
@@ -376,7 +376,7 @@ function readEndpoint(o: Context, spec: RouteSpec) {
         // `?force=1` bypasses the 60s cache: the panel's explicit refresh should not print a
         // minute-old number as if it were new.
         const force = url.searchParams.get('force') === '1'
-        payload = { ...(await cloudWalletReport({ ...cloudContext(o), force })), ...cacheStamp(now, now, 0) }
+        payload = { ...(await cloudWalletReport({ ...cloudContext(o), force, ttlMs: Number((o.config as Record<string, unknown>)?.usageRefreshMs) })), ...cacheStamp(now, now, 0) }
       }
       else if (spec.id === 'cloud-pool') payload = { ...cloudPoolPayload(cloudContext(o)), ...cacheStamp(now, now, 0) }
       else if (spec.id === 'cloud-authorize') payload = cloudAuthorizePayload(cloudContext(o), url.searchParams.get('type') ?? 'QC')

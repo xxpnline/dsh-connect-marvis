@@ -162,9 +162,16 @@ test('C-CLI09 401 and 4100403 are auth failures', () => {
   assert.equal(classifyCloudError(200, { code: 4100403, msg: 'expired' }).code, CODES.AUTH)
 })
 
-test('C-CLI10 403 and 4100404 are auth failures (dead uskey)', () => {
-  assert.equal(classifyCloudError(403, null).code, CODES.AUTH)
-  assert.equal(classifyCloudError(403, { code: 4100404, msg: 'risk' }).code, CODES.AUTH)
+test('C-CLI10 403 and 4100404 are a risk block, never an auth failure', () => {
+  // v1.21: the endpoint answers 4100404 for *any* request it dislikes, including one with no
+  // Ual headers at all (that one actually returns 401/4100403), while the wallet and refresh
+  // endpoints keep answering 200 with the same token. Calling it AUTH sent the user to
+  // "log in again" and benched eight healthy accounts for 30 minutes.
+  assert.equal(classifyCloudError(403, null).code, CODES.RISK_BLOCKED)
+  assert.equal(classifyCloudError(403, { code: 4100404, msg: 'risk' }).code, CODES.RISK_BLOCKED)
+  assert.notEqual(classifyCloudError(403, { code: 4100404, msg: 'risk' }).code, CODES.AUTH)
+  // 401 / 4100403 keep meaning "the login is gone".
+  assert.equal(classifyCloudError(401, { code: 4100403 }).code, CODES.AUTH)
 })
 
 test('C-CLI11 4100406 is a CONFIG failure, never AUTH', () => {
