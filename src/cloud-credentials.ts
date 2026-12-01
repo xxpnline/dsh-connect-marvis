@@ -290,12 +290,38 @@ function searchAddonUnder(dir: string, depth: number): string | null {
   return null
 }
 
-/** Memoised default scan: the addon cannot move while this process runs. */
-let cachedAddon: BeaconAddon | null | undefined
+/**
+ * How long a default scan stays valid.
+ *
+ * v1.23: it used to be "forever — the addon cannot move while this process runs". That was
+ * wrong in a way that costs the user control: the Marvis client updates itself in the
+ * background, and when it does, the old version directory is deleted and the new one appears
+ * underneath a DSH that may stay up for days. The scan kept pointing at the removed build, so
+ * every header kept advertising a version the client no longer was (and the deleted path only
+ * kept working because `require` had already cached the module).
+ *
+ * Ten minutes: long enough that a per-request scan of ~50 roots never happens, short enough
+ * that a client auto-update is adopted while the user is still using the machine. Adopting a
+ * new build needs no restart — `mintTicket` fingerprints on the version and re-initialises.
+ */
+export const ADDON_RESCAN_MS = 10 * 60_000
+
+/** Memoised default scan, plus when it was taken (see ADDON_RESCAN_MS). */
+let cachedAddon: { addon: BeaconAddon | null; at: number } | undefined
 
 /** Test seam: forget the memoised default scan. */
 export function resetBeaconAddonCache(): void {
   cachedAddon = undefined
+}
+
+/**
+ * Whether a scan taken at `takenAt` may still be reused at `now`.
+ *
+ * Pure and exported so the expiry rule can be tested without a filesystem: the interesting
+ * part of v1.23 is the boundary, not the directory walk.
+ */
+export function addonCacheFresh(takenAt: number, now: number): boolean {
+  return now - takenAt < ADDON_RESCAN_MS
 }
 
 /**
@@ -304,9 +330,12 @@ export function resetBeaconAddonCache(): void {
  */
 export function findBeaconAddon(candidates?: string[], env: Record<string, string | undefined> = process.env): BeaconAddon | null {
   const memoised = candidates === undefined && beaconAddonOverride(env) === ''
-  if (memoised && cachedAddon !== undefined) return cachedAddon
+  const now = Date.now()
+  if (memoised && cachedAddon !== undefined && addonCacheFresh(cachedAddon.at, now)) {
+    return cachedAddon.addon
+  }
   const result = scanBeaconAddon(candidates, env)
-  if (memoised) cachedAddon = result
+  if (memoised) cachedAddon = { addon: result, at: now }
   return result
 }
 

@@ -18,9 +18,11 @@ import {
   CLOUD_USER_AGENT,
   CloudClient,
   buildHeaders,
+  clientVersionOf,
   classifyCloudError,
   foldSystemIntoUser,
   parseSseLine,
+  platformOsVersion,
   readSse,
   toCloudUsage,
 } from '../.v2-test/targets/cloud-client.js'
@@ -146,6 +148,23 @@ test('C-CLI07 MarvisExt carries a live uskey plus the device fields', () => {
   assert.equal(ext.reqScene, 1)
   assert.equal(ext.taskType, 'user')
   assert.equal(ext.isIoa, false)
+  // v1.23: the two version fields are derived, not literals. The ticket was minted from the addon
+  // found on this machine, so this header follows a Marvis client auto-update by itself.
+  assert.equal(ext.clientVersion, ticket.addonVersion, 'clientVersion mirrors the installed build')
+  assert.match(ext.osVersion, /^Windows-\d+-\d+\.\d+/, 'osVersion is the real kernel release')
+})
+
+test('C-CLI07b version fields are derived, and survive a missing addon', () => {
+  assert.equal(clientVersionOf(ticket), '1.60.3200.327')
+  assert.equal(clientVersionOf({ addonVersion: '1.60.4200.11' }), '1.60.4200.11', 'a newer build is reported as is')
+  assert.equal(clientVersionOf({ addonVersion: '' }), '1.60.3700.78', 'no addon -> placeholder')
+  assert.equal(clientVersionOf(null), '1.60.3700.78')
+  assert.equal(clientVersionOf({ addonVersion: 'not-a-version' }), '1.60.3700.78', 'garbage is not forwarded')
+  // The shape must stay Windows-<major>-<release>: the client sends that, and a change here is
+  // exactly the kind of "obviously synthetic field" a fingerprint check could single out.
+  assert.equal(platformOsVersion('10.0.26300'), 'Windows-10-10.0.26300')
+  assert.equal(platformOsVersion(''), 'Windows-10-10.0.19045')
+  assert.equal(platformOsVersion('nonsense'), 'Windows-10-10.0.19045')
 })
 
 test('C-CLI08 the request id is a fresh UUID per header build', () => {

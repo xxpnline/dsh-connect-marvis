@@ -62,14 +62,14 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'bin.test.mjs', sha256: '8c31fdb8814a9e88bc2a94fc97e7333175ee15b4310255fd9784ae53409a434f' },
   { name: 'capabilities.test.mjs', sha256: '2e4ab33ae9cb8a938db1ede28a28abe2f6a98bdd13b194e820bfef12fa8ba3f4' },
   { name: 'check-hints.test.mjs', sha256: '8d6d87827748a8355e1e6f3bc0de066c222590d13d69df2b8797c21adcdf0f8b' },
-  { name: 'client.test.mjs', sha256: 'f1b2db3acddb3ac56ccbe4ae87cd46e8234b151baeb5c82eb45ab3a984b982b9' },
+  { name: 'client.test.mjs', sha256: '4d6b2be9ea20a9c85ae3c217aaf78ec2916b4c7a788fc60a9618e654b3d17bd5' },
   { name: 'cloud-accounts.test.mjs', sha256: '08f5ca58ba052618d70f41bd66aa2fef4ae354e001ada8909b2f85105b260bd7' },
   { name: 'cloud-adapter.test.mjs', sha256: '82203318d3eeb73136dfd768b811954204022fe98c4cf6fcd6ed1ce56052b344' },
   { name: 'cloud-beacon.test.mjs', sha256: '96054d89cd696ef7daf8a2903fd92acdf4c546a9e0ecc0f8e74c329d193ab58b' },
   { name: 'cloud-checks.test.mjs', sha256: 'b239bd3a2919b5cbe2bd4af4705f0acf83267b1254124c05df821e435f17dd1b' },
-  { name: 'cloud-client.test.mjs', sha256: '7b40b814d0aeda15606af818a84c9cd2a938521e0cfc92d9c58826b0233eb4ee' },
+  { name: 'cloud-client.test.mjs', sha256: 'f966331148fa691e9aec8dc106a4748f5d4c5ee9ec72892e22b8d760c381201c' },
   { name: 'cloud-config.test.mjs', sha256: '832034ea95b75778ab39935ae549f93985c58a1c9b856229e8e505ef2af0ca41' },
-  { name: 'cloud-credentials.test.mjs', sha256: '54ebd783e97c1712e30425cabd47d84fcd0334f33928b9875a4ebce7bf274e1f' },
+  { name: 'cloud-credentials.test.mjs', sha256: 'b02fd7d1ae8587060e62e1fd9a875a59c683d61ca9b3a56635263ec7ec88efdf' },
   { name: 'cloud-guard.test.mjs', sha256: '97f0be07141e409460f293058c0a390853e4ff14effe633a6319079d44e3b26a' },
   { name: 'cloud-images.test.mjs', sha256: 'eb046e4026bbc1443b6c16419a17e8603bfa9ff29f812f82786aa0973b8f7f51' },
   { name: 'cloud-models.test.mjs', sha256: 'a05b31ba639d9b1cae7e3ef11cadf901d6a1b86826ab9c657ec707becdb643ec' },
@@ -144,7 +144,7 @@ export const APPROVED_TEST_FILES = Object.freeze([
  * and a one-sided edit is red. Neither copy is privileged — the PAIR is the anchor, which is why
  * the failure message says "the two copies disagree" rather than "you edited the wrong file".
  */
-export const ANCHOR_MIN_PASS = 1788
+export const ANCHOR_MIN_PASS = 1790
 
 /** Second anchor for the minimum test-file count. See `ANCHOR_MIN_PASS`. */
 export const ANCHOR_MIN_TEST_FILES = 79

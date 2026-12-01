@@ -21,6 +21,8 @@ import {
   findBeaconAddon,
   maskSecret,
   readCredentials,
+  ADDON_RESCAN_MS,
+  addonCacheFresh,
   resetBeaconAddonCache,
   summarizeCredentials,
 } from '../.v2-test/targets/cloud-credentials.js'
@@ -374,6 +376,23 @@ test('C-CRD28 MARVIS_BEACON_ADDON wins over every scanned root', () => {
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('C-CRD29b the default scan expires, so a client auto-update is adopted without a restart', () => {
+  // The scan used to be memoised for the life of the process on the theory that "the addon
+  // cannot move". It can: the client updates itself, deletes the old version directory and
+  // creates a new one. A long-running DSH then kept advertising a build that no longer existed.
+  assert.equal(ADDON_RESCAN_MS, 10 * 60_000, 'ten minutes: no per-request scan, but an update lands while the user is still working')
+  assert.ok(addonCacheFresh(0, ADDON_RESCAN_MS - 1), 'fresh inside the window')
+  assert.equal(addonCacheFresh(0, ADDON_RESCAN_MS), false, 'stale exactly at the boundary')
+  assert.equal(addonCacheFresh(0, ADDON_RESCAN_MS * 10), false)
+  // Within the window the identical object comes back — the scan did not run. This holds on a
+  // machine with the client installed (an addon object) and on one without (both null).
+  resetBeaconAddonCache()
+  const first = findBeaconAddon()
+  const second = findBeaconAddon()
+  assert.equal(second, first, 'the memoised scan is reused, object identity and all')
+  resetBeaconAddonCache()
 })
 
 test('C-CRD29 the default scan is memoised, an explicit list is not', () => {
