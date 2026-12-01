@@ -217,6 +217,8 @@ timeout 120 "$DSH" "$BIN" plugin --profile <profile> remove dsh-connect-marvis
 | `MARVIS_RISK_BLOCKED`（403 / `4100404 请求被风控拦截`），或状态行说「凭据被拒、去重新登录」 | 云端把**这台机器**判成了机器流量；账号和 token 都是好的（同一 token 打钱包与续期接口仍是 200）。旧版本把它归成 `MARVIS_AUTH`，文案误导成登录失效，还把好账号打成 30 分钟的「暂停」 | 升到 **v1.21.0+**。之后会显示「风控退避 N 秒」、**不换号**、也不写 auth bench；等退避结束自动恢复。降低命中率：关掉自动换号固定一个账号、别连续发、必要时重启一次 Marvis 客户端 |
 | `session event "llm/retry" carries non-JSON-serializable data` | v1.20.0 的 `providerRetryPolicy()` 把 backoff 三个参数嵌在 `backoff` 对象里，宿主原样采用后 `localDelay()` 算出 `NaN`，重试事件过不了无损 JSON 校验 | 升到 **v1.20.1+**；原始错误被这句盖住了，升级后重试会正常发生 |
 | 诊断页「出票组件」是红的 | v1.20 起新增的一项检查：找不到 `beacon_napi.node` 时，健康检查不再全绿 | 同上；这一项出现的意义就是不让「八个绿勾配一条发不出去的请求」 |
+| 两个子开关（额度/限流）看起来是绿的但点不动 | v1.22.0 把它们在主开关关闭时设成了 `disabled` | 升级到 v1.23.0+。三个开关永远可点，各自带一句说明；主开关关着时子开关的值照样保存 |
+| 升级了 Marvis 客户端，插件还在报旧的 `clientVersion` | v1.22.0 及更早把版本号写成常量、addon 扫描按进程永久记忆 | 升级到 v1.23.0+。版本号改为取 `beacon_napi.node` 所在的版本目录，扫描十分钟过期，客户端升级后无需重启 DSH |
 | 扫码后账号不出现 | 二维码过期（默认 4 分钟） | 点「取消」重来 |
 | 微信账号「当天就过期」 | 微信登录端点只发 **2 小时**租约（QQ 是 60 天） | 不用管：后台心跳会在过半时自动续；也可点「检查登录状态」手动续 |
 | `/plugins/dsh-connect-marvis/client.js` 返回 404 | 单包路径本来就不存在 | 真实地址是 `/plugins/??dsh-connect-marvis/client.js&rev=<rev>`，从 `__DSH_BOOT__.entries` 取 |

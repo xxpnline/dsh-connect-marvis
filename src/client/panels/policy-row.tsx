@@ -49,11 +49,18 @@ export function policySwitchRow(p: PolicySwitchParams): React.ReactElement {
   const locked = Boolean(p.busy)
   const hasDirty = dirty.length > 0
 
-  const switchRow = function (ui: string, field: string, label: string, hint: string, secondary: boolean): React.ReactElement {
+  const switchRow = function (ui: string, field: string, label: string, hint: string): React.ReactElement {
     const on = Boolean((effective as unknown as Record<string, unknown>)[field])
-    // The two reason switches only matter while the master switch is on; dimming them is a
-    // statement about the effective state, not about the draft.
-    const off = locked || (secondary && !effective.autoSwitch)
+    // v1.23: every switch is always clickable.
+    //
+    // v1.22 dimmed the two reason switches whenever the master switch was off. It reads as
+    // "these are subordinate, turn the master on first" — and it is why a user looking at the
+    // panel with auto-switch off found two green toggles they could not touch. A control you
+    // cannot operate is worse than one you can operate and find ineffective: the setting is
+    // still written, still stored, still what happens the moment the master goes back on.
+    // So: default on, independently switchable, and the hint line says what the combination
+    // means instead of disabling the control to say it.
+    const off = locked
     const knob = React.createElement('span', { className: 'dcm-switch-knob' })
     return React.createElement(
       'div',
@@ -90,11 +97,13 @@ export function policySwitchRow(p: PolicySwitchParams): React.ReactElement {
     { className: 'dcm-switch-rows' },
     switchRow('marvis-auto-switch', 'autoSwitch',
       p.text.poolPolicyTitle || p.text.autoSwitchOn || 'auto',
-      p.text.poolPolicyHint || '', false),
+      p.text.poolPolicyHint || ''),
     switchRow('marvis-switch-quota', 'switchOnQuota',
-      p.text.switchQuota || 'quota', '', true),
+      p.text.switchQuota || 'quota',
+      p.text.switchQuotaHint || ''),
     switchRow('marvis-switch-ratelimit', 'switchOnRateLimit',
-      p.text.switchRateLimit || 'rate limit', '', true),
+      p.text.switchRateLimit || 'rate limit',
+      p.text.switchRateLimitHint || ''),
   )
 
   const commit: Array<React.ReactElement | null> = [

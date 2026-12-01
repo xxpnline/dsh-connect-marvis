@@ -892,8 +892,13 @@ test('C30b the draft switch state layers over the saved policy and saves only wh
   assert.equal(JSON.stringify(calls.at(-1)), JSON.stringify({ kind: 'save' }))
   findByMarker(row, 'marvis-policy-discard').props.onClick()
   assert.equal(JSON.stringify(calls.at(-1)), JSON.stringify({ kind: 'discard' }))
-  // The secondary switches follow the *effective* master switch.
-  assert.equal(findByMarker(row, 'marvis-switch-quota').props.disabled, true, 'quota switch is dimmed while the draft disables failover')
+  // v1.23: the per-reason switches are independent settings, so they stay clickable even while
+  // the master switch is off. Disabling them was what produced two green toggles nobody could
+  // operate — the setting was stored either way, only the ability to change it was taken away.
+  assert.equal(findByMarker(row, 'marvis-switch-quota').props.disabled, false, 'the reason switches stay clickable while the master switch is off')
+  assert.equal(findByMarker(row, 'marvis-switch-ratelimit').props.disabled, false)
+  findByMarker(row, 'marvis-switch-quota').props.onClick()
+  assert.equal(JSON.stringify(calls.at(-1)), JSON.stringify({ field: 'switchOnQuota', value: false }), 'a click still moves the draft')
   const cleanRow = render(t.policySwitchRow, {
     text, policy: saved, policyDraft: null, usable: 1, benched: 2,
     onDraft: () => {}, onSave: () => {}, onDiscard: () => {},
@@ -902,7 +907,7 @@ test('C30b the draft switch state layers over the saved policy and saves only wh
   assert.equal(findByMarker(cleanRow, 'marvis-switch-quota').props.disabled, false)
 })
 
-test('C31 the per-reason switches are disabled while auto-switch is off', () => {
+test('C31 the per-reason switches are clickable and carry their own hint', () => {
   const { module } = loadBundle()
   const t = module.__test
   const text = textOfFor(t)
@@ -917,8 +922,13 @@ test('C31 the per-reason switches are disabled while auto-switch is off', () => 
       pool: { policy: { autoSwitch: false, switchOnQuota: true, switchOnRateLimit: true }, usable: 1, benched: 0, file: 'pool-policy.json' },
     },
   })
-  assert.equal(findByMarker(tree, 'marvis-switch-quota').props.disabled, true)
-  assert.equal(findByMarker(tree, 'marvis-switch-ratelimit').props.disabled, true)
+  assert.equal(findByMarker(tree, 'marvis-switch-quota').props.disabled, false)
+  assert.equal(findByMarker(tree, 'marvis-switch-ratelimit').props.disabled, false)
+  // v1.23: each reason switch explains what turning it off does, instead of leaving the user to
+  // infer it from the master switch's hint.
+  const flat = JSON.stringify(tree)
+  assert.ok(flat.includes('额度用尽时切到下一个'), 'quota switch has its own hint')
+  assert.ok(flat.includes('被限流'), 'rate-limit switch has its own hint')
 })
 
 test('C32 without a pool payload the section still renders defaults, not undefined', () => {

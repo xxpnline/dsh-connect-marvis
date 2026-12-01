@@ -18,6 +18,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
+import { release as osRelease } from 'node:os'
 import { CODES, MarvisError, codeForStatus } from './errors.js'
 import { buildBusInfo, mintTicket } from './cloud-beacon.js'
 import type { Ticket, TicketContext } from './cloud-beacon.js'
@@ -44,21 +45,63 @@ export const CLOUD_USER_AGENT = `deepseek-harness/${manifestRequire('../package.
 const PROTOCOL_VERSION = '1000'
 /** Login type for the chat link specifically (NOT the Beacon login type). */
 const CHAT_LOGIN_TYPE = '6'
-/** Fixed osVersion placeholder; the endpoint does not validate it (CLOUD-FACTS §15). */
-const OS_VERSION = 'Windows-10-10.0.19045'
 /**
- * clientVersion placeholder. The endpoint does not validate it either (CLOUD-FACTS §15), and
- * r54 re-proved that: three different version strings — the old literal, the installed
- * 1.60.3600.59 and 1.60.3700.78 — all returned 200 on the same token in the same minute.
+ * Fixed osVersion placeholder, used only when the real one cannot be read.
  *
- * Kept as a literal rather than read from the install directory on purpose: probing
- * `%ProgramFiles%\\Tencent\\Marvis\\Application` on every request costs a directory scan, and a
- * version string that trails the real client by a few builds has no observable effect. The only
- * thing worse than a stale placeholder here would be a wrong *device* identifier, which is a
- * different field (`qimei36`, see `cloud-accounts.ts`). Bumped to the current build anyway so
- * that a future endpoint that starts checking it is not fed a two-year-old number.
+ * v1.23: the value sent is now `platformOsVersion()` — the actual kernel release of the machine
+ * running this code. It was a hardcoded `Windows-10-10.0.19045` (Windows 10 22H2) on every
+ * machine, including Windows 11 ones, which is exactly the kind of "obviously synthetic" field a
+ * fingerprint check can single out. The endpoint does not validate it (CLOUD-FACTS §15), so this
+ * changes nothing we can measure; it removes a lie we could not justify.
  */
-const CLIENT_VERSION = '1.60.3700.78'
+const OS_VERSION_FALLBACK = 'Windows-10-10.0.19045'
+/**
+ * clientVersion fallback. The value actually sent comes from the ticket — i.e. the version
+ * directory that supplied `beacon_napi.node`, which is the client build installed on this
+ * machine (see `clientVersionOf`).
+ *
+ * r56 re-proved the endpoint ignores this field: the same token, in the same minute, returned
+ * 200 for `1.60.3400.795`, `1.60.3700.78` and even `1.61.9999.999`. So a stale literal was never
+ * the cause of a rejection — but it also means there is no reason to keep one: the ticket already
+ * carries the true build, for free, with no extra filesystem scan.
+ */
+const CLIENT_VERSION_FALLBACK = '1.60.3700.78'
+
+/** The version string inside a path, e.g. `…/1.60.3700.78/win32-native/beacon_napi.node`. */
+function versionInPath(file: string): string {
+  for (const part of file.split(/[\\/]/)) {
+    if (/^\d+\.\d+/.test(part)) return part
+  }
+  return ''
+}
+
+/**
+ * The client build to advertise: the one that shipped this request's ticket.
+ *
+ * `ticket.addonVersion` is resolved by `findBeaconAddon()`, which walks the installer's version
+ * directories newest-first. So when the Marvis client auto-updates, the header follows on the
+ * next ticket without us shipping anything — no probing, no cache to invalidate.
+ *
+ * Falls back to the literal when the addon is missing (a machine that never installed the
+ * client): there is then no truth to copy, only the placeholder.
+ */
+export function clientVersionOf(ticket: { addonVersion?: string } | null | undefined): string {
+  const declared = ticket && typeof ticket.addonVersion === 'string' ? ticket.addonVersion.trim() : ''
+  return /^\d+\.\d+/.test(declared) ? declared : CLIENT_VERSION_FALLBACK
+}
+
+/**
+ * `Windows-<major>-<release>`, the shape the client sends, built from the real kernel release.
+ *
+ * Guarded against a non-numeric release (a future platform, or a shim in a test) by falling back
+ * to the constant rather than sending something malformed.
+ */
+export function platformOsVersion(release: string = osRelease()): string {
+  const raw = typeof release === 'string' ? release.trim() : ''
+  if (!/^\d+\.\d+/.test(raw)) return OS_VERSION_FALLBACK
+  const major = raw.split('.')[0]
+  return `Windows-${major}-${raw}`
+}
 
 export interface CloudMessage {
   role: 'system' | 'user' | 'assistant' | 'tool'
@@ -102,13 +145,13 @@ export interface ChatRequest {
 export function buildHeaders(credentials: CloudCredentials, ticket: Ticket): Record<string, string> {
   const ext = {
     qimei36: credentials.qimei36,
-    osVersion: OS_VERSION,
+    osVersion: platformOsVersion(),
     guid: credentials.guid,
     uskey: ticket.uskey,
     nonce: ticket.ticket.nonce,
     reqScene: 1,
     taskType: 'user',
-    clientVersion: CLIENT_VERSION,
+    clientVersion: clientVersionOf(ticket),
     isIoa: false,
   }
   return {
