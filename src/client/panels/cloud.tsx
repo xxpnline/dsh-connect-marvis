@@ -422,9 +422,19 @@ export function CloudPanel(props: { text: Text; data?: unknown }): React.ReactEl
         ' ',
         healthNote ? React.createElement('span', { key: 'note', className: 'dcm-muted' }, healthNote) : null,
       ),
-      list,
       // v1.22: the auto-switch toggle, here rather than on the long-gone account-pool tab.
-      React.createElement(AutoSwitchPanel, { key: 'switch', text, data: polled }),
+      // Deliberately above the list: with eight accounts the rows push anything below them off
+      // the first screen, and a control the user cannot see is the exact bug this version fixes.
+      // The counts come from the same list and bench table below, so the stats line agrees with
+      // the rows instead of claiming "usable 0".
+      React.createElement(AutoSwitchPanel, {
+        key: 'switch',
+        text,
+        data: polled,
+        usable: Math.max(0, accounts.filter((a) => !a.expired && !bench[a.openid]).length),
+        benched: Object.keys(bench).length,
+      }),
+      list,
     ),
     React.createElement(
       Section,

@@ -48,6 +48,15 @@ export interface SwitchPanelProps {
   text: Text
   /** The polled cloud-pool payload, when the dashboard happened to fetch it. */
   data?: unknown
+  /**
+   * How many accounts are usable, and how many are benched right now.
+   *
+   * Passed in rather than derived here: the cloud page already holds both numbers (the vault
+   * list and the bench table), and this component only fetches the *policy*. Without them the
+   * stats line would render "usable 0 · cooling down 0" — a wrong statement, not a neutral one.
+   */
+  usable?: number
+  benched?: number
 }
 
 /**
@@ -123,6 +132,8 @@ export function AutoSwitchPanel(props: SwitchPanelProps): React.ReactElement | n
     policy: loaded,
     policyDraft: draft,
     busy,
+    usable: typeof props.usable === 'number' ? props.usable : 0,
+    benched: typeof props.benched === 'number' ? props.benched : 0,
     onDraft: function (field: string, value: boolean) {
       setDraft(function (current) {
         const next = { ...(current || {}) } as Record<string, unknown>
