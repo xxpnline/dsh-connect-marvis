@@ -2419,6 +2419,8 @@ test('C67 the auto-switch panel renders the saved policy and no panel when the p
   // With the polled payload present the row paints from it without a round trip.
   const tree = render(t.AutoSwitchPanel, {
     text,
+    usable: 7,
+    benched: 2,
     data: {
       cloudPool: {
         ok: true,
@@ -2436,6 +2438,14 @@ test('C67 the auto-switch panel renders the saved policy and no panel when the p
   assert.equal(quota.props['aria-checked'], 'true')
   const all = JSON.stringify(tree)
   assert.match(all, /pool-policy\.json/, 'the file name is shown so the value is traceable')
+  // The stats line must not invent "usable 0" when the page already knows the counts; it was
+  // rendered as soon as the row was wired up, before the numbers were passed through.
+  assert.match(all, /可用 7 · 冷却中 2/, 'the counts come from the caller, not from defaults')
+  const withoutCounts = JSON.stringify(render(t.AutoSwitchPanel, {
+    text,
+    data: { cloudPool: { ok: true, policy: { autoSwitch: true }, policyFile: 'p.json' } },
+  }))
+  assert.match(withoutCounts, /可用 0 · 冷却中 0/, 'an absent count stays zero rather than NaN')
 })
 
 function shouldShow(module) {
