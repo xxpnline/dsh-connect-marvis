@@ -286,11 +286,19 @@ export class CloudAdapter {
    * what makes a retry possible at all; the backoff shape is DSH's documented default.
    */
   providerRetryPolicy() {
+    // DSH takes this object verbatim (`adapter.providerRetryPolicy(provider) ?? fallback`) — it
+    // never runs `resolveRetryPolicy()` over a non-nullish answer. That helper returns a FLAT
+    // policy (`initialDelayMs`/`maxDelayMs`/`jitterRatio` at the top level), and `dsh-llm-retry`
+    // reads `policy.initialDelayMs` directly. v1.20.0 nested them under `backoff`, so the delay
+    // became NaN, the `llm/retry` session event failed the lossless-JSON guard, and the turn died
+    // with `session event "llm/retry" carries non-JSON-serializable data`.
     return {
       mode: 'normal' as const,
       maxRetries: 5,
       retryableCodes: ['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', CODES.TRANSPORT, CODES.TIMEOUT, CODES.GATEWAY_ERROR, CODES.INTERNAL],
-      backoff: { initialDelayMs: 500, maxDelayMs: 10000, jitterRatio: 0.1 },
+      initialDelayMs: 500,
+      maxDelayMs: 10000,
+      jitterRatio: 0.1,
     }
   }
 

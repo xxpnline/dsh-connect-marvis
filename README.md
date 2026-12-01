@@ -204,7 +204,7 @@ node lib/bin.js version
 
 ## 状态
 
-当前版本 **`1.20.0`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1762 tests / 1761 pass / 0 fail / 1 skip**
+当前版本 **`1.20.1`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1763 tests / 1762 pass / 0 fail / 1 skip**
 （v0.7.1 首次落盘时为 1440/1439；随后修四个 Windows 文件锁缺陷与两处并发自伤新增 D122–D132 十一条、收紧 D130 与一批
 计时断言，两份通过数下限 1439→1441→1443→1447→1450→1452→1456→1461→1466→1467→1476→1481→1485（1456 是 R9 新增 B-CA09/B-CA10、T47 改写、密钥规则自测与两处临时文件权限测试后的值；1461 是 G5/G6 获得产品入口后的值；1466 是 R9e 补上 G5 成功路径与目录作用域三条测试后的值；1467 是 S25 把两个 HTTP 读取点钉到同一个 scope 后的值；1476 是修"字段存在但形状错误"五个测试并把三个把错误行为写成断言的旧测试改对之后的当前值；1481 是数组不算对象、快照日表损坏即拒绝之后的值；1485 是把锁的截止期从不跳变的单调时钟上量、并给"墙钟往前跳"和"墙钟冻结"各加一条测试之后的当前值。**注意：1444/1445/1448 只在早期草稿注释里出现过，1463 只是"新增了 R9-N2/R9-N3"的那个测试数，1470、1472、1483 是注释或工作区里写过而没有任何提交携带过的值，这些都从未作为常量提交**（`git log -S` 可查），历史数不追溯改写）；
 两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`PILOT_MODULES 3/3`、`SCANNED_NODE_FILES 53`）；
@@ -394,6 +394,67 @@ kind 列必须是定宽且无背景；外加一条通用规则：**任何设置�
 是一行无用的重复声明（它永远和 `.dcm-actions` 一起用，后者已经声明了 flex），顺手删掉。
 
 存储格式、写动作（18 个）、其余路由都没变。
+
+## v1.20.1：重试策略多包了一层，把每一轮对话都打死了
+
+v1.20.0 的十七处修复里有一处是我自己写错的，而且是**装上去就会立刻炸**的那种：只要某个请求失败
+到值得重试，整轮对话就会以一句和失败本身毫无关系的话结束——
+
+```
+本轮运行失败  session event "llm/retry" carries non-JSON-serializable data
+```
+
+### 发生了什么
+
+v1.20.0 之前，云端适配器的 `providerRetryPolicy()` 返回 `undefined`，宿主 `dsh-llm-retry` 就用自己
+的默认策略，而我们从来没能进入重试分支（753 步里 `llm/retry` 事件 0 条）。v1.20.0 第一次真的返回了
+一个策略，形状写成了**配置形状**：
+
+```js
+{ mode: 'normal', maxRetries: 5, retryableCodes: [...],
+  backoff: { initialDelayMs: 500, maxDelayMs: 10000, jitterRatio: 0.1 } }   // ← 多包了一层
+```
+
+宿主这边是 `adapter.providerRetryPolicy(provider) ?? resolveRetryPolicy(undefined, ...)`：**只要有
+返回值就原样采用**，不会再拿 `resolveRetryPolicy()` 加工一遍，也就没人去拆 `backoff`。而
+`dsh-llm-retry` 的 `localDelay()` 读的是策略**顶层**的 `initialDelayMs / maxDelayMs / jitterRatio`
+（`ResolvedRetryPolicy` 是扁平结构，和 `resolveRetryPolicy()` 的返回值一致）。三个字段都取到
+`undefined`，算出的 `delayMs` 是 `NaN`。
+
+`NaN` 不是合法 JSON 值。宿主把重试事件写进会话前要过一遍无损 JSON 校验
+（`snapshotJsonValue`，`session event … carries non-JSON-serializable data` 就是它抛的），于是：
+
+1. `agent.session.append('llm/retry', …)` 抛错；
+2. 这个抛错发生在 `agent/request-error` 瀑布的监听器里，而 `backoff()` 的 append 在等待之前；
+3. 异常穿透出来，`agent-loop` 看到的是一个非 retry 的异常，**整个 turn 直接以 error 结束**。
+
+本该被重试的一次 400，变成了终止整轮的错误；原始错误信息被这句校验错误覆盖，看上去像插件把会话写坏了。
+
+### 为什么测试没拦住
+
+v1.20.0 加的那条断言只检查了「策略里含 `CODES.TRANSPORT` / `CODES.TIMEOUT` / `'TIMEOUT'`」——
+它验证的是**我记得要哪些重试码**，而不是**宿主能不能读这个对象**。三个 `backoff` 字段一次都没被
+读过，而 `NaN` 只有在真正跑一遍 `localDelay()`、再把结果过一遍无损 JSON 校验时才会暴露。
+
+### 修法
+
+`providerRetryPolicy()` 返回**已解析的扁平结构**，与宿主 `resolveRetryPolicy()` 的输出同形：
+
+```js
+{ mode: 'normal', maxRetries: 5, retryableCodes: [...],
+  initialDelayMs: 500, maxDelayMs: 10000, jitterRatio: 0.1 }
+```
+
+新增 **C-ADP50**，它不检查「我记得的重试码」，而是把宿主的 `localDelay()` 逐语句复刻一遍：
+断言 `initialDelayMs / maxDelayMs / jitterRatio` 都在**顶层**、断言 `'backoff' in policy === false`、
+用这份策略算出 `delayMs` 并断言 `Number.isFinite(delayMs)`，最后把宿主会写进会话的那条事件拿去
+做 JSON 往返。反向也钉住了：同一段计算套在嵌套形状上会得到 `NaN`、JSON 往返失败——所以这条测试
+在 v1.20.0 的代码上必然红。
+
+### 数值
+
+测试 1762 → **1763**（1726 条 + C-ADP50），测试文件 78 不变，两处通过数下限 1761 → **1762**；
+模块 53、导出绑定 381、数据路由 31、写动作 18 均不变。
 
 ## v1.20.0：把一次真实会话拆开看，修掉它暴露的十七个缺陷
 
@@ -987,7 +1048,7 @@ DSH 又把 `QUOTA` 的文案整句换成「当前请求的额度已用尽」—�
 
 防假绿闸（v0.7.1 起，v0.8.0/v0.9.x/v1.0/v1.1/v1.2/v1.3/v1.5/v1.6/v1.7/v1.8/v1.9/v1.10 抬下限）：`verify:map`（批准集合锚定在 `scripts/approved-modules.mjs` 代码里）、
 `verify:coverage`（每个批准模块必须有直测或声明的可达间接测试）、`verify:surface`
-（52 模块 × 369 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1761、
+（52 模块 × 369 个导出绑定）、**`verify:tests`**（真跑全套，要求 `# fail 0`、通过数 ≥1762、
 测试文件数 ≥76——删测试只会让套件变小而不会变红，下限才是让它变红的东西；测试文件另有一份
 逐字节摘要锚在 `scripts/approved-tests.mjs`）、**`verify:env`**（三层：环境名白名单 + `process` 成员白名单 + 11 种禁用标识符；
 `src/*.ts` 的 AST 形状检查——环境名必须在读取点写字面量，禁计算键/枚举/运行时拼装；
