@@ -97,6 +97,60 @@ test('P131: a cancelled wait finishes as ABORTED without any HTTP call', async (
   assert.equal(chunks[0].reason.kind, 'aborted')
 })
 
+test('P137: the pacing slot is released at send time, not when it was reserved', async () => {
+  // v1.24.2. Reservation happens before minting; the interval must be measured from the moment
+  // the request actually leaves, otherwise a slow mint silently shortens the gap the endpoint
+  // sees. `paceSettle(id, true)` must land after `pace`, before `fetch`, exactly once.
+  resetRiskGuard()
+  const order = []
+  let settled = null
+  const adapter = adapterWith(
+    async () => {
+      order.push('fetch')
+      return okBody()
+    },
+    {
+      pace: async () => {
+        order.push('pace')
+        return 7
+      },
+      paceSettle: (id, sent) => {
+        order.push('settle')
+        settled = { id, sent }
+      },
+    },
+  )
+  const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: 'hello' }] }))
+  assert.deepEqual(order, ['pace', 'settle', 'fetch'], 'the interval starts when the bytes leave')
+  assert.deepEqual(settled, { id: 7, sent: true })
+  assert.equal(chunks.at(-1).reason.kind, 'stop')
+})
+
+test('P138: a wait cancelled inside the gate never settles and never reaches the wire', async () => {
+  // The gate rejects before returning a slot id. Nothing was reserved and nothing was sent, so
+  // the adapter must not invent a settle for it — and the finish must be ABORTED, not an error.
+  resetRiskGuard()
+  const settled = []
+  let fetched = 0
+  const adapter = adapterWith(
+    async () => {
+      fetched += 1
+      return okBody()
+    },
+    {
+      pace: async () => {
+        throw new PaceAborted()
+      },
+      paceSettle: (id, sent) => { settled.push({ id, sent }) },
+    },
+  )
+  const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: 'hello' }] }))
+  const last = chunks.at(-1)
+  assert.equal(last.reason.kind, 'aborted')
+  assert.equal(fetched, 0, 'no HTTP call may happen after a cancelled wait')
+  assert.deepEqual(settled, [], 'no slot was handed out, so none may be settled')
+})
+
 test('P132: an absent gate leaves the bare adapter alone (unit tests keep working)', async () => {
   resetRiskGuard()
   const adapter = adapterWith(async () => okBody())

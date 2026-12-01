@@ -232,6 +232,13 @@ export interface CloudAdapterOptions {
    * the same window instead of each holding its own.
    */
   pace?: (signal?: AbortSignal) => Promise<unknown>
+  /**
+   * Release a slot claimed by `pace`.
+   *
+   * `sent: true` means the request is leaving now, so the interval restarts here. `false` means
+   * it never left (mint failed, the turn was cancelled) and the reservation should just lapse.
+   */
+  paceSettle?: (id: unknown, sent: boolean) => void
 }
 
 const LOCALE_NAME = { 'zh-CN': 'Marvis 云端（免客户端）', en: 'Marvis Cloud (client-free)' }
@@ -297,6 +304,7 @@ export class CloudAdapter {
    * minute), so one process-wide gate — not one per call — is the only shape that helps.
    */
   readonly #pace: ((signal?: AbortSignal) => Promise<unknown>) | undefined
+  readonly #paceSettle: ((id: unknown, sent: boolean) => void) | undefined
   /** Observes a risk block so the console can show the last window, not just "right now". */
   readonly #onRiskBlock: ((at: number) => void) | undefined
   /** Observes recovery, which closes the recorded window. */
@@ -340,6 +348,7 @@ export class CloudAdapter {
     this.#requestTimeoutMs = positiveOr(options.config?.requestTimeoutMs, CLOUD_REQUEST_TIMEOUT_MS)
     this.#idleTimeoutMs = positiveOr(options.config?.idleTimeoutMs, CLOUD_IDLE_TIMEOUT_MS)
     this.#pace = options.pace
+    this.#paceSettle = options.paceSettle
     this.#onRiskBlock = options.onRiskBlock
     this.#onRiskClear = options.onRiskClear
   }
@@ -949,9 +958,10 @@ export class CloudAdapter {
     //
     // Placed before `AbortSignal.timeout` on purpose: the request ceiling measures the request,
     // not the queue, so a long wait for a slot must not eat the caller's budget.
+    let paceSlot: unknown = null
     if (this.#pace) {
       try {
-        await this.#pace(options.signal)
+        paceSlot = await this.#pace(options.signal)
       } catch (err) {
         yield* finishError(err instanceof PaceAborted ? new MarvisError(CODES.ABORTED) : err)
         return
@@ -982,6 +992,10 @@ export class CloudAdapter {
       for (;;) {
         try {
           const { headers } = this.#client.prepare(model.id)
+          // v1.24.2: the slot is released here, not when it was reserved. Minting can take
+          // seconds; measuring the gap from the reservation let the endpoint see two requests
+          // bunched together while our own ledger showed a clean interval.
+          if (paceSlot !== null && this.#paceSettle) this.#paceSettle(paceSlot, true)
           response = await this.#client.post(
             {
               model: model.id,

@@ -208,7 +208,8 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
             return credentialsFromAccount(next)
           },
           // v1.24: the gate. Waits for a machine-wide slot before the first byte goes out.
-          ...(cloudPacer ? { pace: (signal?: AbortSignal) => cloudPacer.acquire(signal) } : {}),
+          ...(cloudPacer ? { pace: (signal?: AbortSignal) => cloudPacer.acquire(signal),
+            paceSettle: (id: unknown, sent: boolean) => { void cloudPacer.settle(Number(id), sent) }, } : {}),
           // v1.24: the durable half of the risk history. `cloud-guard` stays in memory on
           // purpose; this records *when* it happened so the console can show the window after
           // it is over. Fire-and-forget: history must never delay a turn.
