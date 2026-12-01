@@ -25,6 +25,7 @@ import { CapabilitiesTab } from './panels/capabilities.js'
 import { policySwitchRow } from './panels/policy-row.js'
 import { DiagnosticsTab } from './panels/diagnostics.js'
 import { accountLine, readCredits, creditText } from './panels/cloud-parts.js'
+import { AutoSwitchPanel, readPolicy as readSwitchPolicy, readPolicyFile } from './panels/switch-panel.js'
 import { mergeDraft, dirtyKeys, toggleDraftField } from './draft.js'
 
 export const inject = ['slots']
@@ -164,4 +165,6 @@ export const __test = {
   publishAccounts,
   // v1.21 seam: the host badge our single-slot label replaces for every foreign provider.
   modelBadgeText,
+  // v1.22 seam: the auto-switch panel that finally made the policy row reachable again.
+  AutoSwitchPanel, readSwitchPolicy, readPolicyFile,
 }

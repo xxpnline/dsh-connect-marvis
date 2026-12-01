@@ -46,8 +46,19 @@ const PROTOCOL_VERSION = '1000'
 const CHAT_LOGIN_TYPE = '6'
 /** Fixed osVersion placeholder; the endpoint does not validate it (CLOUD-FACTS §15). */
 const OS_VERSION = 'Windows-10-10.0.19045'
-/** clientVersion placeholder; not validated either (CLOUD-FACTS §15). */
-const CLIENT_VERSION = '1.60.3400.795'
+/**
+ * clientVersion placeholder. The endpoint does not validate it either (CLOUD-FACTS §15), and
+ * r54 re-proved that: three different version strings — the old literal, the installed
+ * 1.60.3600.59 and 1.60.3700.78 — all returned 200 on the same token in the same minute.
+ *
+ * Kept as a literal rather than read from the install directory on purpose: probing
+ * `%ProgramFiles%\\Tencent\\Marvis\\Application` on every request costs a directory scan, and a
+ * version string that trails the real client by a few builds has no observable effect. The only
+ * thing worse than a stale placeholder here would be a wrong *device* identifier, which is a
+ * different field (`qimei36`, see `cloud-accounts.ts`). Bumped to the current build anyway so
+ * that a future endpoint that starts checking it is not fed a two-year-old number.
+ */
+const CLIENT_VERSION = '1.60.3700.78'
 
 export interface CloudMessage {
   role: 'system' | 'user' | 'assistant' | 'tool'

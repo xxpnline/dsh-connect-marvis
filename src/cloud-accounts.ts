@@ -55,6 +55,17 @@ export interface CloudAccountRecord {
   accessToken: string
   refreshToken: string
   guid: string
+  /**
+   * The device fingerprint the client sends in \`Ual-Access-MarvisExt\` (v1.22).
+   *
+   * Optional and only ever a copy of what the captured cookie said. Before this the record had no
+   * such field and \`credentialsFromAccount()\` filled the slot with \`guid\`, which is a
+   * different value: the live cookie on this machine carries a 36-char qimei and a different guid
+   * at the same time. The endpoint did not reject the substitution (it did not reject anything
+   * during the r54 block), so this is correctness debt rather than the fix for that incident — a
+   * forged device id is exactly the kind of thing a classifier remembers.
+   */
+  qimei36?: string
   /** Unix seconds, advisory (the upstream accepts an expired token for a while). */
   expiresAt: number
   savedAt: number
@@ -110,6 +121,9 @@ function normalizeRecord(raw: unknown): CloudAccountRecord | null {
     accessToken,
     refreshToken: str(raw.refreshToken),
     guid: str(raw.guid),
+    // Empty means "this vault predates the field": leave it out rather than writing "" so the
+    // credential builder can fall back on purpose and a re-import can fill it later.
+    ...(str(raw.qimei36) ? { qimei36: str(raw.qimei36) } : {}),
     expiresAt: num(raw.expiresAt),
     savedAt: num(raw.savedAt),
   }
@@ -283,7 +297,10 @@ export function credentialsFromAccount(record: CloudAccountRecord, cookieDb = ''
     accessToken: record.accessToken,
     openid: record.openid,
     guid: record.guid,
-    qimei36: record.guid,
+    // Never \`record.guid\`: those are two different identifiers, and the vault only lacks the
+    // qimei when the record predates v1.22. Falling back is visible to the caller as the same
+    // value, but at least it is a fallback and not a claim that the device id IS the guid.
+    qimei36: record.qimei36 || record.guid,
     loginType: record.loginType,
     refreshToken: record.refreshToken,
     expiresAt: record.expiresAt,
@@ -311,6 +328,9 @@ export function importLiveAccount(options: CloudAccountsOptions = {}): CloudAcco
     accessToken: credentials.accessToken,
     refreshToken: credentials.refreshToken,
     guid: credentials.guid,
+    // The live cookie is the only place the real device id exists; capture it now so a later
+    // chat call does not have to substitute the guid. Optional: older cookie shapes omit it.
+    ...(credentials.qimei36 ? { qimei36: credentials.qimei36 } : {}),
     expiresAt: credentials.expiresAt,
     savedAt: nowMs,
   }

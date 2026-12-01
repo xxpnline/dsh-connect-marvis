@@ -44,7 +44,26 @@ export const DEFAULT_BENCH_QUOTA_MS = 30 * 60 * 1000
 export const DEFAULT_BENCH_RATE_LIMIT_MS = 5 * 60 * 1000
 
 export const DEFAULT_POLICY = Object.freeze({
-  autoSwitch: true,
+  /**
+   * v1.22: off by default.
+   *
+   * Switching accounts on a failure looks like resilience and behaves like amplification. The
+   * cloud endpoint's risk control (403 / 4100404) is decided per machine, not per account — our
+   * probes in r54 hit all eight accounts from one host inside one minute — so rotation cannot
+   * find a clean account, it only multiplies the request rate that got the machine flagged.
+   * A block also arrives as a plain failure with no retry hint, which makes "try the next
+   * account" the most tempting and the most damaging response.
+   *
+   * `switchableOn()` already refuses to rotate on RISK_BLOCKED; this changes the default for
+   * the remaining reasons (AUTH / QUOTA / rate limit). Users who deliberately want failover
+   * still have the switch on the cloud page, and it is one click, not a config edit.
+   *
+   * Note this is the *stored* default. `config.autoSwitch` in `config.ts` stays true on
+   * purpose: `adapter.poolPolicy()` computes `stored.autoSwitch && flags.autoSwitch !== false`,
+   * so config can only narrow the switch, never widen it. A false config default would make
+   * the UI switch a no-op.
+   */
+  autoSwitch: false,
   switchOnAuth: true,
   switchOnQuota: true,
   switchOnRateLimit: true,

@@ -187,7 +187,7 @@ test('XP702 normalizePolicy drops unknown keys', () => {
 
 test('XP703 normalizePolicy defaults', () => {
   const p = normalizePolicy({});
-  assert.equal(p.autoSwitch, true);
+  assert.equal(p.autoSwitch, false);
   assert.equal(p.maxSwitchesPerCall, 2);
   assert.equal(p.switchOnAuth, true);
 });

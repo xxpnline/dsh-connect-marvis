@@ -18,6 +18,7 @@
  * Migrated verbatim from lib/limiter.js (v0.5.1) — behavior unchanged, types added.
  */
 
+import { renameSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { readState, STATE_DEFAULTS, stateDir, updateState } from './state-store.js'
@@ -292,14 +293,48 @@ interface LimiterStore {
   update<T>(mutate: (current: LimiterState) => StoreUpdate<T>): Promise<StoreUpdate<T>>
 }
 
+/**
+ * Read the limiter state, rebuilding it when the file on disk is unreadable.
+ *
+ * v1.22. `limiter.json` is a *local* guard: its whole job is to slow this machine down, and
+ * losing it costs one burst. Treating a damaged file as fail-closed therefore bought nothing
+ * and cost everything — a 10-byte `undefined\n` left behind by an interrupted write made the
+ * diagnostics page report `ok:false` forever, because nothing in the read path could ever
+ * replace the file: only a successful write would, and the reader that refuses to start never
+ * writes.
+ *
+ * A corrupt limiter file is now moved aside (`.corrupt-<timestamp>`, kept for a post-mortem)
+ * and the defaults are returned, so the next `updateState` writes a clean file. The budget
+ * gate deliberately does NOT do this: its number is money, and a silent reset there would
+ * hand out a fresh allowance. The distinction is "what does losing this cost".
+ */
+async function readLimiterState(path: string): Promise<LimiterState> {
+  try {
+    return readState(path, STATE_DEFAULTS.limiter) as unknown as LimiterState
+  } catch {
+    try {
+      // Keep the evidence: a corrupt file is a bug report, and renaming is the only way the
+      // next write is allowed to replace it.
+      renameSync(path, `${path}.corrupt-${Date.now()}`)
+    } catch {
+      /* the move is best effort: a read-only state dir must still answer with defaults */
+    }
+    return JSON.parse(JSON.stringify(STATE_DEFAULTS.limiter)) as LimiterState
+  }
+}
+
 export function createLimiterStore({ file, home, config = {}, env = process.env }: CreateLimiterStoreOptions = {}): LimiterStore {
   const path = file ?? join(config.stateDir || stateDir({ home, env }), 'limiter.json')
   return {
     path,
     async read() {
-      return readState(path, STATE_DEFAULTS.limiter) as unknown as LimiterState
+      return readLimiterState(path)
     },
     async update<T>(mutate: (current: LimiterState) => StoreUpdate<T>): Promise<StoreUpdate<T>> {
+      // Heal before locking: `updateState` reads inside its own critical section and would throw
+      // on the same damaged file, so the quarantine has to happen first. A missing file reads as
+      // defaults, which is exactly what the update should merge into.
+      await readLimiterState(path)
       let produced: StoreUpdate<T> | undefined
       await updateState<LimiterState>(path, STATE_DEFAULTS.limiter, (current) => {
         produced = mutate(current)

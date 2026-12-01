@@ -17,6 +17,7 @@ import {
   cloudAccountsPath,
   exchangeCallback,
   listAccounts,
+  credentialsFromAccount,
   maskAccount,
   parseCallback,
   readCloudAccounts,
@@ -278,6 +279,34 @@ test('K-ACC16 a renewed vault still projects no token material', () => {
     assert.ok(!json.includes('mv_renewed_secret'), 'the HTTP projection must stay token-free after a renewal')
     assert.equal(view.expiresAt, 1_900_000_000)
     assert.equal(view.expired, false)
+  } finally {
+    box.dispose()
+  }
+})
+
+test('K-ACC18 the vault keeps the device qimei36 instead of stamping the guid over it', () => {
+  const box = sandbox()
+  try {
+    // v1.22. `credentialsFromAccount()` used to answer `qimei36: record.guid` unconditionally,
+    // which is a different identifier: on this machine the live cookie carried a 36-char qimei
+    // and an unrelated guid at the same time. The vault had no field to hold the real value, so
+    // it was lost on capture and forged on every send.
+    upsertAccount(record('openid-hhhh', { guid: 'guid-aaaa', qimei36: 'qimei-device-0001' }), box)
+    const stored = readCloudAccounts(box).accounts.find((a) => a.openid === 'openid-hhhh')
+    assert.equal(stored.qimei36, 'qimei-device-0001', 'the real device id survives a round trip')
+    assert.equal(credentialsFromAccount(stored).qimei36, 'qimei-device-0001')
+
+    // A record written before the field existed has no qimei; the fallback is explicit rather
+    // than silently identical, and re-importing the live cookie is what fills it in.
+    upsertAccount(record('openid-iiii', { guid: 'guid-bbbb' }), box)
+    const legacy = readCloudAccounts(box).accounts.find((a) => a.openid === 'openid-iiii')
+    assert.equal('qimei36' in legacy, false, 'an absent qimei stays absent on disk')
+    assert.equal(credentialsFromAccount(legacy).qimei36, 'guid-bbbb', 'the fallback is visible, not asserted as truth')
+
+    // Never the empty string: a blank value would be sent as a blank header field.
+    upsertAccount(record('openid-jjjj', { qimei36: '' }), box)
+    const blank = readCloudAccounts(box).accounts.find((a) => a.openid === 'openid-jjjj')
+    assert.equal('qimei36' in blank, false)
   } finally {
     box.dispose()
   }

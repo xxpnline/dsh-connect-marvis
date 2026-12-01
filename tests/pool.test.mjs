@@ -28,8 +28,10 @@ function tempDir() {
   return mkdtempSync(join(tmpdir(), 'marvis-pool-'))
 }
 
-test('P01 defaults: switching is on for auth, quota and a preflight 429', () => {
-  assert.equal(DEFAULT_POLICY.autoSwitch, true)
+test('P01 defaults: switching is off, and the per-reason switches stay ready', () => {
+  // v1.22: off by default. The cloud endpoint's risk control is decided per machine, so
+  // rotation cannot find a clean account -- it only raises the density that caused the block.
+  assert.equal(DEFAULT_POLICY.autoSwitch, false)
   assert.equal(DEFAULT_POLICY.switchOnAuth, true)
   assert.equal(DEFAULT_POLICY.switchOnQuota, true)
   assert.equal(DEFAULT_POLICY.switchOnRateLimit, true)
@@ -45,7 +47,7 @@ test('P02 normalizePolicy drops unknown keys and clamps the numbers', () => {
     benchAuthMs: 1e12,
     evil: 'rm -rf',
   })
-  assert.equal(policy.autoSwitch, true, 'non-boolean keeps the default')
+  assert.equal(policy.autoSwitch, false, 'non-boolean keeps the default')
   assert.equal(policy.switchOnQuota, false)
   assert.equal(policy.maxSwitchesPerCall, 5, 'capped at 5')
   assert.equal(policy.benchQuotaMs, 0, 'negative clamps to 0')
@@ -63,7 +65,7 @@ test('P03 policyPath follows MARVIS_STATE_DIR and the plugin state directory', (
 test('P04 a missing file means defaults, not an error', () => {
   const dir = tempDir()
   const policy = readPolicy({ home: dir, env: {} })
-  assert.equal(policy.autoSwitch, true)
+  assert.equal(policy.autoSwitch, false)
   assert.equal(policy.file, policyPath(dir, {}))
 })
 
@@ -73,7 +75,7 @@ test('P05 a corrupt file degrades to defaults instead of failing the turn', () =
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file, '{ this is not json', 'utf8')
   const policy = readPolicy({ home: dir, env: {} })
-  assert.equal(policy.autoSwitch, true)
+  assert.equal(policy.autoSwitch, false)
   assert.equal(policy.switchOnQuota, true)
 })
 
@@ -90,7 +92,9 @@ test('P06 writePolicy persists a sanitized partial patch and returns the merge',
 })
 
 test('P07 switchableOn maps each code to its flag and respects the master switch', () => {
-  const base = { ...DEFAULT_POLICY }
+  // v1.22: the defaults now have the master switch off, so the per-code expectations turn it
+  // back on explicitly -- this test is about the mapping, not about the shipped default.
+  const base = { ...DEFAULT_POLICY, autoSwitch: true }
   assert.equal(switchableOn(CODES.AUTH, base), true)
   assert.equal(switchableOn(CODES.QUOTA, base), true)
   assert.equal(switchableOn(CODES.RATE_LIMITED, base), true)

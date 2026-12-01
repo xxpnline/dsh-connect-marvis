@@ -21,7 +21,7 @@ import { DEFAULT_POLICY, POLICY_SCHEMA, POOL_POLICY_FILE, benchMsFor, describeCa
 test('O100 pool constants expose the shipped defaults', () => {
   assert.equal(POOL_POLICY_FILE, 'pool-policy.json')
   assert.equal(DEFAULT_POLICY.maxSwitchesPerCall, 2)
-  assert.equal(DEFAULT_POLICY.autoSwitch, true)
+  assert.equal(DEFAULT_POLICY.autoSwitch, false)
   assert.equal(Object.isFrozen(DEFAULT_POLICY), true)
 })
 test('O101 POLICY_SCHEMA documents every default key', () => {
@@ -82,7 +82,7 @@ test('O112 writePolicy merges a patch and persists it', async () => {
   await writePolicy({ home, env: {} }, { switchOnQuota: false })
   const p = readPolicy({ home, env: {} })
   assert.equal(p.switchOnQuota, false)
-  assert.equal(p.autoSwitch, true)
+  assert.equal(p.autoSwitch, false)
 })
 test('O113 writePolicy records an updatedAt timestamp', async () => {
   const home = tmpDir()
