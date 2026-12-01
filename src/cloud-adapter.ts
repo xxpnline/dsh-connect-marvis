@@ -849,6 +849,21 @@ export class CloudAdapter {
       const key = credentials.openid
       let pending = this.#refreshInFlight.get(key)
       if (!pending) {
+        // v1.24.17: a renewal started by a turn is a request too.
+        //
+        // The pacer guards the chat POST, but this exchange happens BEFORE it (a renewal must
+        // finish before we can decide which token to send), so a turn that needs renewal put two
+        // requests on the wire with nothing between them — and the renewal is the one nobody
+        // asked for. Give it its own slot; if the gate cannot be reached, proceed anyway:
+        // renewal is advisory and must never be the reason a turn fails.
+        if (this.#pace) {
+          try {
+            const slot = await this.#pace(undefined)
+            if (slot !== null && this.#paceSettle) this.#paceSettle(slot, true)
+          } catch {
+            /* the gate is an optimisation here, not a precondition */
+          }
+        }
         pending = this.#refresh(credentials)
         this.#refreshInFlight.set(key, pending)
         void pending.catch(() => {}).then(() => this.#refreshInFlight.delete(key))
