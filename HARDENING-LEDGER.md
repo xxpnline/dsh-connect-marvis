@@ -456,3 +456,33 @@ payload（界面要重写轮询），要么让用户点完看不到任何东西�
 全量 **1885 tests / 1884 pass / 0 fail / 1 skip / 97 文件**；地板 1880 → **1884**、96 → **97**。
 
 **提交**：`v1.24.7 hardening R15：过期的风控记录不该一直叫「上次风控」`
+
+## R16 — 换号换到一个明知答不了的账号，等于白送一个请求
+
+**问题**：`pickCloudAccount` 会跳过冷却中的、和没有 access token 的账号，也会**故意保留**过期但可
+续期的账号（租约是建议性的，`ensureFreshCredentials` 会在调用前续）。但一个**租约已经过期、又没
+有 refresh token** 的账号没有任何回到有效 token 的路径：那一发是注定 401，适配器接着会发第二个
+请求、给这个账号加 30 分钟 auth 冷却，再给那台「按请求密度判定」的机器记上一笔。
+
+**规则因此不是「过期就不能用」，而是「没有回到有效 token 的路就不能用」**：过期只说明我们需要那
+条路，refresh token 说明那条路在不在。
+
+**修法**（`src/cloud-pool.ts`）：新增私有 `canStillAnswer(account, nowMs)`，`pickCloudAccount` 的
+candidates 过滤里从 `return Boolean(account.accessToken)` 换成 `if (!account.accessToken) return false; return canStillAnswer(account, now)`。
+
+三条刻意不做的判断（都写进了注释）：
+- 过期本身不淘汰（R16b）—— 有过期但有 refresh token 的账号正是换号存在的理由；
+- `expiresAt: 0` 是「租约未知」不是「已死」（R16e）—— 当成死会把所有早期记录默默踢出池子；
+- 健康但没有 refresh token 的账号照用（R16c）—— 现在不需要续，就不需要路。
+
+**测试踩坑**：第一版 R16a/R16d 把「死账号」放在 vault 列表**第一位**（它是 `active`），而
+`pickCloudAccount` 只在 `exclude` 里才跳过 active；于是 R16a 通过是因为根本没选到它（假绿），
+R16d 失败是因为它被当成候选返回。改成「active 是健康的，死账号排在它后面」才真正测到过滤逻辑 ——
+**测试的通过/失败都得是可解释的，而不是「恰好没走到那一行」**。
+
+**测试**：`tests/cloud-pool-dead.test.mjs` R16a–R16e 5/5；`tests/cloud-pool.test.mjs` 全部原有断言
+不受影响（显式构造的记录都带 refresh token 或未过期）。
+
+全量 **1890 tests / 1889 pass / 0 fail / 1 skip / 98 文件**；地板 1884 → **1889**、97 → **98**。
+
+**提交**：`v1.24.8 hardening R16：换号换到一个明知答不了的账号，等于白送一个请求`
