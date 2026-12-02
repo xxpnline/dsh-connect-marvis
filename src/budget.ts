@@ -18,7 +18,7 @@ import { join } from 'node:path'
 
 import { readState, STATE_DEFAULTS, stateDir } from './state-store.js'
 import { CODES, MarvisError } from './errors.js'
-import { BUDGET_RULE, checkBudget as checkUsageBudget, migrateBudget } from './usage.js'
+import { BUDGET_RULE, checkBudget as checkUsageBudget, localDayKey, migrateBudget } from './usage.js'
 
 /** The only config fields this read-only gate consumes (real source: ./config.js). */
 interface BudgetConfig {
@@ -67,8 +67,12 @@ export function usagePath({ home, config, env = process.env }: BudgetPathOptions
   return join(config.stateDir || stateDir({ home, env }), 'usage.json')
 }
 
+/**
+ * The day the counter belongs to. Local, not UTC (v1.24.29): a daily allowance that rolls over
+ * at 08:00 local is a different feature from the one the setting promises.
+ */
 export function todayKey(now: number = Date.now()): string {
-  return new Date(now).toISOString().slice(0, 10)
+  return localDayKey(now)
 }
 
 /**
@@ -134,8 +138,13 @@ export function readBudget({ home, config, env = process.env, now = Date.now() }
   // 0 is allowed on purpose: it means "let the accounts decide" (v1.18).
   const limit = Math.max(0, Math.floor(Number(config.budgetDailyTokens) || 0))
   const unlimited = limit <= 0
-  const day = (state as { days?: Record<string, { input?: number; output?: number; cached?: number; total?: number }> })
-    .days?.[date]
+  // v1.24.29: today's components come from the local bucket when the file has one; `days`
+  // stays the UTC-keyed history and remains the fallback for a file written before the split.
+  const shapes = state as {
+    days?: Record<string, { input?: number; output?: number; cached?: number; total?: number }>
+    localDays?: Record<string, { input?: number; output?: number; cached?: number; total?: number }>
+  }
+  const day = shapes.localDays?.[date] ?? shapes.days?.[date]
   return {
     path: file,
     date,

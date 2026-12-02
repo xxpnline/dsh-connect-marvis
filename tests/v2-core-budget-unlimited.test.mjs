@@ -11,7 +11,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { checkBudget, dayKey } from '../.v2-test/targets/usage.js'
+import { BUDGET_BASIS, checkBudget, dayKey } from '../.v2-test/targets/usage.js'
 import { readBudget } from '../.v2-test/targets/budget.js'
 import { Config, normalizeConfig } from '../.v2-test/targets/config.js'
 import { budgetView } from '../.v2-test/targets/web-routes-views.js'
@@ -78,7 +78,7 @@ test('U205 readBudget reports the zero limit as unlimited instead of "one"', () 
 
 test('U206 the HTTP projection carries unlimited and keeps the ledger visible', () => {
   const state = {
-    budget: { date: TODAY, usedTokens: 12345678, rule: 'input+output' },
+    budget: { date: TODAY, usedTokens: 12345678, rule: 'input+output', basis: BUDGET_BASIS },
     days: { [TODAY]: { input: 5000, output: 4000, cached: 12300000, total: 12309000 } },
   }
   const view = budgetView(state, normalizeConfig({ budgetDailyTokens: 0 }), NOW)

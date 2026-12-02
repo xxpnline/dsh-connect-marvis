@@ -96,6 +96,8 @@ interface BudgetState {
   usedTokens: number
   /** Which rule wrote `usedTokens`. Absent means a pre-v1.17 file (cache charged at 1:1). */
   rule?: string
+  /** Which calendar `date` is on. Absent means UTC (see `BUDGET_BASIS`). */
+  basis?: string
 }
 
 /** Mutable usage state; `lastSource` is written by mergeUsageLogs only. */
@@ -103,6 +105,13 @@ interface UsageState {
   version: number
   updatedAt: number | string
   days: Record<string, DayEntry>
+  /**
+   * The same turns, bucketed by the local calendar day (v1.24.29). `days` stays UTC because
+   * years of history are already keyed that way and re-labelling it would silently move every
+   * past day; this map is the one the person actually lives in, so the 今日 card and the daily
+   * budget read it first.
+   */
+  localDays: Record<string, DayEntry>
   lastWallet: WalletSnapshot | null
   walletBaseline: WalletBaseline | null
   budget: BudgetState
@@ -140,10 +149,33 @@ export function dayKey(now: number = Date.now()): string {
 }
 
 /**
+ * The calendar day as this machine's clock reads it (v1.24.29).
+ *
+ * `dayKey` is UTC, which is the right key for a file nobody looks at and the wrong key for a
+ * number labelled 今日. On a UTC+8 machine the two disagree for eight hours a day: at 07:30 local
+ * `dayKey` still says yesterday, so the card shows the previous day's total; at 08:00 it drops to
+ * near zero even though the user has been working since nine the night before. The ledger day
+ * has to be the day the person is living in.
+ *
+ * `offsetMinutes` is minutes east of UTC and defaults to this machine's own offset at `now`. It is
+ * injectable so a test can ask about a fixed zone without controlling the runner's `TZ`.
+ */
+export function localDayKey(now: number = Date.now(), offsetMinutes?: number): string {
+  const offset = Number.isFinite(offsetMinutes) ? Number(offsetMinutes) : -new Date(now).getTimezoneOffset()
+  return new Date(now + offset * 60_000).toISOString().slice(0, 10)
+}
+
+/**
  * The budget rule this build writes. A stored counter without this marker was written by
  * the old cache-inclusive rule and must be rebuilt once (see `migrateBudget`).
  */
 export const BUDGET_RULE = 'input+output'
+
+/**
+ * Which calendar the counter's `date` belongs to (v1.24.29). Absent means the counter was
+ * stamped with a UTC date; `migrateBudget` rebuilds it once against the local bucket.
+ */
+export const BUDGET_BASIS = 'local-day'
 
 export interface MigratedBudget {
   date: string
@@ -162,18 +194,23 @@ export interface MigratedBudget {
  * counter belongs to a different day is simply reset, exactly as `checkBudget` would.
  */
 export function migrateBudget(state: unknown, now: number = Date.now()): MigratedBudget {
-  const today = dayKey(now)
+  const today = localDayKey(now)
   const file = isPlainRecord(state) ? state : {}
   const rawBudget = isPlainRecord(file.budget) ? file.budget : {}
   const rawDays = isPlainRecord(file.days) ? file.days : {}
+  const rawLocal = isPlainRecord(file.localDays) ? file.localDays : undefined
   const sameDay = rawBudget.date === today
   const stored = sameDay ? num(rawBudget.usedTokens) : 0
-  if (sameDay && rawBudget.rule === BUDGET_RULE) {
+  if (sameDay && rawBudget.rule === BUDGET_RULE && rawBudget.basis === BUDGET_BASIS) {
     return { date: today, usedTokens: stored, rule: BUDGET_RULE, changed: false }
   }
-  // Today's entry is the rebuild source whether or not the stored counter belongs to today:
-  // a counter left over from yesterday must still be able to see what today has spent.
-  const day = isPlainRecord(rawDays[today]) ? rawDays[today] : undefined
+  // Which bucket is exact? The local one. A file written before the split has no entry there,
+  // and its UTC bucket for the same date string is the only number available — that bucket
+  // covers 08:00 local onwards, which is exactly the part of the day the local one covers too,
+  // so using it is an approximation of the same span, not a different day.
+  const local = rawLocal?.[today]
+  const legacy = rawDays[today]
+  const day = isPlainRecord(local) ? local : isPlainRecord(legacy) ? legacy : undefined
   // Without a day entry there is nothing to rebuild from. Keep the stored number and stamp
   // the rule: resetting to zero would hand back budget the user already spent, and a state
   // file written by an older version is exactly the case this migration exists for.
@@ -183,7 +220,7 @@ export function migrateBudget(state: unknown, now: number = Date.now()): Migrate
     date: today,
     usedTokens: rebuilt,
     rule: BUDGET_RULE,
-    changed: !sameDay || (!kept && rebuilt !== stored) || rawBudget.rule !== BUDGET_RULE,
+    changed: !sameDay || (!kept && rebuilt !== stored) || rawBudget.rule !== BUDGET_RULE || rawBudget.basis !== BUDGET_BASIS,
   }
 }
 
@@ -196,6 +233,7 @@ export function emptyUsageState(): UsageState {
     version: 1,
     updatedAt: 0,
     days: {},
+    localDays: {},
     lastWallet: null,
     walletBaseline: null,
     budget: { date: '', usedTokens: 0 },
@@ -319,6 +357,9 @@ function ensureUsageState(state: unknown): UsageState {
     version: 1,
     updatedAt: (state.updatedAt as number | string | undefined) ?? 0,
     days: isPlainRecord(state.days) ? (state.days as Record<string, DayEntry>) : base.days,
+    // A file written before v1.24.29 has no `localDays` at all; that is not corruption, it is
+    // history. It stays `undefined`-shaped as `{}` and the readers fall back to `days`.
+    localDays: isPlainRecord(state.localDays) ? (state.localDays as Record<string, DayEntry>) : {},
     lastWallet: (state.lastWallet as WalletSnapshot | null | undefined) ?? null,
     walletBaseline: (state.walletBaseline as WalletBaseline | null | undefined) ?? null,
     budget: isPlainRecord(state.budget) ? (state.budget as unknown as BudgetState) : base.budget,
@@ -360,27 +401,47 @@ export async function recordTurnUsage({
   // reusing one for both is exactly the bug v1.17 removes.
   const cost = input + output
   const total = input + cached + output
-  const date = dayKey(now)
+  const utcDate = dayKey(now)
+  const date = localDayKey(now)
   await updateState(
     file,
     emptyUsageState(),
     (state) => {
       const next = ensureUsageState(state)
-      const entry = (next.days[date] ??= dayEntry(date, 'local'))
-      entry.input += input
-      entry.cached += cached
-      entry.output += output
-      entry.total += total
-      if (accountId) entry.accountId = accountId
-      // A day rollover also re-stamps the rule; a counter carried over from the old rule
-      // must not be incremented on top of (see `migrateBudget`).
-      const carried = next.budget.date === date ? next.budget : undefined
-      const base = carried !== undefined ? num(carried.usedTokens) : 0
-      const rule = carried !== undefined ? carried.rule : BUDGET_RULE
-      next.budget =
-        rule === BUDGET_RULE
-          ? { date, usedTokens: base + cost, rule: BUDGET_RULE }
-          : { date, usedTokens: num(next.days[date]?.input) + num(next.days[date]?.output), rule: BUDGET_RULE }
+      const entry = (next.days[utcDate] ??= dayEntry(utcDate, 'local'))
+      // The same turn in both calendars: `days` keeps the UTC history that already exists on
+      // disk, `localDays` is what the 今日 card and the budget read (v1.24.29).
+      //
+      // The one moment the local bucket can be missing while today already has a number is the
+      // upgrade itself: an older build wrote only UTC, so the card would drop to "what happened
+      // since the upgrade" and a configured daily cap would hand back a fresh allowance
+      // mid-day. Seeding from the UTC bucket of the *same date string* copies the part both
+      // calendars share (08:00 local onwards) — it can under-count the hours before eight, but
+      // it cannot import a different day. Outside the upgrade the two buckets are created
+      // together, so this branch never fires.
+      const seed = date === utcDate && isPlainRecord(next.days[utcDate]) ? next.days[utcDate] : undefined
+      const localEntry = (next.localDays[date] ??=
+        seed === undefined
+          ? dayEntry(date, 'local')
+          : { ...seed, date, byAgentTag: { ...(seed.byAgentTag ?? {}) } })
+      for (const target of [entry, localEntry]) {
+        target.input += input
+        target.cached += cached
+        target.output += output
+        target.total += total
+        if (accountId) target.accountId = accountId
+      }
+      // A day rollover also re-stamps the rule; a counter carried over from the old rule (or
+      // from the UTC calendar) must not be incremented on top of — see `migrateBudget`.
+      const carried =
+        next.budget.date === date && next.budget.rule === BUDGET_RULE && next.budget.basis === BUDGET_BASIS
+          ? next.budget
+          : undefined
+      // Rebuilt, not carried: the local bucket was just incremented with this turn, so its
+      // input+output *is* today's counter under the current rule.
+      const usedTokens =
+        carried !== undefined ? num(carried.usedTokens) + cost : num(localEntry.input) + num(localEntry.output)
+      next.budget = { date, usedTokens, rule: BUDGET_RULE, basis: BUDGET_BASIS }
       next.updatedAt = new Date(now).toISOString()
       return next
     },
@@ -422,7 +483,12 @@ function daysShapeError(state: unknown): string | null {
   if (!isPlainRecord(state)) return null
   const raw = state.days
   if (raw === undefined) return null
-  return isPlainRecord(raw) ? null : 'days is not an object'
+  if (!isPlainRecord(raw)) return 'days is not an object'
+  // `localDays` carries the number the budget gate trusts, so a wrong shape here fails closed
+  // for the same reason `days` does: reading it as "nothing spent today" would un-spend the day.
+  const local = state.localDays
+  if (local === undefined) return null
+  return isPlainRecord(local) ? null : 'localDays is not an object'
 }
 
 interface BudgetResult {
@@ -499,10 +565,20 @@ export async function checkBudgetFile({ home, config, env = process.env, now = D
   if (shape !== null && config?.budgetFailClosed !== false) {
     throw new MarvisError(CODES.STATE_CORRUPT, { detail: shape })
   }
+  // v1.24.29: since the counter is rebuilt from a day bucket, the bucket's shape decides money
+  // too. A `localDays` we cannot read is the same class of evidence as a malformed counter.
+  const daysShape = daysShapeError(state)
+  if (daysShape !== null && config?.budgetFailClosed !== false) {
+    throw new MarvisError(CODES.STATE_CORRUPT, { detail: daysShape })
+  }
   // v1.17 migration: a counter written by the cache-inclusive rule would keep refusing turns
   // for the rest of the day, and a refused turn never reaches the writer that would fix it.
   // Rebuild it under the lock here, then let the ordinary decision run against the new value.
   if (isPlainRecord(state)) {
+    // An operator who explicitly opted out of failing closed gets a repaired file instead of a
+    // crash: the bucket we could not read is dropped and the counter is rebuilt from what is
+    // still readable. The strict path above already refused before reaching this line.
+    if (state.localDays !== undefined && !isPlainRecord(state.localDays)) delete state.localDays
     const migrated = migrateBudget(state, now)
     const storedBudget = isPlainRecord(state.budget) ? state.budget : undefined
     const stale =
@@ -575,16 +651,20 @@ interface SummarizeUsageResult {
 export function summarizeUsage(state: unknown, { days = 7, now = Date.now(), quotaLowPct }: SummarizeUsageOptions = {}): SummarizeUsageResult {
   const safe = ensureUsageState(state)
   const span = Math.max(1, Math.floor(Number(days) || 7))
-  const todayKeyValue = dayKey(now)
+  // v1.24.29: anchored on the local day and read from the local buckets where they exist.
+  // Older days were only ever written as UTC buckets, and they still show — the merge prefers
+  // the local entry per date, so no past day is dropped or recounted.
+  const todayKeyValue = localDayKey(now)
   const start = new Date(Date.parse(`${todayKeyValue}T00:00:00.000Z`) - (span - 1) * 86400000)
     .toISOString()
     .slice(0, 10)
+  const merged: Record<string, DayEntry> = { ...safe.days, ...safe.localDays }
 
   const rows: UsageRow[] = []
   const byAgentTag: Record<string, number> = {}
   let last7 = 0
   let observedDays = 0
-  for (const [date, entry] of Object.entries(safe.days)) {
+  for (const [date, entry] of Object.entries(merged)) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue
     if (date < start || date > todayKeyValue) continue
     const total = num(entry.total)
