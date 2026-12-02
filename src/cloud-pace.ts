@@ -62,6 +62,16 @@ export interface CloudPaceState {
   minuteStart: number
   /** Requests admitted inside the current bucket. */
   minuteCount: number
+  /**
+   * Admission timestamps inside the trailing minute, oldest first (v1.24.27).
+   *
+   * `minuteStart`/`minuteCount` above form a *fixed* window: it resets on the wall-clock
+   * minute, so the tail of one bucket and the head of the next can each carry the full ceiling.
+   * Both are minutes, but the requests inside them are `x` seconds apart, and "twelve a minute"
+   * is not what the endpoint counted. This array is the one the ceiling is checked against; the
+   * fixed window stays only so a file written by an older build still reads as "busy".
+   */
+  recent: number[]
 }
 
 export type PaceReason = 'ok' | 'interval' | 'rpm' | 'disabled'
@@ -107,7 +117,7 @@ export function normalizePaceConfig(raw: unknown): Required<CloudPaceConfig> {
 
 /** An empty pace state: never sent, no bucket open. */
 export function emptyPaceState(): CloudPaceState {
-  return { version: 1, lastSentAt: 0, nextAllowedAt: 0, minuteStart: 0, minuteCount: 0 }
+  return { version: 1, lastSentAt: 0, nextAllowedAt: 0, minuteStart: 0, minuteCount: 0, recent: [] }
 }
 
 /** Read a persisted pace state, treating anything unreadable as "never sent". */
@@ -119,7 +129,64 @@ export function normalizePaceState(raw: unknown): CloudPaceState {
     nextAllowedAt: Math.max(0, Number(source.nextAllowedAt) || 0),
     minuteStart: Math.max(0, Number(source.minuteStart) || 0),
     minuteCount: Math.max(0, Math.trunc(Number(source.minuteCount) || 0)),
+    recent: normalizeRecent(source.recent),
   }
+}
+
+/**
+ * How many admission timestamps are kept.
+ *
+ * The ceiling is a few requests a minute; the cap exists so a state file cannot grow without
+ * bound if the ceiling is ever configured absurdly high, and so a corrupted array with a million
+ * entries cannot make every decision walk it.
+ */
+const PACER_RECENT_MAX = 300
+
+/**
+ * Read the trailing-window bookkeeping, dropping anything that is not a past timestamp.
+ *
+ * Junk here has to be dropped rather than repaired: a `NaN` in the array would make the
+ * comparison `at > windowStart` false (so it disappears harmlessly), but a string would compare
+ * lexically and a future stamp would stick to the end of the window forever.
+ */
+function normalizeRecent(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return []
+  const out: number[] = []
+  for (const entry of raw) {
+    const at = Number(entry)
+    if (!Number.isFinite(at) || at <= 0) continue
+    out.push(at)
+  }
+  out.sort((a, b) => a - b)
+  return out.length > PACER_RECENT_MAX ? out.slice(out.length - PACER_RECENT_MAX) : out
+}
+
+/**
+ * Union two sets of admission times, keeping one copy of anything both sides saw.
+ *
+ * A restart that re-joined the shared clock mid-window would otherwise double-count its own
+ * admissions (they are in the file *and* in the private mirror) and throttle a machine that had
+ * nothing to apologise for.
+ */
+/**
+ * Drop one occurrence of `at`, the last one, leaving any duplicate alone.
+ *
+ * `lastIndexOf` rather than `filter`: two admissions can share a millisecond when the interval
+ * is configured to zero, and refunding one must not refund the other.
+ */
+function removeOnce(list: readonly number[], at: number): number[] {
+  const index = list.lastIndexOf(at)
+  if (index < 0) return [...list]
+  return [...list.slice(0, index), ...list.slice(index + 1)]
+}
+
+function mergeRecent(left: readonly number[], right: readonly number[]): number[] {
+  if (right.length === 0) return [...left]
+  const seen = new Set<number>()
+  for (const at of left) seen.add(at)
+  for (const at of right) seen.add(at)
+  const out = [...seen].sort((a, b) => a - b)
+  return out.length > PACER_RECENT_MAX ? out.slice(out.length - PACER_RECENT_MAX) : out
 }
 
 /**
@@ -142,13 +209,29 @@ export function paceDecision(input: {
   const config = input.config
   if (!config.paceEnabled) return { ok: true, waitMs: 0, reason: 'disabled', jitter: 0 }
 
+  // The ceiling is checked against the requests actually admitted in the last sixty seconds,
+  // not against a wall-clock bucket (v1.24.27). With a fixed window, twelve in the last second
+  // of one minute and twelve in the first second of the next are both "legal" — 24 requests in
+  // two seconds from a gate advertising twelve a minute. The wait is measured from the oldest
+  // admission still inside the window, which is exactly when a slot frees up.
+  const windowStart = input.now - MINUTE_MS
+  const recent = state.recent.filter((at) => at > windowStart && at <= input.now)
+  const oldest = recent[0]
+  if (oldest !== undefined && recent.length >= config.paceMaxPerMinute) {
+    return { ok: false, waitMs: Math.max(1, oldest + MINUTE_MS - input.now), reason: 'rpm', jitter: 0 }
+  }
+
   // A bucket stamped in the future cannot be an honest one: either the file predates a
   // wall-clock step backwards (NTP after sleep/hibernate, a restored VM snapshot, a machine
   // dual-booting two timezones) or the file was edited. Treating it as expired costs one
   // early request; trusting it blocks the machine until the clock catches up.
+  //
+  // This branch only speaks for files that predate the trailing window. Once `recent` has
+  // entries the array above is the whole truth, and honouring a stale bucket as well would keep
+  // the machine idle after the window it describes has already elapsed.
   const bucketExpired = !state.minuteStart || state.minuteStart > input.now || input.now - state.minuteStart >= MINUTE_MS
   const bucketCount = bucketExpired ? 0 : state.minuteCount
-  if (bucketCount >= config.paceMaxPerMinute) {
+  if (state.recent.length === 0 && bucketCount >= config.paceMaxPerMinute) {
     const waitMs = Math.max(1, state.minuteStart + MINUTE_MS - input.now)
     return { ok: false, waitMs, reason: 'rpm', jitter: 0 }
   }
@@ -181,6 +264,11 @@ export function paceCommit(input: { state: unknown; config: Required<CloudPaceCo
   next.minuteCount = (bucketExpired ? 0 : next.minuteCount) + 1
   next.lastSentAt = input.now
   next.nextAllowedAt = input.now + input.config.paceMinIntervalMs + input.jitter
+  // Pruned on write as well as on read: the file is the only place this survives a restart, and
+  // an array that only ever grows would turn every decision into a scan of the whole day.
+  const windowStart = input.now - MINUTE_MS
+  next.recent = [...next.recent.filter((at) => at > windowStart && at <= input.now), input.now]
+  if (next.recent.length > PACER_RECENT_MAX) next.recent = next.recent.slice(next.recent.length - PACER_RECENT_MAX)
   return next
 }
 
@@ -303,6 +391,16 @@ export class CloudPacer {
   #slots = new Set<number>()
   #nextSlotId = 1
   /**
+   * The admission timestamp each outstanding slot owns.
+   *
+   * Needed because a slot can be handed back unused (v1.24.11), and handing it back has to give
+   * the minute back too. Without the timestamp the gate can only forget the reservation, not the
+   * quota it consumed.
+   */
+  #slotAt = new Map<number, number>()
+  /** Set by `#admit` for the caller in `#waitTurn`; only ever read on the serialized path. */
+  #admittedAt = 0
+  /**
    * In-memory mirror used only when the state file cannot be used.
    *
    * Pacing is an optimisation layered on top of a request that would otherwise succeed, so its
@@ -316,6 +414,8 @@ export class CloudPacer {
   #localNextAllowedAt = 0
   #localMinuteStart = 0
   #localMinuteCount = 0
+  /** The same trailing window, kept privately while the shared file is unreachable. */
+  #localRecent: number[] = []
   #degraded = false
   /** When the gate may try the shared file again. Only meaningful while `#degraded`. */
   #recoverAt = 0
@@ -353,6 +453,7 @@ export class CloudPacer {
         const id = this.#nextSlotId
         this.#nextSlotId += 1
         this.#slots.add(id)
+        this.#slotAt.set(id, this.#admittedAt)
         return id
       }
       await this.#sleepAbortable(result.waitMs, signal)
@@ -375,11 +476,17 @@ export class CloudPacer {
       return this.#admitLocally(now)
     }
     try {
+      let admittedAt = 0
       const { result } = await this.store.update((current) => {
         const decision = paceDecision({ state: current, config: this.config, now, random: this.random })
-        if (decision.ok) return { state: paceCommit({ state: current, config: this.config, now, jitter: decision.jitter }), result: decision }
+        if (decision.ok) {
+          const next = paceCommit({ state: current, config: this.config, now, jitter: decision.jitter })
+          admittedAt = next.recent[next.recent.length - 1] ?? now
+          return { state: next, result: decision }
+        }
         return { state: current, result: decision }
       })
+      this.#admittedAt = admittedAt
       return result
     } catch (err) {
       if (!(err instanceof MarvisError)) throw err
@@ -409,6 +516,7 @@ export class CloudPacer {
       this.#localNextAllowedAt = 0
       this.#localMinuteStart = 0
       this.#localMinuteCount = 0
+      this.#localRecent = []
       return result
     } catch (err) {
       if (!(err instanceof MarvisError)) throw err
@@ -432,6 +540,7 @@ export class CloudPacer {
       nextAllowedAt: Math.max(current.nextAllowedAt, this.#localNextAllowedAt),
       minuteStart: current.minuteStart,
       minuteCount: current.minuteCount,
+      recent: mergeRecent(current.recent, this.#localRecent),
     }
     if (this.#localMinuteCount > 0) {
       const sameWindow = merged.minuteStart > 0 && Math.abs(this.#localMinuteStart - merged.minuteStart) < MINUTE_MS
@@ -462,7 +571,13 @@ export class CloudPacer {
   async settle(id: number, sent = true): Promise<boolean> {
     if (!this.#slots.has(id)) return false
     this.#slots.delete(id)
-    if (!sent) return true
+    if (!sent) {
+      const at = this.#slotAt.get(id) ?? 0
+      this.#slotAt.delete(id)
+      await this.#refundAdmission(at)
+      return true
+    }
+    this.#slotAt.delete(id)
     try {
       if (this.#degraded) {
         this.#armLocal(this.clock())
@@ -481,6 +596,33 @@ export class CloudPacer {
       }
     }
     return true
+  }
+
+  /**
+   * Give back the minute a slot consumed, because the request it was reserving never went out.
+   *
+   * Never throws, for the same reason `settle` does not: it runs on the failure path of a request
+   * that is already reporting its own error, and a bookkeeping failure here must not replace it.
+   */
+  async #refundAdmission(at: number): Promise<void> {
+    if (!(at > 0)) return
+    if (this.#degraded) {
+      this.#localRecent = removeOnce(this.#localRecent, at)
+      if (this.#localMinuteCount > 0) this.#localMinuteCount -= 1
+      return
+    }
+    try {
+      await this.store.update((current) => ({
+        state: {
+          ...current,
+          recent: removeOnce(current.recent, at),
+          minuteCount: Math.max(0, current.minuteCount - 1),
+        },
+        result: null,
+      }))
+    } catch (err) {
+      if (err instanceof MarvisError) this.#degraded = true
+    }
   }
 
   /** Re-arm the in-process mirror; used by both the degraded path and a failed settle. */
@@ -502,14 +644,17 @@ export class CloudPacer {
       nextAllowedAt: this.#localNextAllowedAt,
       minuteStart: this.#localMinuteStart,
       minuteCount: this.#localMinuteCount,
+      recent: this.#localRecent,
     }
     const decision = paceDecision({ state, config: this.config, now, random: this.random })
     if (!decision.ok) return decision
     const committed = paceCommit({ state, config: this.config, now, jitter: decision.jitter })
+    this.#admittedAt = committed.recent[committed.recent.length - 1] ?? now
     this.#localAt = committed.lastSentAt
     this.#localNextAllowedAt = committed.nextAllowedAt
     this.#localMinuteStart = committed.minuteStart
     this.#localMinuteCount = committed.minuteCount
+    this.#localRecent = committed.recent
     return decision
   }
 
