@@ -44,9 +44,7 @@ import {
   type QrSessionView,
 } from './qr-login.js'
 import type { CloudWalletReport } from './cloud-wallet.js'
-import { safeMessage } from './web-routes-util.js'
-
-const MAX_BODY = 16 * 1024
+import { readJsonBody, requireString, safeMessage, type JsonBodyRequest } from './web-routes-util.js'
 
 export interface CloudRouteContext extends CloudAccountsOptions {
   /** Injected in tests so the exchange never touches the network. */
@@ -58,60 +56,6 @@ export interface CloudRouteContext extends CloudAccountsOptions {
   checkSpacingMs?: number
   /** Injectable for tests, so spacing does not make the suite slow. */
   sleep?: (ms: number) => Promise<void>
-}
-
-interface ReqLike {
-  on(event: 'data', listener: (chunk: Buffer) => void): unknown
-  on(event: 'end', listener: () => void): unknown
-  on(event: 'error', listener: (error: unknown) => void): unknown
-}
-
-function readJsonBody(req: ReqLike): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = []
-    let size = 0
-    let settled = false
-    const finish = (error: MarvisError | null, value?: Record<string, unknown>): void => {
-      if (settled) return
-      settled = true
-      if (error) reject(error)
-      else resolve(value ?? {})
-    }
-    req.on('data', (chunk) => {
-      size += chunk.length
-      if (size > MAX_BODY) {
-        finish(new MarvisError(CODES.CONFIG, { detail: 'request body is too large' }))
-        return
-      }
-      chunks.push(chunk)
-    })
-    req.on('error', (error) => finish(new MarvisError(CODES.CONFIG, { detail: safeMessage(error) })))
-    req.on('end', () => {
-      const raw = Buffer.concat(chunks).toString('utf8').trim()
-      if (!raw) {
-        finish(null, {})
-        return
-      }
-      try {
-        const parsed: unknown = JSON.parse(raw)
-        if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-          finish(new MarvisError(CODES.CONFIG, { detail: 'the body must be a JSON object' }))
-          return
-        }
-        finish(null, parsed as Record<string, unknown>)
-      } catch {
-        finish(new MarvisError(CODES.CONFIG, { detail: 'the body is not valid JSON' }))
-      }
-    })
-  })
-}
-
-function requireString(body: Record<string, unknown>, key: string): string {
-  const value = body[key]
-  if (typeof value !== 'string' || !value.trim()) {
-    throw new MarvisError(CODES.CONFIG, { detail: `\`${key}\` is required` })
-  }
-  return value.trim()
 }
 
 /**
@@ -440,7 +384,7 @@ async function runCloudCheck(
  */
 export async function runCloudAction(
   id: string,
-  req: ReqLike,
+  req: JsonBodyRequest,
   context: CloudRouteContext = {},
 ): Promise<CloudActionResult> {
   const body = id === 'cloud-import' ? {} : await readJsonBody(req)

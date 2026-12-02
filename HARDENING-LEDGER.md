@@ -881,3 +881,37 @@ Chromium 形状的 `cookies` 表（参照 `tests/cloud-credentials.test.mjs:54-5
 修复前该文件红（`headerSafe` 不存在，且探针实测 `TOKEN_JSON "tok-abc\n"`）。
 
 基线：1961 tests / 1960 pass / 1 skip / 115 文件；导出面 `modules=57 bindings=445`。
+
+## R37 — 结构闸先红了：路由文件撞到 500 行（v1.24.26）
+
+**这不是猜出来的缺陷，是闸拦下来的。** v1.24 的几轮（R14 的检查间隔、R23 的 single-flight、
+R27 的钱包 single-flight）把 `src/web-routes-cloud.ts` 推到了 **513 行**，超过结构闸的 500 行
+预算。闸本身是对的：这个文件的职责是「把云端能力投影成 HTTP 载荷」，它不该同时承担 JSON
+报文解析。
+
+**修法。** 把三样东西搬到 `src/web-routes-util.ts`，那里已经住着 `failure`/`sendJson`/
+`parseDays`/`isLoopback` 这些同层级的路由管道：
+
+| 搬家内容 | 新名字 / 新签名 |
+|---|---|
+| `const MAX_BODY = 16 * 1024` | `export const CLOUD_BODY_MAX_BYTES` |
+| `interface ReqLike` | `export interface JsonBodyRequest`（结构类型，测试可传桩） |
+| `readJsonBody(req)` | `export function readJsonBody(req, maxBody = CLOUD_BODY_MAX_BYTES)` |
+| `requireString(body, key)` | `export function requireString(body, key)` |
+
+`maxBody` 现在是参数而不是模块常量：搬出去之后它第一次有了第二个调用者的可能，而把它写死
+就等于让「换个上限」变成改 util。旧的动作读取器（`web-routes-actions.js` 的 256 KB）保持不动
+——那是另一个用途，合并会让一边的调参成为另一边的意外。
+
+`CloudRouteContext` 留在原处：它是云端路由的输入契约，不是管道。
+
+**第一次搬家失败了，值得记下来。** 第一版用两段标记切片，把 `MAX_BODY` 与 `ReqLike` 之间
+**整段**（包括 `CloudRouteContext` 接口）一起搬走，并且把 `MAX_BODY` 全量替换成 `maxBody`
+导致函数签名里没有这个参数。`pnpm typecheck` 立刻报出来，我从备份还原后改用「按标记精确删除
++ 手写目标实现」，而不是「移动文本再改名」。**跨模块搬家要重写目标，不要搬字符串。**
+
+结果：`src/web-routes-cloud.ts` 513 → **457 行**，`STRUCT_GATE files=33 max=499 limit=500`；
+导出面 `modules=57 bindings=448`（新增三个值导出，`JsonBodyRequest` 是类型不进绑定计数）。
+
+基线：1961 tests / 1960 pass / 1 skip / 115 文件（行为零变化 —— 这一轮没有新增测试，闸和既有
+的 1960 条就是验收）。
