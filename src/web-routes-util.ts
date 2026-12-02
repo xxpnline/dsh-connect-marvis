@@ -77,6 +77,84 @@ interface ErrorObject {
 }
 
 /**
+ * Ceiling for a JSON body on the cloud routes.
+ *
+ * The legacy action reader keeps its own, larger limit (see `web-routes-actions.js`): an account
+ * login or a callback URL is small, and capping it here means a malformed client cannot make the
+ * plugin buffer megabytes before it rejects the request.
+ */
+export const CLOUD_BODY_MAX_BYTES = 16 * 1024
+
+/** The slice of `IncomingMessage` a body reader needs; structural so tests can pass a stub. */
+export interface JsonBodyRequest {
+  on(event: 'data', listener: (chunk: Buffer) => void): unknown
+  on(event: 'end', listener: () => void): unknown
+  on(event: 'error', listener: (error: unknown) => void): unknown
+}
+
+/**
+ * Read a request body as a JSON object.
+ *
+ * Three separate answers, because they mean three different things to the caller: too large is a
+ * refused request, not-an-object is a client that sent the wrong shape, and unparseable is a
+ * client that sent something broken. Folding them into one message ("bad request") is how a
+ * support thread spends a week on a typo.
+ */
+export function readJsonBody(req: JsonBodyRequest, maxBody = CLOUD_BODY_MAX_BYTES): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = []
+    let size = 0
+    let settled = false
+    const finish = (error: MarvisError | null, value?: Record<string, unknown>): void => {
+      if (settled) return
+      settled = true
+      if (error) reject(error)
+      else resolve(value ?? {})
+    }
+    req.on('data', (chunk) => {
+      size += chunk.length
+      if (size > maxBody) {
+        finish(new MarvisError(CODES.CONFIG, { detail: 'request body is too large' }))
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('error', (error) => finish(new MarvisError(CODES.CONFIG, { detail: safeMessage(error) })))
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8').trim()
+      if (!raw) {
+        finish(null, {})
+        return
+      }
+      try {
+        const parsed: unknown = JSON.parse(raw)
+        if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+          finish(new MarvisError(CODES.CONFIG, { detail: 'the body must be a JSON object' }))
+          return
+        }
+        finish(null, parsed as Record<string, unknown>)
+      } catch {
+        finish(new MarvisError(CODES.CONFIG, { detail: 'the body is not valid JSON' }))
+      }
+    })
+  })
+}
+
+/**
+ * A required, non-blank string field.
+ *
+ * `trim()` before the emptiness check, so a field holding one space is missing rather than present
+ * — that is the case a UI produces when a user deletes text and leaves the cursor behind.
+ */
+export function requireString(body: Record<string, unknown>, key: string): string {
+  const value = body[key]
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new MarvisError(CODES.CONFIG, { detail: `\`${key}\` is required` })
+  }
+  return value.trim()
+}
+
+/**
  * Bare `{code, message}` object, for call sites that already have an envelope and only need to
  * replace the `error` field (the legacy-action shim in `web-routes.js`).
  */

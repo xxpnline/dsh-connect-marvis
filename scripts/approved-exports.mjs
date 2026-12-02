@@ -77,6 +77,6 @@ export const APPROVED_EXPORT_SURFACE = Object.freeze({
   "web-routes-cloud": Object.freeze(["CLOUD_CHECK_SPACING_MS", "cloudAccountsPayload", "cloudAuthorizePayload", "cloudCheckPayload", "cloudPoolPayload", "cloudQrPollPayload", "cloudQrStartPayload", "cloudWalletOnce", "resetCloudCheckInflight", "resetCloudWalletInflight", "runCloudAction"]),
   "web-routes-console": Object.freeze(["ABSENT_CAPABILITIES", "SNAPSHOT_STALE_MS", "WALLET_STALE_MS", "buildChecks", "canWrite", "capabilitiesPayload", "diagnosticsPayload", "modelsPayload", "newestSnapshotAt", "poolPayload", "summarizeChecks"]),
   "web-routes-summary": Object.freeze(["handleSummary", "resetSummaryInflight"]),
-  "web-routes-util": Object.freeze(["DAYS_MAX", "DAYS_MIN", "TRANSPORT_CODES", "cacheStamp", "errorObject", "failure", "isLoopback", "parseDays", "safeMessage", "sanitizeParam", "sendJson", "warning"]),
+  "web-routes-util": Object.freeze(["CLOUD_BODY_MAX_BYTES", "DAYS_MAX", "DAYS_MIN", "TRANSPORT_CODES", "cacheStamp", "errorObject", "failure", "isLoopback", "parseDays", "readJsonBody", "requireString", "safeMessage", "sanitizeParam", "sendJson", "warning"]),
   "web-routes-views": Object.freeze(["accountsView", "budgetView", "limiterView", "walletView"]),
 })
