@@ -80,6 +80,18 @@ export function readCredits(payload: unknown): Record<string, AccountCredits> {
  * that account's wallet call failed. Grouping separators only -- the unit is in the section
  * heading, so the cell stays narrow enough for the 560px panel.
  */
+/**
+ * True only when the wallet *answered* and the answer was zero.
+ *
+ * A refused read (`ok !== true`) is not an empty wallet: the row then keeps saying "not checked"
+ * instead of accusing an account the console never got an answer about.
+ */
+export function exhaustedCredits(credits: AccountCredits | undefined): boolean {
+  if (!credits || credits.ok !== true) return false
+  const avail = Number(credits.avail)
+  return Number.isFinite(avail) && avail <= 0
+}
+
 export function creditText(credits: AccountCredits | undefined): string {
   if (!credits || !credits.ok) return '—'
   const nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
@@ -257,6 +269,12 @@ export function accountLine(
   const benchText = bench && benchLeft > 0
     ? formatText(pick(text, 'benchPaused'), { n: Math.max(1, Math.round(benchLeft / 60000)) })
     : ''
+  // v1.24.32: an account with zero credits is still "active" and still unexpired, so every
+  // marker on this row used to say it was fine. Measured 2026-12-02: kMt8 showed the green
+  // "使用中" pill, "未检查", and `0 / 10,000,000` while the endpoint refused every request with
+  // 402/3000001. The wallet answer is the only thing that knows, so it owns this badge.
+  const out = exhaustedCredits(credits)
+  const canSwitch = !account.active && !busy
   // v1.12: the same three-line row the account pool uses. Four columns in a 560px panel left
   // the account name about 90px and the two action buttons fighting the expiry date; the
   // markers are unchanged on purpose -- they are the contract the tests and docs already pin.
@@ -284,6 +302,10 @@ export function accountLine(
       // Green means "in use" everywhere else in this console; the cloud row said it in grey.
       ? React.createElement('span', { key: 'current', className: 'dcm-badge dcm-badge-on', 'data-dsh-ui': 'marvis-cloud-current-' + key }, pick(text, 'cloudActive'))
       : null,
+    // Red, never green: whichever account this is, it will refuse the next request.
+    out
+      ? React.createElement('span', { key: 'out', className: 'dcm-badge dcm-badge-danger', 'data-dsh-ui': 'marvis-cloud-out-' + key }, pick(text, 'cloudEmptyBadge'))
+      : null,
     // Amber like "expired", and for the same reason: the account is out of play right now, but
     // only for a while -- on green or grey it would read as healthy or broken instead of resting.
     benchText
@@ -297,7 +319,19 @@ export function accountLine(
       key: account.openid,
       'data-dsh-ui': 'marvis-cloud-row-' + key,
       'data-active': account.active ? '1' : '0',
-      className: account.active ? 'dcm-pool-row dcm-cloud-row-on' : 'dcm-pool-row',
+      'data-exhausted': out ? '1' : '0',
+      className: (account.active ? 'dcm-pool-row dcm-cloud-row-on' : 'dcm-pool-row') + (canSwitch ? ' dcm-cloud-row-pick' : '') + (out ? ' dcm-cloud-row-out' : ''),
+      // v1.24.32: clicking the row switches the account -- the name button already did it, but
+      // an invisible affordance is why "每个账号点一下就能换" read as missing. Buttons inside the
+      // row stop propagation by being checked here, not by trusting the DOM: a rename click must
+      // not also switch accounts.
+      onClick: function (event: unknown): void {
+        if (!canSwitch) return
+        const target = (event || {}) as { target?: { closest?: (selector: string) => unknown } }
+        const closest = target.target && target.target.closest
+        if (typeof closest === 'function' && closest.call(target.target, 'button')) return
+        actions.onSelect(account.openid)
+      },
     },
     React.createElement('div', { className: 'dcm-pool-who' }, head),
     React.createElement(
@@ -318,6 +352,13 @@ export function accountLine(
     React.createElement(
       'div',
       { className: 'dcm-pool-ops' },
+      canSwitch
+        ? React.createElement(
+            'button',
+            { key: 'use', type: 'button', className: 'dcm-button dcm-small dcm-primary', 'data-dsh-ui': 'marvis-cloud-use-' + key, title: pick(text, 'cloudSwitchTo'), onClick: () => actions.onSelect(account.openid) },
+            pick(text, 'cloudSwitchTo'),
+          )
+        : null,
       dead
         ? React.createElement(
             'button',

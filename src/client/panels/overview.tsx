@@ -108,6 +108,34 @@ export function healthView(checks: HealthCheck[] | undefined, summary: { ok?: nu
  * the same sum over their totals. Rows whose wallet call failed are skipped rather than counted
  * as zero -- a refused read is not an empty wallet.
  */
+/**
+ * How many accounts still have credit to spend (v1.24.32).
+ *
+ * The card used to print `usable / total` from the account list, where "usable" only meant
+ * "not expired and not benched" -- an account with 0 of 10,000,000 left counted as usable while
+ * every request through it came back 402. A wallet row that never answered is skipped, so an
+ * unreachable endpoint cannot turn into "0 funded".
+ */
+export function fundedCount(
+  list: Array<{ ok?: unknown; avail?: unknown }> | undefined,
+  totalFallback: number,
+): { funded: number; exhausted: number; answered: number; total: number } {
+  const rows = Array.isArray(list) ? list : []
+  let funded = 0
+  let exhausted = 0
+  let answered = 0
+  for (const row of rows) {
+    if (!row || row.ok !== true) continue
+    const avail = Number(row.avail)
+    if (!Number.isFinite(avail)) continue
+    answered += 1
+    if (avail > 0) funded += 1
+    else exhausted += 1
+  }
+  const total = Math.max(totalFallback, answered)
+  return { funded: funded, exhausted: exhausted, answered: answered, total: total }
+}
+
 export function walletTotal(list: Array<{ ok?: unknown; avail?: unknown; total?: unknown }> | undefined): { avail: number; total: number; percent: number | null; answered: number } {
   let avail = 0
   let total = 0
@@ -207,7 +235,10 @@ export function OverviewTab(props: OverviewTabProps): React.ReactElement {
     else healthHint = formatText(text.healthCardHint, { warn: health.warn, fail: health.fail })
   }
   var totalAccounts = cloud ? Number(cloud.accounts) || 0 : 0
-  var usableAccounts = cloud ? Number(cloud.usable) || 0 : 0
+  var listedAccounts = cloud ? Number(cloud.usable) || 0 : 0
+  // v1.24.32: the wallet answer wins when there is one -- "not expired" is not "has credit".
+  var funded = fundedCount(data.cloudWallets && data.cloudWallets.accounts, totalAccounts)
+  var usableAccounts = funded.answered > 0 ? funded.funded : listedAccounts
   var currentTail = cloud && typeof cloud.active === 'string' && cloud.active ? String(cloud.active).slice(-4) : ''
   return React.createElement(
     'div',
@@ -220,7 +251,9 @@ export function OverviewTab(props: OverviewTabProps): React.ReactElement {
         title: text.cloudTitle,
         value: totalAccounts ? String(usableAccounts) + ' / ' + String(totalAccounts) : '—',
         hint: totalAccounts
-          ? String(usableAccounts) + ' ' + (text.cloudUsableLabel || text.cloudAlive) + (currentTail ? ' · ' + (text.cloudNowUsing || '') + ' ' + currentTail : '')
+          ? String(usableAccounts) + ' ' + (funded.answered > 0 ? (text.cloudFundedLabel || text.cloudUsableLabel) : (text.cloudUsableLabel || text.cloudAlive)) +
+            (funded.exhausted > 0 ? ' · ' + String(funded.exhausted) + ' ' + (text.cloudSpentLabel || '') : '') +
+            (currentTail ? ' · ' + (text.cloudNowUsing || '') + ' ' + currentTail : '')
           : text.cloudEmptyHint || text.notConfigured,
       }),
       React.createElement(Card, {

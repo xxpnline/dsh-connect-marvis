@@ -16,7 +16,8 @@ import { UsageTrend, ProgressBar, Sparkline, trendTicks } from './charts.js'
 import { TABS, SettingsPage, connectionState } from './shell.js'
 import { Pill, PillPanel, ModelLabel, SectionIcon, neighbourOrder, pillText, pillTitle } from './capsule.js'
 import { ComposerDock, ModelMenuAccounts, MailboxPanel, MailboxBody, readAccounts, readHealth, healthLine, badgeText, dateText, clockText, publishAccounts, useCloudVault } from './composer.js'
-import { OverviewTab, cloudDefaultModel, healthView, walletTotal } from './panels/overview.js'
+import { OverviewTab, cloudDefaultModel, fundedCount, healthView, walletTotal } from './panels/overview.js'
+import { CloudPanel } from './panels/cloud.js'
 import { AccountsTab } from './panels/accounts.js'
 import { AccountTable, AddAccountForm, addAccountPayload, draftReady, DEFAULT_GATEWAY_PORT } from './panels/accounts-parts.js'
 import { ActivityRows, ActivitySection, activityKindCounts, activityNextOffset, activityQuery, downloadActivity } from './panels/activity.js'
@@ -24,7 +25,7 @@ import { ModelsTab } from './panels/models.js'
 import { CapabilitiesTab } from './panels/capabilities.js'
 import { policySwitchRow } from './panels/policy-row.js'
 import { DiagnosticsTab } from './panels/diagnostics.js'
-import { accountLine, readCredits, creditText } from './panels/cloud-parts.js'
+import { accountLine, exhaustedCredits, readCredits, creditText } from './panels/cloud-parts.js'
 import { AutoSwitchPanel, readPolicy as readSwitchPolicy, readPolicyFile } from './panels/switch-panel.js'
 import { mergeDraft, dirtyKeys, toggleDraftField } from './draft.js'
 
@@ -167,4 +168,6 @@ export const __test = {
   modelBadgeText,
   // v1.22 seam: the auto-switch panel that finally made the policy row reachable again.
   AutoSwitchPanel, readSwitchPolicy, readPolicyFile,
+  // v1.24.32 seam: the wallet answer that owns the badge, and the card that counts funded rows.
+  exhaustedCredits, fundedCount, CloudPanel,
 }

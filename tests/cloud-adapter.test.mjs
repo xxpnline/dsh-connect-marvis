@@ -864,3 +864,36 @@ test('C-ADP53 the retry policy makes a risk block retryable but not a dead login
   assert.ok(policy.retryableCodes.includes(CODES.RISK_BLOCKED), 'the host must be allowed to wait and retry a risk block')
   assert.equal(policy.retryableCodes.includes('MARVIS_AUTH'), false, 'a dead login is not retried: the user has to act')
 })
+
+// C-ADP54: v1.24.32 -- a 402/3000001 says "no credit" and stops there, so on 2026-12-02 the
+// screen read like a dead end while seven funded accounts sat unused behind a policy the adapter
+// never reads. The caller hands back one sentence when it has one, and the adapter appends it.
+test('C-ADP54 a quota refusal carries the way out when the caller knows one', async () => {
+  const hint = '自动换号已关闭：在「云端账号」页点任意一行即可切换，或把自动换号打开。'
+  const { adapter } = adapterWith([chatFailure(402, { code: 3000001, msg: '用户名下token不足' })], {
+    quotaHint: () => hint,
+  })
+  const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: 'q' }] }))
+  const reason = chunks.at(-1).reason
+  assert.equal(reason.kind, 'error')
+  assert.equal(reason.failure.code, CODES.QUOTA)
+  assert.equal(reason.failure.message.includes(hint), true, 'the hint reaches the operator')
+  assert.equal(reason.failure.message.includes('3000001'), true, 'and the provider code is still there')
+
+  // No policy, no sentence: the message must not grow an empty tail.
+  const silent = adapterWith([chatFailure(402, { code: 3000001, msg: '用户名下token不足' })], {
+    quotaHint: () => null,
+  })
+  const plain = await drain(silent.adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: 'q' }] }))
+  assert.equal(plain.at(-1).reason.failure.message.includes(hint), false)
+  assert.equal(plain.at(-1).reason.failure.message.includes('3000001'), true)
+
+  // A hint must never leak onto an unrelated failure.
+  const other = adapterWith([chatFailure(403, { code: 4100404, msg: '客户端通用错误:请求被风控拦截' })], {
+    quotaHint: () => hint,
+  })
+  resetRiskGuard()
+  const risk = await drain(other.adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: 'q' }] }))
+  assert.equal(risk.at(-1).reason.failure.code, CODES.RISK_BLOCKED)
+  assert.equal(risk.at(-1).reason.failure.message.includes(hint), false, 'quota words on a risk block would mislead')
+})
