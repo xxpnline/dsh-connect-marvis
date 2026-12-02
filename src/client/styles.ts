@@ -111,6 +111,12 @@ export const CSS = [
   '.dcm-badge{display:inline-flex;align-items:center;height:18px;padding:0 7px;border-radius:999px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary);font-size:11px;line-height:1;font-weight:500;white-space:nowrap}',
   '.dcm-badge-warn{color:var(--dsw-alias-state-warn-primary)}',
   '.dcm-badge-on{background:var(--dsw-alias-state-success-primary);color:var(--dsw-alias-bg-layer-2)}',
+  // v1.24.32: "this account will refuse the next request" is an error state, not a warning --
+  // amber already means "paused for a while" on the same row (bench), and the two must not blur.
+  '.dcm-badge-danger{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 14%,transparent);color:var(--dsw-alias-state-error-primary)}',
+  '.dcm-banner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin:8px 0 0;padding:9px 12px;border-radius:var(--dcm-r-sm);border:1px solid color-mix(in srgb,var(--dsw-alias-state-error-primary) 34%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 8%,transparent);font-size:12px;line-height:17px}',
+  '.dcm-banner-k{font-weight:600;color:var(--dsw-alias-label-primary)}',
+  '.dcm-banner-hint{color:var(--dsw-alias-label-secondary)}',
   '.dcm-chip{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:var(--dcm-r-sm);background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary);font-family:var(--dcm-mono);font-size:11px;white-space:nowrap}',
   '.dcm-chips{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 0}',
   '.dcm-chip-on{background:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-bg-layer-2)}',
@@ -207,6 +213,11 @@ export const CSS = [
   // The serving row is findable at a glance: a left accent bar plus a 6% wash. A wash alone
   // reads as an alternating-row stripe in a table this short.
   '.dcm-pool-row[data-active="1"]{background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 6%,transparent);box-shadow:inset 3px 0 0 var(--dsw-alias-state-success-primary)}',
+  // A row you can click has to look like one, and an exhausted row keeps the red edge even when
+  // it is the active one (the green inset above would otherwise win).
+  '.dcm-cloud-row-pick{cursor:pointer}',
+  '.dcm-cloud-row-pick:hover{background:var(--dsw-alias-interactive-bg-hover)}',
+  '.dcm-pool-row.dcm-cloud-row-out{box-shadow:inset 3px 0 0 var(--dsw-alias-state-error-primary)}',
   '.dcm-pool-who{grid-area:who;display:flex;align-items:center;gap:8px;min-width:0}',
   '.dcm-pool-who strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;color:var(--dsw-alias-label-primary)}',
   '.dcm-pool-who>.dcm-caption{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',

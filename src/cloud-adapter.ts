@@ -209,6 +209,15 @@ export interface CloudAdapterOptions {
   /** Observes a successful switch, for the console's activity log. */
   onSwitch?: (from: CloudCredentials, to: CloudCredentials, error: MarvisError) => void
   /**
+   * A sentence to append to a QUOTA failure (v1.24.32).
+   *
+   * `402 / 3000001` says "no credit" and stops there, but whether the operator has anywhere to
+   * go depends on a policy the adapter does not read: with auto-switch off, seven funded accounts
+   * sat in the vault while the error read like a dead end. The caller owns that knowledge, so it
+   * hands back one sentence -- or null when there is nothing worth saying.
+   */
+  quotaHint?: () => string | null
+  /**
    * Whether a provider code should move the call to another account.
    *
    * The three console switches (auto switch / switch on quota / switch on rate limit) live in
@@ -300,6 +309,7 @@ export class CloudAdapter {
   readonly #rotate: ((failed: CloudCredentials, error: MarvisError, tried: readonly string[]) => CloudCredentials | null) | undefined
   readonly #switchableOn: ((code: string) => boolean) | undefined
   readonly #onSwitch: ((from: CloudCredentials, to: CloudCredentials, error: MarvisError) => void) | undefined
+  readonly #quotaHint: (() => string | null) | undefined
   readonly #maxSwitches: number
   readonly #resolveImage: ((ref: { attachmentId?: string; mediaType?: string }, signal?: AbortSignal) => Promise<{ data: string; mediaType: string } | null>) | undefined
   /** DSH's "show reasoning" preference; absent means the DSH default (false). */
@@ -362,6 +372,7 @@ export class CloudAdapter {
     this.#rotate = options.rotate
     this.#switchableOn = options.switchableOn
     this.#onSwitch = options.onSwitch
+    this.#quotaHint = options.quotaHint
     // The explicit option wins over the normalised config: tests inject a ceiling without
     // building a whole config object, and a caller that passes both means the narrower one.
     const configured = Number(options.maxSwitchesPerCall ?? options.config?.maxSwitchesPerCall)
@@ -940,11 +951,18 @@ export class CloudAdapter {
     const clearOverride = () => {
       ctx.override = null
     }
+    // Captured, not read through `this`: `finishError` is a plain generator below.
+    const quotaHint = this.#quotaHint
     const finishError = function* (this: void, err: unknown): Generator<CloudStreamChunk> {
       if (finished) return
       finished = true
       clearOverride()
       const detail = toFailure(err, locale) as DshFailure & { providerCode?: string }
+      // A quota refusal is the one failure whose next step lives outside the adapter.
+      if (err instanceof MarvisError && err.code === CODES.QUOTA) {
+        const hint = quotaHint ? quotaHint() : null
+        if (hint) detail.message = `${detail.message} ${hint}`
+      }
       if (err instanceof MarvisError && err.code !== CODES.ABORTED) detail.providerCode = err.code
       const failure = err instanceof MarvisError && err.code === CODES.ABORTED
         ? { kind: 'aborted' as const, failure: detail }

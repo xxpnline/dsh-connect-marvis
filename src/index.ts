@@ -231,6 +231,19 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
               { env: process.env },
             )
           },
+          // v1.24.32: an out-of-credit refusal used to dead-end on screen while seven funded
+          // accounts sat unused, because auto-switch is off by default. The adapter cannot read
+          // the policy; this callback can, and says which way out exists.
+          quotaHint: () => {
+            try {
+              if (readPolicy({ home }).autoSwitch !== false) return null
+            } catch {
+              return null
+            }
+            return locale === 'zh-CN'
+              ? '自动换号已关闭：在「云端账号」页点任意一行即可切换，或把自动换号打开。'
+              : 'Auto-switch is off: click any row on the Cloud tab to switch, or turn auto-switch on.'
+          },
         })
       : null
 

@@ -64,10 +64,10 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'bin.test.mjs', sha256: '8c31fdb8814a9e88bc2a94fc97e7333175ee15b4310255fd9784ae53409a434f' },
   { name: 'capabilities.test.mjs', sha256: '2e4ab33ae9cb8a938db1ede28a28abe2f6a98bdd13b194e820bfef12fa8ba3f4' },
   { name: 'check-hints.test.mjs', sha256: 'c3fc0fe60a9e0c7b204aec8ac84078ecba663231958aa4247a7458ff162e69d8' },
-  { name: 'client.test.mjs', sha256: '4d6b2be9ea20a9c85ae3c217aaf78ec2916b4c7a788fc60a9618e654b3d17bd5' },
+  { name: 'client.test.mjs', sha256: '3dfeefff040ee233dfe94a517d02fc0750dcf17456f2dced4295359fa2eda6c0' },
   { name: 'cloud-accounts.test.mjs', sha256: '08f5ca58ba052618d70f41bd66aa2fef4ae354e001ada8909b2f85105b260bd7' },
   { name: 'cloud-adapter-concurrency.test.mjs', sha256: 'df2d59496e2e977d6f88b964034cb37784c223c293729ae89d7705e915224b2e' },
-  { name: 'cloud-adapter.test.mjs', sha256: '82203318d3eeb73136dfd768b811954204022fe98c4cf6fcd6ed1ce56052b344' },
+  { name: 'cloud-adapter.test.mjs', sha256: '0a0c297005dd9a058fd82076a1ac31f224d1b8bcc7d0843643eb5d3b7c217383' },
   { name: 'cloud-beacon.test.mjs', sha256: '96054d89cd696ef7daf8a2903fd92acdf4c546a9e0ecc0f8e74c329d193ab58b' },
   { name: 'cloud-check-inflight.test.mjs', sha256: '436dd8cb399faf4fbf37cece59818ddf9816a97816f1b7ce793c590a00bf5ea2' },
   { name: 'cloud-check-spacing.test.mjs', sha256: 'dacf1fb9064976d17c659a9f6283f9e3934059ea731be62f7c2be06717258af9' },
@@ -185,7 +185,7 @@ export const APPROVED_TEST_FILES = Object.freeze([
  * and a one-sided edit is red. Neither copy is privileged — the PAIR is the anchor, which is why
  * the failure message says "the two copies disagree" rather than "you edited the wrong file".
  */
-export const ANCHOR_MIN_PASS = 1988
+export const ANCHOR_MIN_PASS = 1992
 
 /** Second anchor for the minimum test-file count. See `ANCHOR_MIN_PASS`. */
 export const ANCHOR_MIN_TEST_FILES = 120

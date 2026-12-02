@@ -10,6 +10,8 @@ import { CLOUD_POOL_PATH, isRecord } from '../types.js'
 import { ActivitySection, activityNextOffset, activityQuery, type ActivityItem, type ActivityPage } from './activity.js'
 import { formatText } from '../format.js'
 import { AutoSwitchPanel } from './switch-panel.js'
+import { StrandedBanner } from './cloud-stranded.js'
+import { QrCard } from './cloud-qr.js'
 import {
   dateText,
   errorText,
@@ -261,51 +263,6 @@ export function CloudPanel(props: { text: Text; data?: unknown }): React.ReactEl
     setCallback('')
   }
 
-  /**
-   * The QR card. It renders an `<img>` from a `data:` URL the server painted, so nothing here
-   * needs a network fetch of its own, and the fallback paste box below keeps working when the
-   * browser cannot be driven at all.
-   */
-  const qrCard = function (): React.ReactElement | null {
-    if (!qr) return null
-    if (qr.phase === 'pending' && qr.qr) {
-      return React.createElement(
-        'div',
-        { key: 'qr', className: 'dcm-qr', 'data-dsh-ui': 'marvis-qr' },
-        React.createElement('img', {
-          key: 'img',
-          className: 'dcm-qr-img',
-          'data-dsh-ui': 'marvis-qr-img',
-          src: qr.qr,
-          alt: pick(text, 'cloudQrAlt'),
-          width: 220,
-          height: 220,
-        }),
-        React.createElement('p', { key: 'hint', className: 'dcm-muted' }, pick(text, 'cloudQrHint')),
-        React.createElement(
-          'button',
-          { key: 'cancel', type: 'button', 'data-dsh-ui': 'marvis-qr-cancel', onClick: cancelQr },
-          pick(text, 'cloudQrCancel'),
-        ),
-      )
-    }
-    if (qr.phase === 'scanned') {
-      return React.createElement(
-        'p',
-        { key: 'qr', 'data-dsh-ui': 'marvis-qr-scanned', className: 'dcm-muted' },
-        pick(text, 'cloudQrScanned'),
-      )
-    }
-    if (qr.phase === 'failed' || qr.phase === 'expired') {
-      return React.createElement(
-        'p',
-        { key: 'qr', 'data-dsh-ui': 'marvis-qr-failed', className: 'dcm-muted' },
-        `${pick(text, qr.phase === 'expired' ? 'cloudQrExpired' : 'cloudQrFailed')}${qr.reason ? ` (${qr.reason})` : ''}`,
-      )
-    }
-    return null
-  }
-
   const accounts = state ? state.accounts : []
   const healthNote = Object.keys(health).length > 0 ? pick(text, 'cloudCheckHint') : ''
   const currentLabel = function (list: CloudAccount[], none: string): string {
@@ -404,6 +361,14 @@ export function CloudPanel(props: { text: Text; data?: unknown }): React.ReactEl
           currentLabel(accounts, pick(text, 'cloudNowNone')),
         ),
       ),
+      React.createElement(StrandedBanner, {
+        key: 'stranded',
+        text: text,
+        accounts: accounts,
+        credits: credits,
+        busy: busy,
+        onSwitch: (openid) => run(pick(text, 'cloudSetActive'), () => postJson('/marvis/cloud-select', { openid })),
+      }),
       loadError ? React.createElement(LoadError, {
         key: 'load-error',
         message: formatText(pick(text, 'loadFailed'), { message: loadError }),
@@ -464,7 +429,7 @@ export function CloudPanel(props: { text: Text; data?: unknown }): React.ReactEl
       Section,
       { title: pick(text, 'cloudLoginTitle'), ui: 'cloud-login' },
       React.createElement('p', { key: 'hint', className: 'dcm-muted' }, pick(text, 'cloudLoginHint')),
-      qrCard(),
+      React.createElement(QrCard, { text: text, qr: qr, onCancel: cancelQr }),
       React.createElement('textarea', {
         key: 'paste',
         value: callback,

@@ -2461,3 +2461,135 @@ test('C67 the auto-switch panel renders the saved policy and no panel when the p
 function shouldShow(module) {
   return module.__test.shouldShowPill()
 }
+
+// C69: v1.24.32 -- on 2026-12-02 the active account showed the green "使用中" pill, "未检查" and
+// `0 / 10,000,000` while every request through it came back 402/3000001. The wallet answer is the
+// only thing that knows an account is out, so it owns the badge; and the row itself now switches
+// the account, because "点一下就能换" was being reported as a missing feature while an invisible
+// name button already did it.
+test('C69 an empty wallet paints a red badge, and one click on the row switches the account', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  const text = textOfFor(t, 'zh')
+  const calls = []
+  const empty = { openid: 'a1', tail: 'kMt8', ok: true, total: 10000000, used: 10000000, avail: 0, percent: 100, reason: '' }
+  assert.equal(t.exhaustedCredits(empty), true, 'zero credit is exhausted')
+  assert.equal(t.exhaustedCredits({ ...empty, avail: 12 }), false, 'a funded wallet is not')
+  assert.equal(t.exhaustedCredits({ ...empty, ok: false }), false, 'a refused read is not an empty wallet')
+  assert.equal(t.exhaustedCredits(undefined), false, 'and no answer at all is not one either')
+
+  const account = {
+    openid: 'a1',
+    label: '万啸 Norman',
+    tail: 'kMt8',
+    loginType: 'WX',
+    expiresAt: 1790000000,
+    savedAt: 1764000000,
+    expired: false,
+    hasRefresh: true,
+    active: true,
+  }
+  const actions = () => ({
+    onSelect: (openid) => calls.push('select:' + openid),
+    onRelogin: () => {},
+    onRename: () => {},
+    onRemove: () => {},
+  })
+
+  const row = t.accountLine(account, text, false, undefined, empty, actions())
+  assert.equal(row.props['data-exhausted'], '1', 'the row carries the verdict for CSS')
+  assert.equal(row.props.className.includes('dcm-cloud-row-out'), true, 'and a red edge')
+  const badge = findByMarker(row, 'marvis-cloud-out-kMt8')
+  assert.ok(badge, 'the exhausted badge is rendered')
+  assert.equal(badge.props.className, 'dcm-badge dcm-badge-danger', 'red, never the green in-use pill')
+  assert.equal(JSON.stringify(badge).includes(text.cloudEmptyBadge), true, 'and it says so in words')
+  // The current row cannot be re-selected: no handler, no switch button, no pointer class.
+  assert.equal(row.props.className.includes('dcm-cloud-row-pick'), false, 'the active row is not clickable')
+  row.props.onClick({ target: {} })
+  assert.deepEqual(calls, [], 'clicking the active row does nothing')
+  assert.equal(findByMarker(row, 'marvis-cloud-use-kMt8'), null, 'and it offers no switch button')
+
+  const other = { ...account, openid: 'a2', label: '金', tail: '8lcw', active: false }
+  const funded = { ...empty, openid: 'a2', avail: 9000000, used: 1000000, percent: 10 }
+  const idle = t.accountLine(other, text, false, undefined, funded, actions())
+  assert.equal(idle.props['data-exhausted'], '0')
+  assert.equal(idle.props.className.includes('dcm-cloud-row-pick'), true, 'an inactive row is clickable')
+  // A click that lands on a nested button (rename, remove, re-login) must not also switch.
+  idle.props.onClick({ target: { closest: () => ({}) } })
+  assert.deepEqual(calls, [], 'a click on a button inside the row is not a row click')
+  idle.props.onClick({ target: {} })
+  assert.deepEqual(calls, ['select:a2'], 'clicking the row switches to it')
+  const button = findByMarker(idle, 'marvis-cloud-use-8lcw')
+  assert.ok(button, 'and the affordance is visible, not just hoverable')
+  button.props.onClick()
+  assert.deepEqual(calls, ['select:a2', 'select:a2'], 'the button switches too')
+})
+
+// C70: the overview card said "8 / 8 个可用" while one of the eight had 0 of 10,000,000 left --
+// "usable" only ever meant "not expired, not benched". Counting the wallet answer is the fix, and
+// a refused read must not become "0 funded".
+test('C70 the cloud card counts accounts with credit left, not accounts that merely exist', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  const counted = t.fundedCount(
+    [
+      { ok: true, avail: 0 },
+      { ok: true, avail: 10000000 },
+      { ok: true, avail: 5 },
+      { ok: false, avail: 0 },
+      {},
+    ],
+    3,
+  )
+  assert.equal(JSON.stringify(counted), JSON.stringify({ funded: 2, exhausted: 1, answered: 3, total: 3 }))
+  assert.equal(JSON.stringify(t.fundedCount([{ ok: false }, { ok: 'yes' }], 2)), JSON.stringify({ funded: 0, exhausted: 0, answered: 0, total: 2 }))
+  assert.equal(JSON.stringify(t.fundedCount(undefined, 0)), JSON.stringify({ funded: 0, exhausted: 0, answered: 0, total: 0 }))
+  assert.equal(t.fundedCount([{ ok: true, avail: 0 }], 8).total, 8, 'the vault size still wins over a partial wallet answer')
+})
+
+// C71: with the active account out of credit, the panel used to offer nothing at all -- the seven
+// funded accounts were below the fold and the only visible marker was a green "in use" pill.
+test('C71 a stranded account gets a banner and a one-click way out', () => {
+  const { module } = loadBundle()
+  const t = module.__test
+  const text = textOfFor(t, 'zh')
+  const row = (openid, tail, label, active) => ({
+    openid,
+    label,
+    tail,
+    loginType: 'WX',
+    expiresAt: 1790000000,
+    savedAt: 1764000000,
+    expired: false,
+    hasRefresh: true,
+    active,
+  })
+  const stranded = {
+    cloudAccounts: { active: 'a1', count: 2, accounts: [row('a1', 'kMt8', '万啸 Norman', true), row('a2', '8lcw', '金', false)] },
+    cloudWallets: {
+      accounts: [
+        { openid: 'a1', ok: true, total: 10000000, used: 10000000, avail: 0, percent: 100 },
+        { openid: 'a2', ok: true, total: 10000000, used: 1000000, avail: 9000000, percent: 10 },
+      ],
+    },
+  }
+  const tree = render(t.CloudPanel, { text: text, data: stranded })
+  const banner = findByMarker(tree, 'marvis-cloud-stranded')
+  assert.ok(banner, 'a stranded active account gets a banner')
+  const shown = JSON.stringify(banner)
+  assert.equal(shown.includes(text.cloudOutOfCredit), true, 'it names the problem')
+  assert.equal(shown.includes('9000000'), true, 'and quotes what the alternative still has')
+  assert.ok(findByMarker(tree, 'marvis-cloud-stranded-switch'), 'with a button that does the switch')
+
+  // Nothing to say when the wallet never answered, or when the active account still has credit.
+  const unknown = render(t.CloudPanel, {
+    text: text,
+    data: { ...stranded, cloudWallets: { accounts: [{ openid: 'a1', ok: false, avail: 0 }] } },
+  })
+  assert.equal(findByMarker(unknown, 'marvis-cloud-stranded'), null, 'a refused read is not a dead end')
+  const healthy = render(t.CloudPanel, {
+    text: text,
+    data: { ...stranded, cloudWallets: { accounts: [{ openid: 'a1', ok: true, avail: 42 }, { openid: 'a2', ok: true, avail: 9000000 }] } },
+  })
+  assert.equal(findByMarker(healthy, 'marvis-cloud-stranded'), null, 'and neither is a funded active account')
+})
