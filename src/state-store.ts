@@ -422,13 +422,16 @@ export async function withStateLock<T>(lockPath: string, fn: () => T | Promise<T
         // the holder is mid-unlink: the lock is not stale, it is leaving. Wait for it.
         if (err.code === 'EEXIST') {
           const observed = observeLock(lockPath, { now, staleMs, fs })
-          // A stale mtime is necessary but not sufficient. The holder may be alive and simply
-          // slow (a 35 s section against a 30 s deadline is the case that produced 19 of 20
-          // increments). Reclaim only when the writer is provably dead; an unreadable or
-          // reused pid is not proof, so it waits.
-          const holderGone =
-            observed.verdict === 'stale' && observed.pid !== undefined ? holderIsGone(observed.pid) : undefined
-          if (observed.verdict === 'stale' && observed.stat && holderGone === true) {
+          // v1.24.30 (R42): a pid that answers ESRCH is proof on its own.
+          //
+          // The stale-mtime test used to be a precondition, which made the 30 s window a *floor*
+          // on recovery: every waiter gives up after 5 s, so a lock left by a killed process
+          // rejected every write for the following 25 s even though its owner was provably gone.
+          // Age cannot add to that proof — a reused pid answers "alive" and keeps the lock either
+          // way — so it is no longer required. An unreadable or pid-less lock is still waited out:
+          // it cannot be proven abandoned, and guessing is what let two writers in.
+          const holderGone = observed.pid !== undefined ? holderIsGone(observed.pid) : undefined
+          if (observed.stat && holderGone === true) {
             // Reclaim, but only if the file is still the one that was judged stale. Between the
             // stat and the unlink another process may have reclaimed it and created a fresh lock;
             // deleting that one would put two writers inside the critical section.
@@ -537,7 +540,8 @@ export function withStateLockSync<T>(
   options: { timeoutMs?: number; staleMs?: number; pollMs?: number } = {},
 ): T {
   const timeoutMs = options.timeoutMs ?? LOCK_TIMEOUT_MS
-  const staleMs = options.staleMs ?? LOCK_STALE_MS
+  // `staleMs` is still accepted so existing callers keep compiling, but it no longer gates a
+  // reclaim: v1.24.30 made liveness the only proof of abandonment (see `reclaimSync`).
   const pollMs = options.pollMs ?? 10
   fsDefault.mkdirSync(dirname(lockPath), { recursive: true })
   const deadline = Date.now() + timeoutMs
@@ -559,7 +563,7 @@ export function withStateLockSync<T>(
       if (!contended) throw err
       // Only an EEXIST open tells us there is a file to reason about; a sharing violation means
       // the holder is mid-unlink and is leaving, so it just waits.
-      if (code === 'EEXIST' && reclaimSync(lockPath, staleMs)) continue
+      if (code === 'EEXIST' && reclaimSync(lockPath)) continue
       if (Date.now() > deadline) throw new MarvisError(CODES.STATE_LOCK_TIMEOUT, { detail: lockPath })
       blockingSleep(pollMs)
     }
@@ -589,28 +593,25 @@ export function withStateLockSync<T>(
 /**
  * Rename-aside reclaim: only one waiter can move that exact file, so none deletes a fresh lock.
  *
- * An old mtime is necessary but not sufficient — the same rule the async path learned in S01.
- * The holder may be alive and simply slower than `staleMs` (an fsync on a busy Windows machine, a
- * large usage file, a process paused by a debugger). This function is what the credential vault
- * and the bench table lock through, so reclaiming a live holder here loses a token write or a
- * cooldown. Reclaim only when the pid in the lock is provably gone (ESRCH); an unreadable or
- * reused pid is not proof, and an absent pid predates the token field — also not proof.
+ * v1.24.30 (R42): the proof is liveness, not age. An old mtime with a live holder was already
+ * rejected (that rule stands: a slow writer keeps its lock), but requiring *both* had a cost the
+ * 5 s waiter budget could not absorb — after a kill, every writer in the surviving processes threw
+ * `MARVIS_STATE_LOCK_TIMEOUT` until the 30 s window elapsed, so a turn could be refused and a
+ * renewal could be dropped. A pid that answers ESRCH is proof the creator is gone, and a reused
+ * pid answers "alive" instead, so age adds nothing to the decision.
+ *
+ * A lock whose body cannot be read, or carries no pid, is never reclaimed: it cannot be proven
+ * abandoned, and the cost of guessing is two writers on the same state file.
  */
-function reclaimSync(lockPath: string, staleMs: number): boolean {
-  let stat: { mtimeMs: number }
-  try {
-    stat = fsDefault.statSync(lockPath)
-  } catch {
-    // Provably absent: the holder finished between the failed open and this stat.
-    return true
-  }
-  if (Date.now() - Number(stat.mtimeMs) <= staleMs) return false
+function reclaimSync(lockPath: string): boolean {
   let pid: number | undefined
   try {
     const parsed: unknown = JSON.parse(fsDefault.readFileSync(lockPath, 'utf8'))
     if (isRecord(parsed) && typeof parsed.pid === 'number') pid = parsed.pid
-  } catch {
-    // keep `pid` undefined: cannot prove the holder is gone
+  } catch (err) {
+    // Provably absent: the holder finished between the failed open and this read.
+    if (isRecord(err) && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return true
+    // Otherwise: cannot prove the holder is gone.
   }
   if (pid === undefined || pid === process.pid || holderIsGone(pid) !== true) return false
   const aside = `${lockPath}.stale-${randomBytes(4).toString('hex')}`
