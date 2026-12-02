@@ -119,7 +119,7 @@ export const APPROVED_TEST_FILES = Object.freeze([
   { name: 'import-env.test.mjs', sha256: 'eef531352f1ef24f04d91e0864b914b05fef6abbb78be05674b7bf9178e27acb' },
   { name: 'index.test.mjs', sha256: '7464c60e1ddba682b854fbba584d7f942953e325fc7b5d93cdd614329f4a75c4' },
   { name: 'limiter.test.mjs', sha256: 'e45826bbdcca54378f3824ea6dc45f32ea8ef545c48ee6a571f231512b87f245' },
-  { name: 'lock-liveness-budget.test.mjs', sha256: 'e758c5ffe7d22100d3886af0fcd7b921ec6275cbc3acfa93c2d23aeadac6e246' },
+  { name: 'lock-liveness-budget.test.mjs', sha256: 'd867386ad32f8800df1a81a8411e56b23858deb3b64f2956ad2d2d564d1d67f4' },
   { name: 'pool-policy-race.test.mjs', sha256: '5807d53ec2d9d72bbc8ec31b1d5bb0dadd6153d25e17c6174922db9b16b500a7' },
   { name: 'pool.test.mjs', sha256: '66ed30ac3e17141c15e44ba1e57120c5a1b6dc13df89da28ff80b220598a63be' },
   { name: 'protocol.test.mjs', sha256: '249874791c4068babdd35928658d18823af376e8ec7fba4295cfdba99c6fdfda' },
@@ -185,7 +185,7 @@ export const APPROVED_TEST_FILES = Object.freeze([
  * and a one-sided edit is red. Neither copy is privileged — the PAIR is the anchor, which is why
  * the failure message says "the two copies disagree" rather than "you edited the wrong file".
  */
-export const ANCHOR_MIN_PASS = 1987
+export const ANCHOR_MIN_PASS = 1988
 
 /** Second anchor for the minimum test-file count. See `ANCHOR_MIN_PASS`. */
 export const ANCHOR_MIN_TEST_FILES = 120

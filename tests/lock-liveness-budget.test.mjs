@@ -27,12 +27,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 
 import { CODES } from '../.v2-test/targets/errors.js'
 import { cloudAccountsPath, renameAccount, upsertAccount } from '../.v2-test/targets/cloud-accounts.js'
+import { reclaimLock } from '../.v2-test/targets/state-store.js'
 import { checkBudgetFile } from '../.v2-test/targets/usage.js'
 
 /** A pid that cannot be running: beyond any plausible PID_MAX, and never ours. */
@@ -157,6 +158,37 @@ test('R42e: a fresh state lock held by a live process is still not stolen', asyn
     )
   } finally {
     child.kill()
+    box.dispose()
+  }
+})
+
+/**
+ * R42f: the vault and the state lock share one reclaim implementation.
+ *
+ * v1.24.31 deleted the byte-for-byte copy that lived in `cloud-accounts.ts`. R42 is what that
+ * duplication cost: a rule written twice gets fixed once, and the third call site kept waiting
+ * twenty seconds. This test pins the primitive the vault imports, so a later change has to reach
+ * every caller through the same function.
+ */
+test('R42f: the shared reclaim releases a dead holder and never a live one', () => {
+  const box = sandbox('r42f')
+  try {
+    const lock = join(box.env.MARVIS_STATE_DIR, 'shared-reclaim.lock')
+
+    plantFreshLock(lock, { pid: DEAD_PID, at: Date.now(), token: 'dead' })
+    assert.equal(reclaimLock(lock), true, 'a dead holder is reclaimed')
+    assert.equal(existsSync(lock), false, 'the lock file is gone after reclaim')
+
+    plantFreshLock(lock, { pid: process.pid, at: Date.now(), token: 'live' })
+    assert.equal(reclaimLock(lock), false, 'a live holder keeps its lock')
+    assert.equal(existsSync(lock), true, 'the lock file survives a refused reclaim')
+
+    writeFileSync(lock, 'not json at all')
+    assert.equal(reclaimLock(lock), false, 'an unreadable body is never reclaimed')
+
+    rmSync(lock, { force: true })
+    assert.equal(reclaimLock(lock), true, 'a missing lock is treated as already released')
+  } finally {
     box.dispose()
   }
 })

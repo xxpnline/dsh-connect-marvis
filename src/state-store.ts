@@ -541,7 +541,7 @@ export function withStateLockSync<T>(
 ): T {
   const timeoutMs = options.timeoutMs ?? LOCK_TIMEOUT_MS
   // `staleMs` is still accepted so existing callers keep compiling, but it no longer gates a
-  // reclaim: v1.24.30 made liveness the only proof of abandonment (see `reclaimSync`).
+  // reclaim: v1.24.30 made liveness the only proof of abandonment (see `reclaimLock`).
   const pollMs = options.pollMs ?? 10
   fsDefault.mkdirSync(dirname(lockPath), { recursive: true })
   const deadline = Date.now() + timeoutMs
@@ -563,7 +563,7 @@ export function withStateLockSync<T>(
       if (!contended) throw err
       // Only an EEXIST open tells us there is a file to reason about; a sharing violation means
       // the holder is mid-unlink and is leaving, so it just waits.
-      if (code === 'EEXIST' && reclaimSync(lockPath)) continue
+      if (code === 'EEXIST' && reclaimLock(lockPath)) continue
       if (Date.now() > deadline) throw new MarvisError(CODES.STATE_LOCK_TIMEOUT, { detail: lockPath })
       blockingSleep(pollMs)
     }
@@ -603,7 +603,22 @@ export function withStateLockSync<T>(
  * A lock whose body cannot be read, or carries no pid, is never reclaimed: it cannot be proven
  * abandoned, and the cost of guessing is two writers on the same state file.
  */
-function reclaimSync(lockPath: string): boolean {
+/**
+ * Reclaim a lock file whose holder is provably gone.
+ *
+ * v1.24.31: this is the **only** reclaim implementation. `cloud-accounts.ts` used to carry a
+ * byte-for-byte copy of it, which is exactly how R42 shipped a rule to two of three call sites
+ * and left the third waiting twenty seconds. The vault now imports this function.
+ *
+ * "Provably gone" means the body names a pid and `process.kill(pid, 0)` answers ESRCH. A live
+ * pid is never reclaimed, however old the file is: age proves nothing in that direction (a
+ * reused pid answers alive, so the lock would be kept anyway), and both waiters give up long
+ * before the age thresholds used to be satisfied. A body that cannot be read leaves the holder
+ * unproven, so the lock stays.
+ *
+ * @returns true when the lock was moved aside (the caller should retry its open).
+ */
+export function reclaimLock(lockPath: string): boolean {
   let pid: number | undefined
   try {
     const parsed: unknown = JSON.parse(fsDefault.readFileSync(lockPath, 'utf8'))
