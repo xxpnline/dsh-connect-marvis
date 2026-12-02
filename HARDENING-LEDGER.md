@@ -1017,3 +1017,37 @@ v1.24.26 上失败。
 R40 就是这条规则的第一例：它不是从清单里挑的，是从 `cloud-pace.json` 里那两行数字读出来的。
 
 基线：1976 tests / 1975 pass / 1 skip / 118 文件。
+
+## R41 — 「今日」是 UTC 的今日，不是你日历上的今天（v1.24.29）
+
+**症状（用户可见）**：总览页「今日已用」在本地 00:00–08:00 之间显示的是**昨天**的数字；08:00 一到又突然掉到接近 0，而人从昨晚九点就一直在用。
+
+**根因**：`src/usage.ts:138` 的 `dayKey()` 是 `new Date(now).toISOString().slice(0, 10)`，纯 UTC。在 UTC+8 的机器上：
+
+- `2026-12-02 07:30` 本地 → `dayKey` = `2026-12-01`（卡片说「今日」，其实是昨天那一格）；
+- 一整天里，本地的一天被切成两段，落在两个不同的 UTC 日里。
+
+实测（同一台机器）：`AT_0730_LOCAL utc_key=2026-12-01 local_date=2026-12-02`。`src/budget.ts:70` 里还有第二份独立复制的 UTC 实现，`readBudget` 又从 `state.days?.[date]` 取当日明细，所以读数、闸门、明细三处一起错位。
+
+**为什么不直接把 `dayKey` 改成本地**：`usage.json` 里已经有几周的 UTC 键历史。改写键等于把过去每一天悄悄挪了位置，而且同一格会同时装进两个不同的窗口。历史不该被重新解释。
+
+**修法（双日历并存）**：
+
+1. `src/usage.ts` 新增 `localDayKey(now, offsetMinutes?)` —— 偏移可注入，测试不必依赖 runner 的 `TZ`。
+2. `UsageState` 新增 `localDays`（本地日桶）。`recordTurnUsage` 一次写入两处：`days[utcDate]` 保历史，`localDays[localDate]` 给「今天」和预算用。
+3. 预算增加标记 `BUDGET_BASIS = 'local-day'`；`migrateBudget` 重建时优先 `localDays[today]`，缺失才回退同日期字符串的 UTC 桶（它覆盖的也是 08:00 之后那一段，是同一段时间的近似，而不是另一天）。
+4. `summarizeUsage` 用 `{ ...days, ...localDays }` 合并：同一天本地桶胜出，只有 UTC 桶的历史日照样留在趋势里。
+5. `budget.ts` 的 `todayKey()` 改为 `localDayKey(now)`，`readBudget` 的当日明细改为 `localDays[date] ?? days[date]`；`web-routes-views.ts` 的 `budgetView` 也改用本地日比较 —— 否则它会在凌晨把本地日与 UTC 日相比，直接报 0。
+
+**顺带堵上的一个洞**：`localDays` 此前不在任何形状校验里。现在 `daysShapeError` 会检查它，`checkBudgetFile` 在严格模式下按 `STATE_CORRUPT` 拒绝（它承载预算数字，读不出来就等于「今天没花过钱」）；`budgetFailClosed: false` 的宽松模式则先丢掉坏桶再重建，逃生阀仍然有效。
+
+**刻意不改**：`limiter` 的 429 日计数、`snapshots`、`daily` 仍用 UTC 日 —— 它们是内部计数器，重置时刻用户看不见，改它只会移动语义而不修任何可见问题。
+
+**测试** `tests/usage-local-day.test.mjs` R41a–R41g（7 条，全部与 runner 的时区无关：期望值一律由 `localDayKey` 现算或显式偏移）。红-绿：把 `src/usage.ts`、`src/budget.ts`、`src/web-routes-views.ts` 换回 `v1.24.28` 的字节（只为保留新名字加了两行同义 shim）→ **6 条全红**（R41g 是后加的，在旧字节上同样红）；修复后 7/7。
+
+**踩坑**：
+- 第一次把「回退到 UTC 桶」写成「仅当文件完全没有 `localDays` 字段」，结果 `writeUsageFile` 会补上 `localDays: {}`，回退永不触发，`BM09` 里那条 10000 的旧计数被原样保留、直接超额拒绝。改成「本地桶缺失就回退同日期的 UTC 桶」。
+- `BM02` 与 `U206` 两个既有 fixture 把「已经写好的计数」当成无标记状态，迁移后按设计被重建一次。给 fixture 补上 `basis` 才符合当前格式 —— 迁移的行为是对的，是 fixture 描述的是旧文件。
+- `summarizeUsage` 的返回值键叫 `days`，不是 `rows`。
+- R41g（播种）：只把 UTC 桶搬到本地桶还不够。第一次实现是「本地桶缺失就从空开始记」，结果真机 `usage.json` 上 `localDays["2026-12-02"]` 只有 12,288，而同一时刻 UTC 桶是 1,642,493 —— 卡片上的「今日已用」从一百多万掉到两万，一个设了日上限的用户会凭空多出一整天的额度。改成：本地桶首次创建时，如果**日期字符串相同**（本地与 UTC 同一天，也就是本地 08:00 之后），先用 UTC 桶的拷贝播种再累加本次 turn。这个近似只会少算本地午夜到八点那一段，不可能把别的日子算进来；跨日期（本地 00:00–08:00）时两个桶本来就属于不同的日子，不播种。
+

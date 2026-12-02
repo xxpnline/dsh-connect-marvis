@@ -10,7 +10,7 @@
  */
 import { CODES, MarvisError, messageFor, type Locale } from './errors.js'
 import { Limiter } from './limiter.js'
-import { checkBudget, dayKey, migrateBudget } from './usage.js'
+import { checkBudget, dayKey, localDayKey, migrateBudget } from './usage.js'
 import { normalizeWallet, summarizeWallet } from './wallet.js'
 import { safeMessage, warning } from './web-routes-util.js'
 
@@ -75,7 +75,9 @@ export function budgetView(state: unknown, config: Record<string, unknown>, now:
   const limit = Number(config.budgetDailyTokens) || 0
   // v1.18: 0 means the local gate does not cap anything; the credits do.
   const unlimited = limit <= 0
-  const date = dayKey(now)
+  // v1.24.29: same calendar the migration stamps the counter with — comparing a local date
+  // against a UTC one would report 0 for eight hours a day on a UTC+8 machine.
+  const date = localDayKey(now)
   // v1.17: read the counter through the same migration the gate uses. Reading the raw field
   // would report the pre-v1.17 cache-inclusive number on the very first call after upgrading,
   // while the gate had already accepted the turn against the rebuilt one.

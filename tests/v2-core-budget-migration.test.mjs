@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
+  BUDGET_BASIS,
   BUDGET_RULE,
   checkBudget,
   checkBudgetFile,
@@ -40,7 +41,9 @@ test('BM01 the rule constant names the arithmetic it stands for', () => {
 
 test('BM02 a counter already written under this rule is returned untouched', () => {
   const state = {
-    budget: { date: TODAY, usedTokens: 42, rule: BUDGET_RULE },
+    // v1.24.29: the counter also records which calendar its date is on; without that stamp
+    // it is a pre-v1.24.29 counter and the migration rewrites it once (see BM02b).
+    budget: { date: TODAY, usedTokens: 42, rule: BUDGET_RULE, basis: BUDGET_BASIS },
     days: { [TODAY]: { input: 40, output: 2, cached: 900, total: 942 } },
   }
   const out = migrateBudget(state, NOW)

@@ -68,7 +68,7 @@ export const APPROVED_EXPORT_SURFACE = Object.freeze({
   "state-store": Object.freeze(["STATE_DEFAULTS", "readState", "resetConfiguredStateDir", "setConfiguredStateDir", "stateDir", "updateState", "withStateLock", "withStateLockSync", "writeState"]),
   "stream-map": Object.freeze(["createStreamMapper"]),
   "tokens": Object.freeze(["accountFingerprint", "cachePath", "identityPath", "login", "maskToken", "readCache", "readRememberedIdentity", "rememberIdentity", "resolveToken", "writeCache"]),
-  "usage": Object.freeze(["BUDGET_RULE", "STATE_DEFAULTS", "USAGE_FILE", "checkBudget", "checkBudgetFile", "dayKey", "emptyUsageState", "fetchUsageLogs", "mergeUsageLogs", "migrateBudget", "normalizeUsageLogs", "readUsage", "recordTurnUsage", "rememberWallet", "summarizeUsage", "usagePath", "writeUsageFile"]),
+  "usage": Object.freeze(["BUDGET_BASIS", "BUDGET_RULE", "STATE_DEFAULTS", "USAGE_FILE", "checkBudget", "checkBudgetFile", "dayKey", "emptyUsageState", "fetchUsageLogs", "localDayKey", "mergeUsageLogs", "migrateBudget", "normalizeUsageLogs", "readUsage", "recordTurnUsage", "rememberWallet", "summarizeUsage", "usagePath", "writeUsageFile"]),
   "util": Object.freeze(["isRecord"]),
   "volatile": Object.freeze(["VOLATILE_WRITE", "createVolatile", "isVolatile", "liveConfig", "unwrapConfig", "unwrapVolatile"]),
   "wallet": Object.freeze(["assertQuota", "getWallet", "normalizeWallet", "peekWalletCache", "resetWalletCache", "summarizeWallet"]),
