@@ -107,10 +107,31 @@ function num(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0
 }
 
+/**
+ * Strip the characters that cannot survive a trip through an HTTP header.
+ *
+ * Every value here ends up in one: `openid`, `accessToken`, `refreshToken` and `guid` are all
+ * header values on the cloud request. undici silently drops a bare \`\n\`, but a \`\r\` or a
+ * \`\r\n\` pair makes `Headers.append` throw `invalid header value` — a TypeError, which
+ * `toFailure` folds into `MARVIS_INTERNAL`. That code is deliberately not retryable and not
+ * switchable, so one malformed record poisons that account with an error that cannot name it,
+ * cannot be retried and cannot be routed around, while the console lists it as healthy.
+ *
+ * Cleaning is the right answer rather than rejecting the record: the realistic way to get here
+ * is a token pasted or read out of a file with its line ending still attached, and the token
+ * without it is usually the correct one. A value that is nothing BUT whitespace stops being a
+ * credential, which is what makes the caller drop the record.
+ */
+export function headerSafe(value: unknown): string {
+  return String(value ?? '')
+    .replace(/[\u0000-\u001f\u007f-\u009f]+/g, '')
+    .trim()
+}
+
 function normalizeRecord(raw: unknown): CloudAccountRecord | null {
   if (!isRecord(raw)) return null
-  const openid = str(raw.openid)
-  const accessToken = str(raw.accessToken)
+  const openid = headerSafe(raw.openid)
+  const accessToken = headerSafe(raw.accessToken)
   if (!openid || !accessToken) return null
   return {
     openid,
@@ -119,11 +140,11 @@ function normalizeRecord(raw: unknown): CloudAccountRecord | null {
     label: decodeNickname(str(raw.label)) || tailOf(openid),
     loginType: str(raw.loginType) === 'WX' ? 'WX' : 'QC',
     accessToken,
-    refreshToken: str(raw.refreshToken),
-    guid: str(raw.guid),
+    refreshToken: headerSafe(raw.refreshToken),
+    guid: headerSafe(raw.guid),
     // Empty means "this vault predates the field": leave it out rather than writing "" so the
     // credential builder can fall back on purpose and a re-import can fill it later.
-    ...(str(raw.qimei36) ? { qimei36: str(raw.qimei36) } : {}),
+    ...(headerSafe(raw.qimei36) ? { qimei36: headerSafe(raw.qimei36) } : {}),
     expiresAt: num(raw.expiresAt),
     savedAt: num(raw.savedAt),
   }
@@ -517,8 +538,8 @@ export function updateAccountTokens(
   return mutateVaultSync(options, (state) => {
     const record = state.accounts.find((item) => item.openid === openid)
     if (!record) throw new MarvisError(CODES.CONFIG, { detail: `no such account: ${tailOf(openid)}` })
-    if (typeof patch.accessToken === 'string' && patch.accessToken) record.accessToken = patch.accessToken
-    if (typeof patch.refreshToken === 'string' && patch.refreshToken) record.refreshToken = patch.refreshToken
+    if (headerSafe(patch.accessToken)) record.accessToken = headerSafe(patch.accessToken)
+    if (headerSafe(patch.refreshToken)) record.refreshToken = headerSafe(patch.refreshToken)
     // `savedAt` is the issue time the renewal window is derived from, so a freshly granted lease
     // must move it too — otherwise the next start would measure the new expiry against the old
     // capture and conclude the lease is months long.
@@ -541,15 +562,15 @@ export function activeAccount(options: CloudAccountsOptions = {}): CloudAccountR
 
 export function credentialsFromAccount(record: CloudAccountRecord, cookieDb = ''): CloudCredentials {
   return {
-    accessToken: record.accessToken,
-    openid: record.openid,
-    guid: record.guid,
+    accessToken: headerSafe(record.accessToken),
+    openid: headerSafe(record.openid),
+    guid: headerSafe(record.guid),
     // Never \`record.guid\`: those are two different identifiers, and the vault only lacks the
     // qimei when the record predates v1.22. Falling back is visible to the caller as the same
     // value, but at least it is a fallback and not a claim that the device id IS the guid.
-    qimei36: record.qimei36 || record.guid,
+    qimei36: headerSafe(record.qimei36) || headerSafe(record.guid),
     loginType: record.loginType,
-    refreshToken: record.refreshToken,
+    refreshToken: headerSafe(record.refreshToken),
     expiresAt: record.expiresAt,
     savedAt: record.savedAt,
     nickname: record.label,

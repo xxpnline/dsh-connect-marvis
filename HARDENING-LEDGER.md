@@ -843,3 +843,41 @@ Chromium 形状的 `cookies` 表（参照 `tests/cloud-credentials.test.mjs:54-5
 **测试。** `tests/vault-staging-sweep.test.mjs` R35a–R35d。R35a 造一个「死 pid + 当前命名」的残留证明它被扫掉（修复前红）；R35b 证明本进程的 in-flight 暂存不会被误删；R35c 证明同目录的其他文件不受影响；R35d 证明正常写入不留残余。
 
 基线：1956 tests / 1955 pass / 1 skip / 114 文件。
+
+## R36 — 一个换行符就能让一个账号永久坏掉，而且报错说不出是谁（v1.24.25）
+
+**缺陷。** 每条记录里的 `openid` / `accessToken` / `refreshToken` / `guid` 最终都会变成 HTTP 头
+的值，而金库对它们**不做任何检查**。实测三种情形：
+
+| 值 | `new Request(...)` 的结果 |
+|---|---|
+| `'tok-abc\n'` | 静默通过，undici 把换行吃掉（请求发出去了，但金库里的值和实际发出的值不是一个东西） |
+| `'tok-abc\r\nX-Injected: 1'` | **抛 `Headers.append: ... is an invalid header value`** |
+| `' \r\n\t '` | 抛同样的错，而且这条记录被当成「有这个账号」列进控制台 |
+
+第二、三行的后果比「发不出去」更糟：抛的是 TypeError，`toFailure` 把它折成
+`MARVIS_INTERNAL`，而 `EMPTY_RESPONSE`/`RATE_LIMIT`/`SERVER`/… 那份可重试清单里**没有它**、
+`cloudSwitchableOn('MARVIS_INTERNAL')` 也是 false。于是一个坏掉的记录**让每一轮对话都失败，
+既不能重试、也不能换号，而池子里另外七个账号一直空转**，控制台还把这条记录显示为「可用」。
+
+现实里拿到这种值的方式很普通：token 从文件读出来忘了 `.trim()`，或者从终端复制时带上了
+行尾。而被剥掉行尾的那串，通常恰好就是正确的 token。
+
+**修法。** 在金库这一个边界上清洗（`src/cloud-accounts.ts` 新增导出 `headerSafe`）：
+
+- 去掉 C0（`\u0000-\u001f`）、DEL 与 C1（`\u007f-\u009f`）控制字符，再 `trim()`；
+- `normalizeRecord` 用它清洗 `openid`/`accessToken`/`refreshToken`/`guid`/`qimei36`，
+  **并且清洗之后再判断「空」** —— 一个只剩空白的东西不再是凭据，记录因此被丢弃（与既有
+  「空 token 不算账号」的规则一致）；
+- `updateAccountTokens` 用它清洗续期写回的 token，`credentialsFromAccount` 也用它，
+  这样无论记录从哪来（金库、导入、测试桩），交给 HTTP 层的值都是同一个保证。
+
+选「清洗」而不是「拒绝记录」：拒绝会悄悄吞掉一个用户刚登录成功的账号，而清洗几乎总是
+把值恢复成可用的形态；只有清洗后什么都不剩时才丢弃，那才是真的没有凭据。
+
+**测试。** `tests/vault-header-safe.test.mjs` R36a–R36e：行尾换行被剥掉且凭据构造一致；
+内嵌 `\r\n` 与 `\u0000` 被清掉且不再可能出现换行；纯空白 token 使记录被丢弃而另一条保留；
+续期写回的值落盘前已清洗并能原样读回；普通值（含前后空格）行为不变。
+修复前该文件红（`headerSafe` 不存在，且探针实测 `TOKEN_JSON "tok-abc\n"`）。
+
+基线：1961 tests / 1960 pass / 1 skip / 115 文件；导出面 `modules=57 bindings=445`。
