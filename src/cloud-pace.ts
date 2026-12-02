@@ -259,7 +259,13 @@ export function paceDecision(input: {
 /** Apply one admission to the state. */
 export function paceCommit(input: { state: unknown; config: Required<CloudPaceConfig>; now: number; jitter: number }): CloudPaceState {
   const next = normalizePaceState(input.state)
-  const bucketExpired = !next.minuteStart || input.now - next.minuteStart >= MINUTE_MS
+  // Exactly the test `paceDecision` uses, including the future-stamp case. Testing only
+  // `now - start >= MINUTE_MS` made a bucket stamped ahead of the clock read as *live* here while
+  // the decision side read it as *expired*: the counter then grew by one per request and never
+  // reset, and `minuteStart` stayed stranded in the future. Seen on a real machine at 276 and
+  // climbing (a test run had written its epoch into the state file). Cost is one early request
+  // the first time; the alternative is a file that lies about the last minute forever.
+  const bucketExpired = !next.minuteStart || next.minuteStart > input.now || input.now - next.minuteStart >= MINUTE_MS
   next.minuteStart = bucketExpired ? input.now : next.minuteStart
   next.minuteCount = (bucketExpired ? 0 : next.minuteCount) + 1
   next.lastSentAt = input.now
