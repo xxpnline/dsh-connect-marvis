@@ -218,9 +218,6 @@ export function writeCloudAccounts(state: CloudAccountState, options: CloudAccou
 /** How long a vault mutation waits for another writer before giving up. */
 const VAULT_LOCK_TIMEOUT_MS = 4_000
 
-/** A lock file nobody has touched for this long belongs to a process that died holding it. */
-const VAULT_LOCK_STALE_MS = 20_000
-
 /** Poll interval while waiting for the vault lock. */
 const VAULT_LOCK_POLL_MS = 15
 
@@ -238,9 +235,8 @@ function vaultSleepSync(ms: number): void {
  * has to be excluded structurally rather than made unlikely.
  *
  * `open(path, 'wx')` is the one primitive that is atomic across processes on both NTFS and POSIX.
- * A stale lock (its mtime is older than VAULT_LOCK_STALE_MS, which can only happen when a process
- * died inside the section) is reclaimed by renaming it aside first, so two reclaimers cannot both
- * then create the lock.
+ * A lock whose body names a pid that is provably gone is reclaimed by renaming it aside first, so
+ * two reclaimers cannot both then create the lock.
  *
  * This is deliberately sync: every caller is already sync, and making them async would ripple
  * `await` through the route layer for a file that is written a few times per minute.
@@ -311,24 +307,27 @@ function holderIsGone(pid: number): boolean | undefined {
 /**
  * Take a lock away from a process that is demonstrably no longer there.
  *
- * Both conditions are required. Age alone let a suspended writer have its lock stolen mid-write;
- * liveness alone cannot tell a live holder from a recycled pid on a lock that is seconds old.
- * An unreadable or pid-less lock is never reclaimed: it cannot be proven abandoned, and the cost
- * of assuming it was is silent corruption of the file that holds every token.
+ * v1.24.30 (R42): liveness is the proof, and age is no longer a precondition.
+ *
+ * R34 required both, on the theory that age protects against a fresh lock whose pid was reused by
+ * a foreign process. That is backwards: a reused pid answers "alive", which keeps the lock, while
+ * ESRCH can only be produced by an absent process. What the age test actually did was postpone
+ * recovery by VAULT_LOCK_STALE_MS after a kill — 20 s, longer than the 4 s a writer is willing to
+ * wait — so every vault write in the surviving process failed for those twenty seconds, and the
+ * renewal that had just succeeded was dropped by `#persistRenewal`'s deliberate swallow.
+ *
+ * An unreadable or pid-less lock is still never reclaimed: it cannot be proven abandoned, and the
+ * cost of guessing is silent corruption of the file that holds every token.
  */
 function reclaimIfStale(lockPath: string): boolean {
-  try {
-    const stat = statSync(lockPath)
-    if (Date.now() - Number(stat.mtimeMs) <= VAULT_LOCK_STALE_MS) return false
-  } catch {
-    return true
-  }
   let pid: number | undefined
   try {
     const parsed: unknown = JSON.parse(readFileSync(lockPath, 'utf8'))
     if (isRecord(parsed) && typeof parsed.pid === 'number') pid = parsed.pid
-  } catch {
-    // Unreadable body: cannot prove the holder is gone, so it is still a holder.
+  } catch (err) {
+    // Provably absent: the holder finished between the failed open and this read.
+    if (isRecord(err) && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return true
+    // Otherwise the body cannot be read, so the holder cannot be proven gone.
   }
   if (pid === undefined || pid === process.pid || holderIsGone(pid) !== true) return false
   const aside = `${lockPath}.stale-${randomBytes(4).toString('hex')}`

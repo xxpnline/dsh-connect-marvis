@@ -1051,3 +1051,36 @@ R40 就是这条规则的第一例：它不是从清单里挑的，是从 `cloud
 - `summarizeUsage` 的返回值键叫 `days`，不是 `rows`。
 - R41g（播种）：只把 UTC 桶搬到本地桶还不够。第一次实现是「本地桶缺失就从空开始记」，结果真机 `usage.json` 上 `localDays["2026-12-02"]` 只有 12,288，而同一时刻 UTC 桶是 1,642,493 —— 卡片上的「今日已用」从一百多万掉到两万，一个设了日上限的用户会凭空多出一整天的额度。改成：本地桶首次创建时，如果**日期字符串相同**（本地与 UTC 同一天，也就是本地 08:00 之后），先用 UTC 桶的拷贝播种再累加本次 turn。这个近似只会少算本地午夜到八点那一段，不可能把别的日子算进来；跨日期（本地 00:00–08:00）时两个桶本来就属于不同的日子，不播种。
 
+## v1.24.30：锁的主人证明了不在，就不该再等二十秒
+
+**信号**（不是推演）：`C:/Users/WX247/.dsh/marvis/` 里 `limiter.json.corrupt-1796119761714` 与 `cloud-pace.json` 的教训已经说明状态文件会留下残骸；这次是同一个问题在锁上 —— 三把锁都要「旧 + 死」两个条件，而每个等待方的预算都比「旧」短。
+
+| 锁 | 等待方放弃 | 回收所需年龄 |
+| --- | --- | --- |
+| 金库 `withVaultLock` | 4 s | 20 s |
+| 状态 `withStateLockSync` / `withStateLock` | 5 s | 30 s |
+
+**症状**：进程在临界区里被杀（强制退出、更新器换版本、调试器暂停）之后，锁文件里的 pid 立刻就是死的，但接下来 20–30 秒里，**幸存进程的每一次写都会失败**：需要预算检查的那一轮被 `STATE_LOCK_TIMEOUT` 拒绝，刚刚续期成功的凭据不会被写回金库（那条路径故意吞掉错误）。实测：播一个「新鲜 mtime + 死 pid」的金库锁，`renameAccount` 在 4.0 s 后失败；同样的状态锁让 `checkBudgetFile` 在 5.0 s 后失败。
+
+**根因**：年龄被当成了充分条件的一半，但它在死 pid 这个方向上不提供任何证明。R34 的理由是「防止 pid 被外来进程复用」——可 pid 被复用时 `process.kill(pid, 0)` 返回的是 **活着**，锁无论多旧都不会被抢，年龄在这儿是多余的；而 ESRCH 只可能来自「这个进程真的不在了」。真正需要年龄兜底的是**读不出 body** 的锁（没有 pid 就没有证据），这条规则原样保留。
+
+**修法**（三处，规则统一为「可证明已死即可回收」）：
+
+1. `src/cloud-accounts.ts` 的 `reclaimIfStale`：先读 body 拿 pid，`holderIsGone(pid) === true` 就 rename-aside 回收；`VAULT_LOCK_STALE_MS` 常量随之删除（不再有第二个判据）。读不出 body 或文件不存在的老行为不变（不存在 → 立刻重试 open）。
+2. `src/state-store.ts` 的 `withStateLock`（异步）：`observed.stat && holderGone === true` 就回收，保留 inode + mtime 的身份复核（防止删掉别人刚建的新锁）。
+3. 同文件的 `reclaimSync`（同步，金库以外的状态锁都走它）：去掉年龄前置，只认 liveness；`withStateLockSync` 的 `staleMs` 选项保留但不再参与判定（注释说明）。
+
+**测试** `tests/lock-liveness-budget.test.mjs` R42a–R42e（5 条）：
+
+- R42a / R42b：死 pid 的新鲜锁 → 金库写与预算检查都要在 3 s 内完成（红：4.0 s / 5.0 s 超时）；
+- R42c / R42e：活进程（真起一个子进程）持有新鲜锁 → 仍然 `STATE_LOCK_TIMEOUT`，不许抢；
+- R42d：读不出 body 且 mtime 很旧 → 仍然不回收（R34c 的回归）。
+
+红-绿：新文件在旧字节上 **2 红 3 绿**（两条护栏本来就该绿），修复后 5/5。
+
+**被改写的旧断言**（都是编码了旧规则，不是回归）：
+
+- `tests/vault-lock-liveness.test.mjs` 的 R34d 从「新鲜 + 死 pid 不回收」改为「回收」，标题标注 superseded by R42a，并说明年龄为何是多余的那个条件；
+- `tests/v2-core-state-store.test.mjs` D130 与 `tests/limiter.test.mjs` L10 播的是 `pid: 1`（Windows 上不存在）用来制造「活锁」——现在会被立刻回收。改成 `process.pid`（按定义活着），它们测的「等满预算再超时」才重新成立。
+
+**顺带记下的实测**（不是这一版修的）：4 个进程 × 25 次金库变更，共 100 次写入，0 失败、3 个账号一个不少，p50 4.1 ms / p95 51 ms / max 222 ms、吞吐 172 ops/s —— 金库锁在真实并发下的排队是健康的，问题只在「持有者已死」这一条路上。

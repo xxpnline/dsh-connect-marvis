@@ -576,7 +576,10 @@ test("D129 a stale verdict that keeps changing identity still hits the deadline"
 test("D130 the default lock deadline is about five seconds of wall clock", async () => {
   const dir = tmpDir()
   const lock = join(dir, "state.lock")
-  writeFileSync(lock, JSON.stringify({ pid: 1, at: Date.now() }), "utf8")
+  // v1.24.30 (R42): our own pid, not `pid: 1`. A pid that answers ESRCH is now reclaimed at once,
+  // so a made-up pid would end the wait before the deadline does — and this test is about the
+  // deadline.
+  writeFileSync(lock, JSON.stringify({ pid: process.pid, at: Date.now() }), "utf8")
   const real = await import("node:fs")
   const started = Date.now()
   await assert.rejects(

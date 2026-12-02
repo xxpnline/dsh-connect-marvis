@@ -220,7 +220,10 @@ test('L10 corrupt state / live lock throw distinct codes', async () => {
   writeFileSync(file, 'not-json')
   assert.throws(() => readState(file, { accounts: {} }), (err) => err.code === CODES.STATE_CORRUPT)
   const lock = join(dir, 'x.lock')
-  writeFileSync(lock, JSON.stringify({ pid: 1, at: Date.now() }))
+  // v1.24.30 (R42): a pid that is provably gone is now reclaimed on sight, so "pid: 1" (absent on
+  // Windows) would no longer produce a timeout. Our own pid is alive by definition, which is the
+  // shape this test is about: a lock someone is holding right now.
+  writeFileSync(lock, JSON.stringify({ pid: process.pid, at: Date.now() }))
   await assert.rejects(
     withStateLock(lock, () => 'never', { timeoutMs: 100 }),
     (err) => err.code === CODES.STATE_LOCK_TIMEOUT,

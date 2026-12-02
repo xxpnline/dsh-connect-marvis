@@ -110,18 +110,18 @@ test('R34c: a lock with no readable pid is treated as live, not as garbage', () 
   }
 })
 
-test('R34d: a fresh lock owned by a dead pid is not reclaimed early', () => {
+test('R34d (superseded by R42a): a fresh lock owned by a dead pid is reclaimed', () => {
   const box = sandbox()
   try {
     seedAccount(box)
     const lock = `${box.file}.lock`
-    // Young lock: the age test is what protects against the pid being reused by a foreign process.
+    // v1.24.30 (R42) changed this case. R34 required age *and* liveness, on the theory that the
+    // age test protects against a reused pid — but a reused pid answers "alive" and keeps the lock
+    // either way, so age only postponed recovery past the 4 s a writer is willing to wait. A dead
+    // pid is proof on its own; see `tests/lock-liveness-budget.test.mjs` for the timing assertion.
     writeFileSync(lock, JSON.stringify({ pid: DEAD_PID, at: Date.now() }), { encoding: 'utf8', mode: 0o600 })
-    assert.throws(
-      () => renameAccount('openid-r34-primary', 'stolen', box.options),
-      (err) => err.code === CODES.STATE_LOCK_TIMEOUT,
-      'age and liveness are both required, neither alone is enough',
-    )
+    renameAccount('openid-r34-primary', 'taken-over', box.options)
+    assert.equal(readCloudAccounts(box.options).accounts[0].label, 'taken-over')
   } finally {
     box.dispose()
   }
