@@ -637,13 +637,14 @@ test('C-CLI39 a request already at the floor is not retried', async () => {
 // ---- prompt-size estimate (v1.24.33) --------------------------------------
 
 test('C-CLI40 estimateCloudTokens prices ASCII and Chinese at the measured densities', () => {
-  // 3550 ASCII chars at 3.55 chars/token -> ~1000, plus message overhead and 3% safety.
+  // 3550 ASCII letters at 3.6 chars/token -> ~990, plus message overhead and 3% safety.
   const ascii = estimateCloudTokens([{ role: 'user', content: 'a'.repeat(3550) }])
-  assert.ok(ascii >= 1020 && ascii <= 1060, String(ascii))
+  assert.ok(ascii >= 1000 && ascii <= 1060, String(ascii))
 
-  // 1000 Chinese chars at 0.53 tokens/char -> ~530, not the 250 that `length / 4` predicts.
+  // Natural Chinese prose measured ~0.64 tokens/char (30k mixed -> 15921), not the 250 that
+  // `length / 4` predicts. A single repeated ideograph is the 1.0 outlier; prose is the target.
   const cjk = estimateCloudTokens([{ role: 'user', content: '汉'.repeat(1000) }])
-  assert.ok(cjk >= 540 && cjk <= 570, String(cjk))
+  assert.ok(cjk >= 640 && cjk <= 690, String(cjk))
   assert.ok(cjk > 500, 'the old length/4 meter would have said 250')
 })
 

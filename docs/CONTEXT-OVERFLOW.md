@@ -1,6 +1,6 @@
 # 上下文超窗：3000101 的真实根因与修复
 
-> 适用版本：v1.24.33 起。本文记录 `MARVIS_GATEWAY_ERROR [3000101: invalid parameter]` 的排查过程、实测证据、修复边界，以及给其他 provider 插件的通用排查清单。
+> 适用版本：v1.24.34 起。本文记录 `MARVIS_GATEWAY_ERROR [3000101: invalid parameter]` 的排查过程、实测证据、修复边界，以及给其他 provider 插件的通用排查清单。
 
 ## 症状
 
@@ -18,9 +18,9 @@ DSH 会重试一次（约 500 ms），再次失败；用户看不到“上下文
 
 - `3000101 invalid parameter` 不是鉴权、不是额度、不是消息条数、也不是 body 字节数超限；它是**上游 prompt tokens 超过模型约 1,000,000 的窗口**。
 - 修复前，`classifyCloudError` 只把 `3000100` 当作超窗，`3000101` 落到 `codeForStatus(400)` → `GATEWAY_ERROR`，而 `GATEWAY_ERROR` 在 `RETRYABLE_CODES` 里，于是 DSH 做了一次注定失败的重试。
-- DSH 自带的 token 估算按 `Math.ceil(text.length / 4)` 计算；中文实测约 **0.53 token/字符**，因此中文长会话会被低估近 2 倍，DSH 认为“还没超”，上游已经拒绝。
+- DSH 自带的 token 估算按 `Math.ceil(text.length / 4)` 计算；中文长会话会被低估近 2 倍，DSH 认为“还没超”，上游已经拒绝。实测自然中文约 **0.64 token/字符**（30k 混合文本整体 0.53，纯单字重复是最坏的 1.0）。
 - 本 profile 启用了 `billion-context`，它显式关闭了 DSH 原生 compaction（`compaction-basic.auto: false`、`command-compact.disabled: true`），所以**不能依赖 DSH 自动压缩**来兜底。
-- v1.24.33 在插件内加了 CJK-aware 的发送前估算：超窗请求在本地以 `CONTEXT_WINDOW_EXCEEDED` 失败，不发网络请求；残留的 `3000101` 也映射为同一错误，不再重试。**不做自动裁剪历史**。
+- v1.24.33 在插件内加了发送前估算：超窗请求在本地以 `CONTEXT_WINDOW_EXCEEDED` 失败，不发网络请求；残留的 `3000101` 也映射为同一错误，不再重试。v1.24.34 又把估算器从“所有 ASCII 一个密度”改成按字符类计价（见下），修掉混合中文被低估 14% 的问题。**不做自动裁剪历史**。
 
 ## 实测证据
 
@@ -41,7 +41,7 @@ DSH 会重试一次（约 500 ms），再次失败；用户看不到“上下文
 结论：
 
 1. 边界是 prompt tokens 约 1,000,000，而不是消息条数或 body 字节数。3.9 MB body / 900,039 tokens 可以通过；3.9 MB body / ≈1.09M tokens 被拒。
-2. ASCII 密度约 3.55 字符/token；中文约 0.53 token/字符。
+2. ASCII 字母约 3.6 字符/token，数字约 3 字符/token，英文单词约 5 字符/token；自然中文约 0.64 token/字符（30k 混合文本整体 0.53，纯单字重复 1.0 是最坏情况）。
 3. 失败会话是中文密集的：按 `length / 4` 估算严重偏低，DSH 的显示值不能作为“是否超窗”的依据。
 
 ## 为什么 DSH 没有自动压缩
@@ -54,15 +54,18 @@ DSH 会重试一次（约 500 ms），再次失败；用户看不到“上下文
 - bili 的压缩是模型主动调用 `compress` 工具，不是“请求失败后自动压缩”。
 - 因此：正确返回 `CONTEXT_WINDOW_EXCEEDED` 只能让错误变清晰、停止重试；要让已经超大的会话继续，仍需用户/模型执行 `compress` 或新开会话。
 
-## 修复内容（v1.24.33）
+## 修复内容（v1.24.33，v1.24.34 校准）
 
 1. `src/cloud-client.ts` 新增 `estimateCloudTokens(messages, tools)`：
-   - ASCII：`chars / 3.55`
-   - 非 ASCII：按 code point `× 0.53`
+   - ASCII 字母：`/3.6`
+   - ASCII 数字：`/3`
+   - 其他 ASCII：`/3`
+   - 非 ASCII：按 code point `×0.64`
    - 每条消息固定开销 `4`
    - 图片 `1100`/张
-   - tools JSON schema 按 ASCII 计价
+   - tools JSON schema 按数字类计价（JSON 标点更密）
    - 总乘安全系数 `1.03`，向上取整
+   - v1.24.34 校准：30k 混合中文估 16,269（实测 15,921，+2.2%）；1.7M 估 921,590（实测 900,039）；2.0M 估 1,084,222（拒绝）；3.9M ASCII 估 1,115,838（拒绝）。
 2. `src/cloud-adapter.ts` 在 `#buildMessages` / `toCloudTools` 之后、任何网络/限速/账号切换之前预检：
    - `estimate + maxTokens > model.contextWindow` → `CONTEXT_WINDOW_EXCEEDED`
    - detail 给出估算值、窗口、预留输出、模型 id，以及“压缩/拆分历史或换更大窗口模型”的建议
@@ -82,7 +85,7 @@ DSH 会重试一次（约 500 ms），再次失败；用户看不到“上下文
 
 - `node --test --test-reporter=tap tests/*.test.mjs`：**1998 tests / 1997 pass / 0 fail / 1 skip**。
 - 新增测试：`C-CLI16b`（3000101 → 非重试 `CONTEXT_WINDOW_EXCEEDED`）、`C-CLI40`（中英文密度）、`C-CLI41`（tools / 图片增量）、`C-ADP55`（3.9M 中文字符预检失败且 `fetch` 0 次）、`C-ADP56`（3.0M 字符仍能到达上游）。
-- 安装后的 `lib` 复验：3.9M 字符 → `estimate=1,131,554`；`classify` → `CONTEXT_WINDOW_EXCEEDED` / `retryable=false`；adapter 预检 → 同码，`fetch-calls 0`。
+- 安装后的 `lib` 复验：3.9M 字符 → `estimate=1,115,838`；`classify` → `CONTEXT_WINDOW_EXCEEDED` / `retryable=false`；adapter 预检 → 同码，`fetch-calls 0`。
 - 构建：`tsdown` + `verify-entry-artifacts` + `build-test-shadow` + `verify-product-freshness` + `release-check` 全部通过。
 
 ## 给其他 provider 插件的排查清单
@@ -102,7 +105,7 @@ DSH 会重试一次（约 500 ms），再次失败；用户看不到“上下文
 - `src/cloud-adapter.ts`：`#streamImpl` 预检、`#buildMessages` 注释
 - `tests/cloud-client.test.mjs`：C-CLI16b / C-CLI40 / C-CLI41
 - `tests/cloud-adapter.test.mjs`：C-ADP55 / C-ADP56
-- `README.md`：v1.24.33 小节
+- `README.md`：v1.24.34 / v1.24.33 小节
 
 ## 回滚
 
