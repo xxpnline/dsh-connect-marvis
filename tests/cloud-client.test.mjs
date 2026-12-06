@@ -241,6 +241,8 @@ test('C-CLI16b 3000101 is a context-window failure, never a retryable gateway er
   assert.match(String(err.detail), /3000101/)
   assert.match(String(err.detail), /无法继续/)
   assert.match(String(err.detail), /\/acp/)
+  assert.match(String(err.detail), /acp_status/)
+  assert.match(String(err.detail), /compress/)
 })
 
 test('C-CLI16c the overflow sentence never tells the user to send a message after the wall', () => {
@@ -258,6 +260,8 @@ test('C-CLI16c the overflow sentence never tells the user to send a message afte
   const server = contextOverflowDetail({ serverCode: 3000101, serverMessage: 'invalid parameter' })
   assert.match(server, /3000101: invalid parameter/)
   assert.match(server, /无法继续/)
+  assert.match(server, /acp_status/)
+  assert.match(server, /compress/)
   assert.match(server, /未重试、未扣额度/)
 })
 

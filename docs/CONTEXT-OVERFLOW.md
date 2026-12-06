@@ -1,6 +1,6 @@
 # 上下文超窗：3000101 的真实根因与修复
 
-> 适用版本：v1.24.37 起。本文记录 `MARVIS_GATEWAY_ERROR [3000101: invalid parameter]` 的排查过程、实测证据、修复边界，以及给其他 provider 插件的通用排查清单。
+> 适用版本：v1.24.38 起。本文记录 `MARVIS_GATEWAY_ERROR [3000101: invalid parameter]` 的排查过程、实测证据、修复边界，以及给其他 provider 插件的通用排查清单。
 
 ## 症状
 
@@ -69,7 +69,7 @@ DSH 会重试一次（约 500 ms），再次失败；用户看不到“上下文
    - v1.24.34 校准：30k 混合中文估 16,269（实测 15,921，+2.2%）；1.7M 估 921,590（实测 900,039）；2.0M 估 1,084,222（拒绝）；3.9M ASCII 估 1,115,838（拒绝）。
 2. `src/cloud-adapter.ts` 在 `#buildMessages` / `toCloudTools` 之后、任何网络/限速/账号切换之前预检：
    - `estimate + maxTokens > model.contextWindow` → `CONTEXT_WINDOW_EXCEEDED`
-   - detail 给出估算值、窗口、预留输出、模型 id，并明确“本会话的模型请求已无法继续（包括压缩指令）——请新开会话；下次在窗口接近上限时先输入 `/acp` 查看可压缩区间，并让模型把最早对话压缩到窗口的 60% 以下”
+   - detail 给出估算值、窗口、预留输出、模型 id，并明确“本会话的模型请求已无法继续（包括压缩指令）——请新开会话；下次在窗口接近上限时先输入 `/acp`（或调用 `acp_status`）确认当前用量和可压缩区间，再用 `compress` 从最旧区间开始折叠，每压一段重新看用量，直到低于窗口的 60%（1M 约 60 万）；保留最近 10 轮和当前任务”
 3. `src/cloud-client.ts` 的 `classifyCloudError`：
    - `3000100` 和 `3000101` 都映射为 `CONTEXT_WINDOW_EXCEEDED`
    - 保留原始 `3000101: invalid parameter` 到 detail
@@ -78,7 +78,7 @@ DSH 会重试一次（约 500 ms），再次失败；用户看不到“上下文
 5. `src/config.ts` 新增 `contextWarnRatio`（默认 `0.85`，范围 0–0.99，0 关闭）；`src/cloud-adapter.ts` 在该会话第一次请求估算达到比例时，通过 `#foldSystemPrefix` 注入一条 `[上下文提醒]` system note：
    - 只在 `estimate + 256 + maxOutput <= contextWindow` 时注入，确保这条提醒本身还能发出去
    - 每个会话只提醒一次（`#warnedSessions`）
-   - 提醒文本要求模型告诉用户输入 `/acp`，并让模型把最早对话压缩到窗口的 60% 以下（1M 窗口约 60 万）
+   - 提醒文本要求模型告诉用户：先输入 `/acp`（或调用 `acp_status`）看当前用量和可压缩区间，再用 `compress` 从最旧区间开始折叠，每压一段重新看用量，直到低于窗口的 60%（1M 约 60 万）；保留最近 10 轮和当前任务，不要一次全压
    - 裸配置（测试/其他调用方不传 config）回退为 0，避免无意中改变请求
    - `contextOverflowDetail` / `contextWarningDetail` 放在 `src/errors.ts`，本地与服务端共用同一套可行动文案
 6. v1.24.36 增加设置页「上下文提醒」tab 与 `POST /marvis/context-warn`，保存走 DSH settings；v1.24.37 的 20 轮检修又修掉四个“看起来能用”的边界：
@@ -92,14 +92,16 @@ DSH 会重试一次（约 500 ms），再次失败；用户看不到“上下文
    - 页面小字说明默认 0.85、0=关闭、建议 0.80–0.90、每会话一次、只影响 `marvis-cloud`、不自动裁剪，以及“超过 100% 后连压缩指令都发不出去”；
    - 失败时明确报错，不假装保存成功。
 
-### 为什么提醒必须提前（v1.24.35）
+### 为什么提醒必须提前（v1.24.35 / v1.24.38）
 
 `CONTEXT_WINDOW_EXCEEDED` 是**请求级**失败：DSH 把这一轮标成失败，模型没有机会运行，也就不会调用任何工具。用户此时再发一句话“请把最早对话压缩到 60 万 token 以下”，这句话本身仍然要作为一次新的模型请求发出——而它同样会超窗。所以“报错后再让模型压缩”在顺序上是不可能的。
 
+还有一层：bili 的 `compress` 没有“目标 token”参数，它按**消息区间**折叠；报告当前用量和可压缩区间的是 `acp_status`。所以“60 万”只能作为目标，动作必须是“先看用量 → 按区间压 → 再复测”。
+
 正确顺序只有两种：
 
-1. **接近窗口时提前压缩**：`contextWarnRatio` 在 85% 时注入 `[上下文提醒]`，模型在还能跑的一轮里建议用户执行 `compress`。用户输入 `/acp` 查看可压缩区间，然后说“把最早对话压缩到 60 万 token 以下”。
-2. **已经超窗时新开会话**：错误文本直接说明本会话已无法继续（包括压缩指令），并给出新开会话 + 下次提前压缩的步骤。
+1. **接近窗口时提前压缩**：`contextWarnRatio` 在 85% 时注入 `[上下文提醒]`，模型在还能跑的一轮里提示用户：先输入 `/acp`（或调用 `acp_status`）查看当前用量和可压缩区间，再用 `compress` 从最旧区间开始折叠，每压一段重新看用量，直到低于窗口的 60%（1M 约 60 万）；保留最近 10 轮和当前任务，不要一次全压。
+2. **已经超窗时新开会话**：错误文本直接说明本会话已无法继续（包括压缩指令），并给出新开会话 + 下次按“用量 → 区间 → 复测”操作的步骤。
 
 ### 明确不做的事
 
@@ -109,7 +111,7 @@ DSH 会重试一次（约 500 ms），再次失败；用户看不到“上下文
 
 ## 验证
 
-- `node --test --test-reporter=tap tests/*.test.mjs`：**2004 tests / 2003 pass / 0 fail / 1 skip**。
+- `node --test --test-reporter=tap tests/*.test.mjs`：**2005 tests / 2004 pass / 0 fail / 1 skip**。
 - 新增/更新测试：`C-CLI16b`（3000101 → 非重试 `CONTEXT_WINDOW_EXCEEDED`，detail 含 `/acp` 与“无法继续”）、`C-CLI16c`（本地/服务端文案，不出现“请立即压缩”这种做不到的指令）、`C-CLI40`（中英文密度）、`C-CLI41`（tools / 图片增量）、`C-ADP55`（3.9M 中文字符预检失败且 `fetch` 0 次）、`C-ADP56`（3.0M 字符仍能到达上游）、`C-ADP57`（1.35M 中文字符、比例 0.85 → 首条用户消息带 `[上下文提醒]`，同会话第二次不重复）、`C-ADP58`（比例 0 无提醒）、`U41`（默认 0.85 / 0 关闭 / 2 夹到 0.99 / -1 夹到 0）、`T57`/`T58`（context-warn 保存与失败）、`C13`/`C18`/`C20`（第五个 tab 与标记）。
 - 安装后的 `lib` 复验：3.9M 字符 → `estimate=1,115,838`；`classify` → `CONTEXT_WINDOW_EXCEEDED` / `retryable=false`；adapter 预检 → 同码，`fetch-calls 0`；近窗请求注入提醒后仍正常完成。
 - 构建：`tsdown` + `verify-entry-artifacts` + `build-test-shadow` + `verify-product-freshness` + `release-check` 全部通过。

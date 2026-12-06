@@ -920,6 +920,8 @@ test('C-ADP55 an over-window prompt fails with CONTEXT_WINDOW_EXCEEDED before an
   assert.match(last.reason.failure.message, /1000000/)
   assert.match(last.reason.failure.message, /无法继续/)
   assert.match(last.reason.failure.message, /\/acp/)
+  assert.match(last.reason.failure.message, /acp_status/)
+  assert.match(last.reason.failure.message, /compress/)
   assert.equal(calls.length, 0, 'an impossible request must not spend a round trip')
 })
 
@@ -958,6 +960,9 @@ test('C-ADP57 a near-window request carries one reminder, and only one per sessi
   const firstUser = calls[0].body.messages.find((m) => m.role === 'user')
   assert.match(String(firstUser.content), /\[上下文提醒\]/)
   assert.match(String(firstUser.content), /\/acp/)
+  assert.match(String(firstUser.content), /acp_status/)
+  assert.match(String(firstUser.content), /compress/)
+  assert.match(String(firstUser.content), /每压一段/)
 
   const second = await drain(adapter.stream(request))
   assert.equal(second.at(-1).reason.kind, 'stop')
