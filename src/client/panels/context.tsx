@@ -37,11 +37,18 @@ function savedRatio(data: unknown): number {
 
 export function ContextPanel(props: { text: Text; data?: unknown }): React.ReactElement {
   const text = props.text
-  const saved = savedRatio(props.data)
-  const draftPair = React.useState<number | null>(null)
-  const draftValue = draftPair[0]
+  const initialSaved = savedRatio(props.data)
+  const savedPair = React.useState<number>(initialSaved)
+  const saved = savedPair[0]
+  const setSaved = savedPair[1]
+  React.useEffect(function () {
+    setSaved(initialSaved)
+  }, [initialSaved])
+  // Keep the draft as text: a `number` state cannot represent the intermediate "0." while
+  // someone types a ratio, and `Number('') === 0` would silently jump the field to Off.
+  const draftPair = React.useState<string | null>(null)
+  const draft = draftPair[0] ?? String(saved)
   const setDraft = draftPair[1]
-  const draft = typeof draftValue === 'number' ? draftValue : saved
   const busyPair = React.useState(false)
   const busy = busyPair[0]
   const setBusy = busyPair[1]
@@ -50,7 +57,8 @@ export function ContextPanel(props: { text: Text; data?: unknown }): React.React
   const setStatus = statusPair[1]
 
   const save = function (): void {
-    const value = Number(draft)
+    const trimmed = draft.trim()
+    const value = trimmed === '' ? Number.NaN : Number(trimmed)
     if (!Number.isFinite(value) || value < 0 || value > 0.99) {
       setStatus({ ok: false, text: text.contextInvalid || 'Enter a number between 0 and 0.99.' })
       return
@@ -65,7 +73,8 @@ export function ContextPanel(props: { text: Text; data?: unknown }): React.React
           return
         }
         const next = isRecord(response) && typeof response.contextWarnRatio === 'number' ? response.contextWarnRatio : value
-        setDraft(next)
+        setSaved(next)
+        setDraft(String(next))
         setStatus({ ok: true, text: text.contextSaved || 'Saved.' })
       })
       .catch(function (error: unknown) {
@@ -84,7 +93,7 @@ export function ContextPanel(props: { text: Text; data?: unknown }): React.React
         type: 'button',
         className: 'dcm-button dcm-small',
         'data-dsh-ui': 'marvis-context-preset-' + String(value).replace('.', '-'),
-        onClick: function () { setDraft(value) },
+        onClick: function () { setDraft(String(value)) },
       },
       value === 0 ? (text.contextOff || 'Off') : String(value),
     )
@@ -104,12 +113,11 @@ export function ContextPanel(props: { text: Text; data?: unknown }): React.React
           min: 0,
           max: 0.99,
           step: 0.01,
-          value: String(draft),
+          value: draft,
           disabled: busy,
           'data-dsh-ui': 'marvis-context-ratio',
           onChange: function (event: React.ChangeEvent<HTMLInputElement>) {
-            const next = Number(event.target.value)
-            setDraft(Number.isFinite(next) ? next : 0)
+            setDraft(event.target.value)
           },
         }),
       ),

@@ -162,6 +162,21 @@ function normalizeSteps(value: unknown, fallback: number[]): number[] {
   return steps.length ? steps : [...fallback]
 }
 
+/**
+ * A ratio field must not let JavaScript coercion decide the default: `Number(null)`,
+ * `Number('')`, `Number([])` are all 0 and `Number(true)` is 1, which would silently turn
+ * the near-window reminder off (or pin it at 0.99) when a config value is absent or malformed.
+ * Accept a finite number, or a non-empty numeric string (settings forms may send one).
+ */
+function normalizeRatio(value: unknown, fallback: number): number {
+  const n = typeof value === 'number'
+    ? value
+    : typeof value === 'string' && value.trim() !== ''
+      ? Number(value)
+      : Number.NaN
+  return Number.isFinite(n) ? Math.max(0, Math.min(0.99, n)) : fallback
+}
+
 /** Merge user config over defaults. Never throws: a half-written config must not break plugin loading. */
 export function normalizeConfig(input: RawConfig = {}): MarvisConfig {
   const raw: Record<string, unknown> = input && typeof input === 'object' ? input : {}
@@ -187,9 +202,7 @@ export function normalizeConfig(input: RawConfig = {}): MarvisConfig {
     quotaMinAvail: toInt(quota.minAvail ?? raw.quotaMinAvail, DEFAULTS.quotaMinAvail),
     quotaTtlMs: toInt(quota.ttlMs ?? raw.quotaTtlMs, DEFAULTS.quotaTtlMs),
     maxRetries: Number.isFinite(Number(raw.maxRetries)) ? Math.max(0, Math.min(5, Number(raw.maxRetries))) : DEFAULTS.maxRetries,
-    contextWarnRatio: Number.isFinite(Number(raw.contextWarnRatio))
-      ? Math.max(0, Math.min(0.99, Number(raw.contextWarnRatio)))
-      : DEFAULTS.contextWarnRatio,
+    contextWarnRatio: normalizeRatio(raw.contextWarnRatio, DEFAULTS.contextWarnRatio),
     customModels: Array.isArray(raw.customModels)
       ? raw.customModels
           .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object' && typeof (m as Record<string, unknown>).id === 'string' && String((m as Record<string, unknown>).id).trim()))

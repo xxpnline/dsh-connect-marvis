@@ -113,6 +113,10 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
   // reference for each volatile field. Without this a settings write is only visible after a
   // plugin reload, which is exactly what the settings card promises it is not.
   const live = liveConfig(config, rawInput)
+  // The console re-normalises its `config` on every request. Hand it a live view too: `merged`
+  // is a plain snapshot, so after a settings write `/summary` would keep reporting the value
+  // from activation until the plugin reloaded (T59). `liveConfig` re-reads every volatile ref.
+  const webConfig = liveConfig(merged, rawInput)
   // `cloudEnabled` is deliberately NOT part of the frozen normalizeConfig field table, so the
   // normalised object never carries it — reading the switch from `config` would silently ignore
   // the documented `cloudEnabled: false` and only the env var would work. Read it from the
@@ -372,7 +376,7 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
         // object made that stamp a no-op (the two keys are not in the frozen field table), so a
         // documented `cloudOnly: false` registered both adapters while the console still reported
         // "cloud". Handing over the merged input keeps the web view and `apply()` on one source.
-        webCtx.effect(() => registerWebRoutes(webCtx as RegisterWebCtx, { config: merged, home, locale, deps: { saveContextWarnRatio } }))
+        webCtx.effect(() => registerWebRoutes(webCtx as RegisterWebCtx, { config: webConfig, home, locale, deps: { saveContextWarnRatio } }))
       })
     } catch (err) {
       ctx.logger?.debug?.('marvis web routes unavailable', err instanceof Error ? err.message : String(err))

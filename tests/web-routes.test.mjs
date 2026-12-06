@@ -1011,7 +1011,17 @@ test('T57 POST /marvis/context-warn validates the ratio and forwards it to the s
   assert.equal(off.json.contextWarnRatio, 0)
   assert.deepEqual(saved, [0.9, 0])
 
-  for (const body of [{ contextWarnRatio: 1 }, { contextWarnRatio: -0.1 }, { contextWarnRatio: 'abc' }, { contextWarnRatio: true }, {}]) {
+  for (const body of [
+    { contextWarnRatio: 1 },
+    { contextWarnRatio: -0.1 },
+    { contextWarnRatio: 'abc' },
+    { contextWarnRatio: true },
+    { contextWarnRatio: '' },
+    { contextWarnRatio: '  ' },
+    { contextWarnRatio: [] },
+    { contextWarnRatio: null },
+    {},
+  ]) {
     const bad = await post(routes, index, '/marvis/context-warn', body)
     assert.equal(bad.status, 400, JSON.stringify(body))
     assert.equal(bad.json.error.code, 'MARVIS_CONFIG')
@@ -1026,4 +1036,18 @@ test('T58 POST /marvis/context-warn reports a missing settings writer instead of
   const res = await post(routes, index, '/marvis/context-warn', { contextWarnRatio: 0.8 })
   assert.equal(res.status, 400)
   assert.equal(res.json.error.code, 'MARVIS_CONFIG')
+})
+
+test('T59 /summary reports the live contextWarnRatio, not the activation snapshot', async () => {
+  const dir = tempDir()
+  let current = 0.85
+  const live = { ...makeConfig(dir) }
+  delete live.contextWarnRatio
+  Object.defineProperty(live, 'contextWarnRatio', { enumerable: true, get: () => current })
+  const routes = createWebRoutes({ home: dir, config: live, deps: makeDeps() })
+  const first = await call(routes, 0, '/marvis/summary')
+  assert.equal(first.json.contextWarnRatio, 0.85)
+  current = 0.7
+  const second = await call(routes, 0, '/marvis/summary')
+  assert.equal(second.json.contextWarnRatio, 0.7, 'a settings write must be visible without a plugin reload')
 })

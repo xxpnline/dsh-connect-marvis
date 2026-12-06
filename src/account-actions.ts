@@ -345,8 +345,14 @@ export const CONTEXT_WARN_MAX = 0.99
  */
 export async function contextWarnAction(env: ActionEnv): Promise<ActionPayload> {
   const raw = env.body.contextWarnRatio
-  const value = typeof raw === 'number' ? raw : Number(raw)
-  if (raw === undefined || raw === null || typeof raw === 'boolean' || !Number.isFinite(value) || value < CONTEXT_WARN_MIN || value > CONTEXT_WARN_MAX) {
+  // Do not let JS coercion accept `''`/`[]` as 0: only a real number or a non-empty numeric
+  // string is a save. Otherwise an empty form field silently disables the reminder.
+  const value = typeof raw === 'number'
+    ? raw
+    : typeof raw === 'string' && raw.trim() !== ''
+      ? Number(raw)
+      : Number.NaN
+  if (!Number.isFinite(value) || value < CONTEXT_WARN_MIN || value > CONTEXT_WARN_MAX) {
     throw new MarvisError(CODES.CONFIG, {
       detail: `contextWarnRatio must be a number in [${CONTEXT_WARN_MIN}, ${CONTEXT_WARN_MAX}]`,
     })

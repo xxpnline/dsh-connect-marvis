@@ -447,11 +447,17 @@ function cloudContext(o: Context): CloudRouteContext {
 }
 
 export function createWebRoutes(options: RouteOptions = {}) {
-  const o = context(options)
   const routes: WebRoute[] = ROUTE_PATHS.map((spec) => ({
     kind: spec.kind,
     path: spec.path,
-    handler: ACTION_IDS.has(spec.id) ? actionEndpoint(o, spec) : readEndpoint(o, spec),
+    // Build the per-request context inside the handler: `context()` used to run once at
+    // registration, so a DSH settings write (contextWarnRatio) or any config reload stayed
+    // invisible until the plugin restarted. T59 pins this.
+    handler: (req: IncomingMessage, res: ServerResponse) => {
+      const o = context(options)
+      const endpoint = ACTION_IDS.has(spec.id) ? actionEndpoint(o, spec) : readEndpoint(o, spec)
+      return endpoint(req, res)
+    },
   }))
   routes.push({ kind: 'prefix', path: WEB_ROUTE_PREFIX, handler: notFoundEndpoint() })
   return routes

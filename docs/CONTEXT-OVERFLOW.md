@@ -1,6 +1,6 @@
 # 上下文超窗：3000101 的真实根因与修复
 
-> 适用版本：v1.24.36 起。本文记录 `MARVIS_GATEWAY_ERROR [3000101: invalid parameter]` 的排查过程、实测证据、修复边界，以及给其他 provider 插件的通用排查清单。
+> 适用版本：v1.24.37 起。本文记录 `MARVIS_GATEWAY_ERROR [3000101: invalid parameter]` 的排查过程、实测证据、修复边界，以及给其他 provider 插件的通用排查清单。
 
 ## 症状
 
@@ -81,6 +81,11 @@ DSH 会重试一次（约 500 ms），再次失败；用户看不到“上下文
    - 提醒文本要求模型告诉用户输入 `/acp`，并让模型把最早对话压缩到窗口的 60% 以下（1M 窗口约 60 万）
    - 裸配置（测试/其他调用方不传 config）回退为 0，避免无意中改变请求
    - `contextOverflowDetail` / `contextWarningDetail` 放在 `src/errors.ts`，本地与服务端共用同一套可行动文案
+6. v1.24.36 增加设置页「上下文提醒」tab 与 `POST /marvis/context-warn`，保存走 DSH settings；v1.24.37 的 20 轮检修又修掉四个“看起来能用”的边界：
+   - `contextWarnRatio` 为 `null`/`''`/`true`/`[]` 时回退 0.85，不再被 `Number()` 静默解释成 0 或 0.99；
+   - action 拒绝空串/空白/数组/null/布尔/NaN/越界，错误码 `MARVIS_CONFIG`；
+   - `createWebRoutes` 每个请求重建 context，保存后的 `/summary` 和后续请求无需重启即可看到新值；
+   - 设置页输入按字符串保存草稿（`0.` 不再跳成 0），保存后当前值立即刷新。
 6. v1.24.36 把比例做成后台可管理的字段：
    - 设置页第五个 tab「上下文提醒」，显示当前值 + 预设（0/0.70/0.80/0.85/0.90/0.95）+ 0–0.99 输入；
    - `POST /marvis/context-warn` 校验后调用 DSH settings 服务，下一条消息生效，无需重启；

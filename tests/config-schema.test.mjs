@@ -119,4 +119,10 @@ test('U41 contextWarnRatio defaults on at 0.85 and 0 disables it', () => {
   assert.equal(Config({ contextWarnRatio: 0 }).contextWarnRatio, 0)
   assert.equal(Config({ contextWarnRatio: 2 }).contextWarnRatio, 0.99)
   assert.equal(Config({ contextWarnRatio: -1 }).contextWarnRatio, 0)
+  // Coercion traps: these must fall back to the default, not become 0 (off) or 1 (clamped).
+  assert.equal(Config({ contextWarnRatio: null }).contextWarnRatio, 0.85)
+  assert.equal(Config({ contextWarnRatio: '' }).contextWarnRatio, 0.85)
+  assert.equal(Config({ contextWarnRatio: true }).contextWarnRatio, 0.85)
+  assert.equal(Config({ contextWarnRatio: '0' }).contextWarnRatio, 0)
+  assert.equal(Config({ contextWarnRatio: '0.9' }).contextWarnRatio, 0.9)
 })
