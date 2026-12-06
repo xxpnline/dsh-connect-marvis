@@ -186,8 +186,8 @@ test('C-ADP12b an unresolvable attachment is reported, not silently dropped', ()
 
 test('C-ADP13 toCloudMessages folds the system prompt into the first user turn', () => {
   // Gate0 R4-2: the endpoint 403s (4100406) on a role:"system" turn containing a persona
-  // phrase and rejects two system turns with 3000101, so the adapter folds every system
-  // fragment into the first user turn instead of sending a system message at all.
+  // phrase, so the adapter folds every system fragment into the first user turn instead of
+  // sending a system message at all.
   const { adapter } = adapterWith([])
   const messages = adapter.toCloudMessages({
     system: 'be brief',
@@ -896,4 +896,42 @@ test('C-ADP54 a quota refusal carries the way out when the caller knows one', as
   const risk = await drain(other.adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: 'q' }] }))
   assert.equal(risk.at(-1).reason.failure.code, CODES.RISK_BLOCKED)
   assert.equal(risk.at(-1).reason.failure.message.includes(hint), false, 'quota words on a risk block would mislead')
+})
+
+// ---- v1.24.33: local overflow guard --------------------------------------
+// The endpoint refuses `prompt_tokens + max_completion_tokens` over the model window with
+// 400/3000101. Before this guard the adapter uploaded the whole prompt, classified the refusal
+// as retryable GATEWAY_ERROR, and DSH retried it once. The guard must refuse locally, with the
+// context-window code, and must not touch the network.
+
+test('C-ADP55 an over-window prompt fails with CONTEXT_WINDOW_EXCEEDED before any request', async () => {
+  resetRiskGuard()
+  const { adapter, calls } = adapterWith([])
+  // 3.9M ASCII chars ≈ 1.1M tokens: the same size that returned 3000101 on the wire.
+  const chunks = await drain(adapter.stream({
+    model: 'deepseek-v4-pro-external',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'a'.repeat(3_900_000) }] }],
+  }))
+  const last = chunks.at(-1)
+  assert.equal(last.type, 'finish')
+  assert.equal(last.reason.kind, 'error')
+  assert.equal(last.reason.failure.providerCode, CODES.CONTEXT_WINDOW_EXCEEDED)
+  assert.match(last.reason.failure.message, /estimated prompt/)
+  assert.match(last.reason.failure.message, /1000000/)
+  assert.equal(calls.length, 0, 'an impossible request must not spend a round trip')
+})
+
+test('C-ADP56 a prompt that fits the window still reaches the endpoint', async () => {
+  resetRiskGuard()
+  const { adapter, calls } = adapterWith([
+    chatResponse({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] }),
+  ])
+  // 3.0M ASCII chars ≈ 870k estimated + 32k reserved: under the 1M window, and 3M chars was
+  // measured as an HTTP 200 on the live endpoint.
+  const chunks = await drain(adapter.stream({
+    model: 'deepseek-v4-pro-external',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'a'.repeat(3_000_000) }] }],
+  }))
+  assert.equal(chunks.at(-1).reason.kind, 'stop')
+  assert.equal(calls.length, 1)
 })

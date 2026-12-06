@@ -30,6 +30,21 @@ export const CLOUD_MAX_OUTPUT_TOKENS = 32000
 /** Floor for the 3000100 halving retry: below this the answer would be useless anyway. */
 export const CLOUD_MIN_OUTPUT_TOKENS = 2048
 
+/**
+ * Token density measured against the live endpoint (2026-12, model `deepseek-v4-pro-external`).
+ *
+ * 30k Chinese chars -> 15921 `prompt_tokens`; 1.3M -> 688274; 1.7M -> 900039. Plain ASCII
+ * tokenises at ~3.55 chars/token, Chinese at ~0.53 tokens/char. DSH's own meter divides every
+ * string by 4, so a Chinese-heavy session is under-counted by ~2x: that is how a request can
+ * look "under the window" to DSH while the endpoint rejects it with 3000101.
+ */
+const ASCII_CHARS_PER_TOKEN = 3.55
+const NON_ASCII_TOKENS_PER_CHAR = 0.53
+/** Message framing, tool-call JSON and our own estimate error all bias low; 3% covers them. */
+const ESTIMATE_SAFETY_RATIO = 1.03
+const TOKENS_PER_MESSAGE = 4
+const TOKENS_PER_IMAGE = 1100
+
 export const CLOUD_BASE_URL = 'https://yybadaccess.3g.qq.com'
 export const CLOUD_CHAT_PATH = '/v1/chat/completions'
 
@@ -141,6 +156,63 @@ export interface ChatRequest {
   stream?: boolean
 }
 
+/**
+ * Estimate the `prompt_tokens` the endpoint will report for this message list.
+ *
+ * The endpoint refuses a prompt that, together with `max_completion_tokens`, exceeds the model's
+ * window with HTTP 400 `3000101 invalid parameter` (measured: 900039 tokens pass, 1.09M fail).
+ * This estimate lets the adapter refuse the same request locally, with a message that says what
+ * is wrong, instead of spending a round trip and a useless retry on something no retry can fix.
+ *
+ * Counts code points, not UTF-16 units, and prices ASCII and non-ASCII separately: Chinese text
+ * is ~2x denser in tokens than `length / 4` would suggest. Images are charged a flat 1100 tokens.
+ */
+export function estimateCloudTokens(messages: CloudMessage[], tools?: CloudTool[]): number {
+  let ascii = 0
+  let nonAscii = 0
+  let images = 0
+
+  const countText = (text: string): void => {
+    for (const char of text) {
+      const code = char.codePointAt(0) ?? 0
+      if (code < 0x80) ascii += 1
+      else nonAscii += 1
+    }
+  }
+
+  for (const message of messages) {
+    const content = message.content
+    if (typeof content === 'string') {
+      countText(content)
+    } else if (Array.isArray(content)) {
+      for (const part of content) {
+        if (!part) continue
+        if (part.type === 'image_url') images += 1
+        else if (typeof part.text === 'string') countText(part.text)
+      }
+    }
+    if (Array.isArray(message.tool_calls)) {
+      for (const call of message.tool_calls) {
+        countText(call.function?.name ?? '')
+        countText(call.function?.arguments ?? '')
+      }
+    }
+  }
+
+  // Tool schemas travel as JSON on every request. They are mostly ASCII, and JSON punctuation is
+  // denser than prose, so the ASCII divisor is deliberately not softened here.
+  let toolChars = 0
+  if (Array.isArray(tools) && tools.length > 0) toolChars = JSON.stringify(tools).length
+
+  const raw = ascii / ASCII_CHARS_PER_TOKEN
+    + nonAscii * NON_ASCII_TOKENS_PER_CHAR
+    + toolChars / ASCII_CHARS_PER_TOKEN
+    + messages.length * TOKENS_PER_MESSAGE
+    + images * TOKENS_PER_IMAGE
+
+  return Math.ceil(raw * ESTIMATE_SAFETY_RATIO)
+}
+
 /** Build the 15 headers the endpoint requires (CLOUD-FACTS §4). */
 export function buildHeaders(credentials: CloudCredentials, ticket: Ticket): Record<string, string> {
   const ext = {
@@ -201,7 +273,15 @@ export function classifyCloudError(status: number, body: CloudErrorBody | null):
   // benched every healthy account for 30 minutes. It gets its own code so it can neither
   // masquerade as a credential problem nor trigger an auth bench.
   if (status === 403 || code === 4100404) return new MarvisError(CODES.RISK_BLOCKED, { detail, status, raw: body })
-  if (code === 3000100) return new MarvisError(CODES.CONTEXT_WINDOW_EXCEEDED, { detail, status, raw: body })
+  // Both 3000100 and 3000101 are window failures. 3000100 is the `max input token error` the
+  // client already retried by halving `max_completion_tokens`; 3000101 was previously left to
+  // `codeForStatus(400)` -> GATEWAY_ERROR, which is RETRYABLE, so DSH retried a request that can
+  // never fit. Measured 2026-12: 900039 prompt tokens -> 200, 1.09M -> 3000101. The adapter's
+  // `estimateCloudTokens` guard usually catches this before the wire; this branch is the
+  // backstop for the estimate's residual error.
+  if (code === 3000100 || code === 3000101) {
+    return new MarvisError(CODES.CONTEXT_WINDOW_EXCEEDED, { detail, status, raw: body })
+  }
   if (code === 4130001) return new MarvisError(CODES.CONFIG, { detail, status, raw: body })
   if (status === 429) {
     return new MarvisError(CODES.RATE_LIMITED, { detail, status, raw: body, retryable: true })

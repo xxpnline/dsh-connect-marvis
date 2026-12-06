@@ -212,7 +212,7 @@ node lib/bin.js version
 
 ## 状态
 
-当前版本 **`1.24.32`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1993 tests / 1992 pass / 0 fail / 1 skip**
+当前版本 **`1.24.33`**，`node --test --test-reporter=tap tests/*.test.mjs` → **1998 tests / 1997 pass / 0 fail / 1 skip**
 （v0.7.1 首次落盘时为 1440/1439；随后修四个 Windows 文件锁缺陷与两处并发自伤新增 D122–D132 十一条、收紧 D130 与一批
 计时断言，两份通过数下限 1439→1441→1443→1447→1450→1452→1456→1461→1466→1467→1476→1481→1485（1456 是 R9 新增 B-CA09/B-CA10、T47 改写、密钥规则自测与两处临时文件权限测试后的值；1461 是 G5/G6 获得产品入口后的值；1466 是 R9e 补上 G5 成功路径与目录作用域三条测试后的值；1467 是 S25 把两个 HTTP 读取点钉到同一个 scope 后的值；1476 是修"字段存在但形状错误"五个测试并把三个把错误行为写成断言的旧测试改对之后的当前值；1481 是数组不算对象、快照日表损坏即拒绝之后的值；1485 是把锁的截止期从不跳变的单调时钟上量、并给"墙钟往前跳"和"墙钟冻结"各加一条测试之后的当前值。**注意：1444/1445/1448 只在早期草稿注释里出现过，1463 只是"新增了 R9-N2/R9-N3"的那个测试数，1470、1472、1483 是注释或工作区里写过而没有任何提交携带过的值，这些都从未作为常量提交**（`git log -S` 可查），历史数不追溯改写）；
 两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`PILOT_MODULES 3/3`、`SCANNED_NODE_FILES 57`）；
@@ -402,6 +402,34 @@ kind 列必须是定宽且无背景；外加一条通用规则：**任何设置�
 是一行无用的重复声明（它永远和 `.dcm-actions` 一起用，后者已经声明了 flex），顺手删掉。
 
 存储格式、写动作（18 个）、其余路由都没变。
+
+## v1.24.33：窗口是窗口，别等网关告诉你
+
+**症状**：云端 `deepseek-v4-pro-external` 的长会话突然返回 `3000101: invalid parameter`，DSH 按 `MARVIS_GATEWAY_ERROR` 重试一次（约 470 ms）后再失败；用户只看到「Marvis gateway 对该请求返回了错误」，既不知道是上下文超了，也不知道该压缩。
+
+真机探针把边界钉死了（同一端点、同一账号）：
+
+| 请求 | 结果 |
+| --- | --- |
+| 3,900,000 个 ASCII 字符（3.9 MB body） | `400 / 3000101` |
+| 900,039 prompt tokens（3,900,168 字节，中文为主） | `200`，正常返回 |
+| 1,300,000 个中文字符 | `200`，`688,274 prompt tokens` |
+
+结论：**3000101 不是「系统提示词形状」问题，而是 prompt tokens 超过模型 1,000,000 窗口**；body 大小和消息条数都不是限制（2,601 条小消息、3.9 MB body 在窗口内都能过）。实测 ASCII ≈ 3.55 字符/token，中文 ≈ 0.53 token/字符；DSH 自带估算按 `length / 4`，中文会低估近一半，所以它直到网关拒绝都没触发压缩。
+
+这一版做两件事：
+
+1. `estimateCloudTokens(messages, tools)`：按 ASCII `/ 3.55`、非 ASCII `× 0.53`、每条消息 4 tokens、工具 schema 与图片单独计价，上传前估算 prompt。估算值 + 预留输出超过 `model.contextWindow` 时，直接以 `CONTEXT_WINDOW_EXCEEDED` 失败，错误里带估算值、窗口、模型和「压缩或拆分历史」的建议，不再把几 MB 的 body 发出去。
+2. `classifyCloudError` 把 `3000101` 也归到 `CONTEXT_WINDOW_EXCEEDED`，作为估算偏差的兜底；它不再进 `RETRYABLE_CODES`，所以 DSH 不会做那次注定失败的重试，也不会误报成 `MARVIS_GATEWAY_ERROR`。
+
+不做自动裁剪：本 profile 的 billion-context 明确关闭了 DSH 原生 compaction（`compaction-basic.auto: false`、`command-compact.disabled: true`），插件替用户静默丢历史会是更糟的意外。窗口不够时的正确动作是用 `compress` 收口或新开会话，而不是让适配器猜。
+
+| 项 | 值 |
+| --- | --- |
+| 新测试 | C-CLI16b / C-CLI40 / C-CLI41 / C-ADP55 / C-ADP56（5 条） |
+| 全量 | 1998 tests / **1997 pass** / 0 fail / 1 skip |
+| 类型 | 两个 `tsc --noEmit` 均 0 |
+| 构建 | `ENTRIES_OK 3/3`、`PILOT_MODULES 3/3`、`SCANNED_NODE_FILES 57` |
 
 ## v1.24.32：额度是额度，「可用」是可用
 

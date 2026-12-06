@@ -15,7 +15,7 @@
  * is last and its `reason` is an object.
  */
 import { CODES, MarvisError, toFailure } from './errors.js'
-import { CloudClient, CLOUD_MAX_OUTPUT_TOKENS, readSse, toCloudUsage } from './cloud-client.js'
+import { CloudClient, CLOUD_MAX_OUTPUT_TOKENS, estimateCloudTokens, readSse, toCloudUsage } from './cloud-client.js'
 import { clearRiskGuard, noteRiskBlock, riskRemainingMs } from './cloud-guard.js'
 import { PaceAborted } from './cloud-pace.js'
 import type { CloudMessage, CloudTool, CloudToolCall, RawUsage, Ticket } from './cloud-client.js'
@@ -565,11 +565,15 @@ export class CloudAdapter {
    * Assemble the OpenAI message list from DSH messages (+ optional system prompt).
    *
    * The endpoint refuses to host a `role:"system"` turn whose text looks like a persona
-   * ("You are an AI agent ..." — which is exactly how DSH's own system prompt begins) and
-   * rejects two system turns outright with `3000101 invalid parameter` (CLOUD-FACTS §18).
-   * Both are request-shape problems, not auth problems, so we fold every system fragment into
-   * the first user turn up front: deterministic, no wasted round trip, and the 4100406 retry
-   * in cloud-client becomes a safety net rather than the primary path.
+   * ("You are an AI agent ..." — which is exactly how DSH's own system prompt begins) and can
+   * answer `4100406` instead of the answer (CLOUD-FACTS §18). That is a request-shape problem,
+   * not auth, so we fold every system fragment into the first user turn up front: deterministic,
+   * no wasted round trip, and the 4100406 retry in cloud-client becomes a safety net rather than
+   * the primary path.
+   *
+   * (`3000101 invalid parameter` used to be documented here as "two system turns". Measured
+   * 2026-12 against the live endpoint, it is the context-window refusal: 900039 prompt tokens
+   * pass, 1.09M fail. See `estimateCloudTokens` and the guard in `#streamImpl`.)
    */
   toCloudMessages(options: GenerateOptionsLike, images?: ReadonlyMap<string, { data: string; mediaType: string }>): CloudMessage[] {
     return this.#buildMessages(options, images).messages
@@ -1034,6 +1038,27 @@ export class CloudAdapter {
     if (built.droppedImage) {
       yield* finishError(new MarvisError(CODES.CONFIG, {
         detail: 'an image in this conversation could not be read from the attachment store, so it cannot be sent; re-attach it and try again',
+      }))
+      return
+    }
+
+    // v1.24.33: refuse a request that cannot fit BEFORE spending a round trip.
+    //
+    // The window constrains `prompt_tokens`; reserving `max_completion_tokens` inside it is the
+    // conservative reading. A prompt over it returns HTTP 400 `3000101 invalid parameter`
+    // (measured: 900039 tokens pass, 1.09M fail). DSH's own meter divides every string by 4, so a
+    // Chinese-heavy session is under-counted by ~2x and DSH never compacts: the adapter used to
+    // upload the whole prompt, classify 3000101 as a retryable GATEWAY_ERROR, retry once and fail
+    // again in ~500ms. A local, honest refusal is the only correct outcome — the request is
+    // deterministic and no account or retry can change it.
+    //
+    // Pressure is NOT applied here: DSH's compaction plugin is disabled in this profile (the
+    // billion-context bundle sets `compaction-basic.auto: false`), so the user has to fold or
+    // split the history explicitly (the `compress` tool) or choose a larger-window model.
+    const promptTokens = estimateCloudTokens(messages, tools)
+    if (promptTokens + maxTokens > model.contextWindow) {
+      yield* finishError(new MarvisError(CODES.CONTEXT_WINDOW_EXCEEDED, {
+        detail: `estimated prompt ≈${promptTokens} tokens plus ${maxTokens} reserved for the answer exceeds the ${model.contextWindow}-token window of "${model.id}"; fold or split the history (e.g. the compress tool) or choose a model with a larger window`,
       }))
       return
     }

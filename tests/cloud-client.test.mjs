@@ -20,6 +20,7 @@ import {
   buildHeaders,
   clientVersionOf,
   classifyCloudError,
+  estimateCloudTokens,
   foldSystemIntoUser,
   parseSseLine,
   platformOsVersion,
@@ -231,6 +232,14 @@ test('C-CLI16 the error detail keeps the endpoint code and message', () => {
   assert.match(String(err.detail), /invalid parameter/)
 })
 
+test('C-CLI16b 3000101 is a context-window failure, never a retryable gateway error', () => {
+  // Measured 2026-12: 900039 prompt tokens -> 200, 1.09M -> 400/3000101. A retry cannot fix a
+  // request that is over the window; classifying it as GATEWAY_ERROR made DSH retry it once.
+  const err = classifyCloudError(400, { code: 3000101, msg: 'invalid parameter' })
+  assert.equal(err.code, CODES.CONTEXT_WINDOW_EXCEEDED)
+  assert.equal(err.retryable, false)
+})
+
 // ---- system-prompt folding -------------------------------------------------
 
 test('C-CLI17 folding moves a single system turn into the first user turn', () => {
@@ -249,7 +258,7 @@ test('C-CLI17 folding moves a single system turn into the first user turn', () =
 })
 
 test('C-CLI18 folding merges multiple system turns into one prefix', () => {
-  // Two system messages are rejected outright with 400/3000101, so they must collapse.
+  // The endpoint does not accept system turns for DSH-shaped prompts, so they must collapse.
   const body = {
     messages: [
       { role: 'system', content: 'first' },
@@ -623,4 +632,34 @@ test('C-CLI39 a request already at the floor is not retried', async () => {
     (err) => err.code === CODES.CONTEXT_WINDOW_EXCEEDED,
   )
   assert.equal(fetchImpl.calls.length, 1)
+})
+
+// ---- prompt-size estimate (v1.24.33) --------------------------------------
+
+test('C-CLI40 estimateCloudTokens prices ASCII and Chinese at the measured densities', () => {
+  // 3550 ASCII chars at 3.55 chars/token -> ~1000, plus message overhead and 3% safety.
+  const ascii = estimateCloudTokens([{ role: 'user', content: 'a'.repeat(3550) }])
+  assert.ok(ascii >= 1020 && ascii <= 1060, String(ascii))
+
+  // 1000 Chinese chars at 0.53 tokens/char -> ~530, not the 250 that `length / 4` predicts.
+  const cjk = estimateCloudTokens([{ role: 'user', content: '汉'.repeat(1000) }])
+  assert.ok(cjk >= 540 && cjk <= 570, String(cjk))
+  assert.ok(cjk > 500, 'the old length/4 meter would have said 250')
+})
+
+test('C-CLI41 estimateCloudTokens charges tool schemas and images', () => {
+  const messages = [{ role: 'user', content: 'hi' }]
+  const tools = [{
+    type: 'function',
+    function: { name: 'search', description: 'd'.repeat(355), parameters: { type: 'object', properties: {} } },
+  }]
+  const without = estimateCloudTokens(messages)
+  const withTools = estimateCloudTokens(messages, tools)
+  assert.ok(withTools - without >= 90, `${without} -> ${withTools}`)
+
+  const withImage = estimateCloudTokens([{
+    role: 'user',
+    content: [{ type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }],
+  }])
+  assert.ok(withImage >= 1100, String(withImage))
 })
