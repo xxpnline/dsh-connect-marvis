@@ -180,6 +180,7 @@ node lib/bin.js version
 - [使用与排错](docs/USAGE.md)
 - [配置项](docs/CONFIG.md)
 - [架构与帧映射](docs/ARCHITECTURE.md)
+- [上下文超窗：3000101 根因与修复](docs/CONTEXT-OVERFLOW.md)
 - [测试与证据](docs/TESTING.md)
 - [多账号与轮换](docs/ACCOUNTS.md)
 - [签到能力真实性（无签到接口）](docs/CHECKIN-REALITY.md)
