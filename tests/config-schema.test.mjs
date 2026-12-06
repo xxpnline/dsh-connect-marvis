@@ -40,9 +40,10 @@ test('U38 Config.dict() stays callable and keeps the full config type map', () =
   const types = Config.dict()
   // v1.24: 30 → 34. The cloud route got its own pacing numbers (min interval, jitter, per-minute
   // ceiling, on/off); they are separate from the gateway limiter's four, so they add up rather
-  // than replace. The assertion stays exact on purpose: a field that silently vanishes from the
-  // map is a setting the user can no longer override.
-  assert.equal(Object.keys(types).length, 34, 'the map is the full config surface, not just the volatile subset')
+  // than replace. v1.24.35 adds contextWarnRatio, the near-window reminder, for 35. The
+  // assertion stays exact on purpose: a field that silently vanishes from the map is a setting
+  // the user can no longer override.
+  assert.equal(Object.keys(types).length, 35, 'the map is the full config surface, not just the volatile subset')
   assert.equal(types.cloudPaceEnabled, 'boolean')
   assert.equal(types.cloudMinIntervalMs, 'number')
   assert.equal(types.cloudJitterMs, 'number')
@@ -109,4 +110,13 @@ test('U40 isVolatilePath says yes only for the declared fields', () => {
   assert.equal(isVolatilePath(Config, ['budgetDailyTokens']), true)
   assert.equal(isVolatilePath(Config, ['gatewayHost']), false, 'gatewayHost is only read in apply(); editing it live would look accepted and do nothing')
   assert.equal(isVolatilePath(Config, []), false, 'an empty path is not a volatile field')
+})
+
+test('U41 contextWarnRatio defaults on at 0.85 and 0 disables it', () => {
+  // The warning is only useful BEFORE the wall: once the window is exceeded the model cannot
+  // run, so a "please compress" chat message cannot be sent. That is why the default is on.
+  assert.equal(Config({}).contextWarnRatio, 0.85)
+  assert.equal(Config({ contextWarnRatio: 0 }).contextWarnRatio, 0)
+  assert.equal(Config({ contextWarnRatio: 2 }).contextWarnRatio, 0.99)
+  assert.equal(Config({ contextWarnRatio: -1 }).contextWarnRatio, 0)
 })

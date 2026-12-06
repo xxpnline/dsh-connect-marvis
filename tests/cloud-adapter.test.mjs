@@ -916,8 +916,10 @@ test('C-ADP55 an over-window prompt fails with CONTEXT_WINDOW_EXCEEDED before an
   assert.equal(last.type, 'finish')
   assert.equal(last.reason.kind, 'error')
   assert.equal(last.reason.failure.providerCode, CODES.CONTEXT_WINDOW_EXCEEDED)
-  assert.match(last.reason.failure.message, /estimated prompt/)
+  assert.match(last.reason.failure.message, /估算/)
   assert.match(last.reason.failure.message, /1000000/)
+  assert.match(last.reason.failure.message, /无法继续/)
+  assert.match(last.reason.failure.message, /\/acp/)
   assert.equal(calls.length, 0, 'an impossible request must not spend a round trip')
 })
 
@@ -934,4 +936,46 @@ test('C-ADP56 a prompt that fits the window still reaches the endpoint', async (
   }))
   assert.equal(chunks.at(-1).reason.kind, 'stop')
   assert.equal(calls.length, 1)
+})
+
+// ---- v1.24.35: warn before the wall, once per conversation -----------------
+
+test('C-ADP57 a near-window request carries one reminder, and only one per session', async () => {
+  resetRiskGuard()
+  const { adapter, calls } = adapterWith([
+    chatResponse({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] }),
+    chatResponse({ choices: [{ message: { content: 'again' }, finish_reason: 'stop' }] }),
+  ], { config: { contextWarnRatio: 0.85 } })
+  // 1.35M Chinese chars ≈ 890k estimated + 32k reserved: above 85% of 1M, still under 100%.
+  const request = {
+    model: 'deepseek-v4-pro-external',
+    sessionId: 'warn-one-per-session',
+    messages: [{ role: 'user', content: [{ type: 'text', text: '中'.repeat(1_350_000) }] }],
+  }
+
+  const first = await drain(adapter.stream(request))
+  assert.equal(first.at(-1).reason.kind, 'stop')
+  const firstUser = calls[0].body.messages.find((m) => m.role === 'user')
+  assert.match(String(firstUser.content), /\[上下文提醒\]/)
+  assert.match(String(firstUser.content), /\/acp/)
+
+  const second = await drain(adapter.stream(request))
+  assert.equal(second.at(-1).reason.kind, 'stop')
+  const secondUser = calls[1].body.messages.find((m) => m.role === 'user')
+  assert.doesNotMatch(String(secondUser.content), /\[上下文提醒\]/, 'the same session must not be reminded twice')
+})
+
+test('C-ADP58 contextWarnRatio 0 disables the near-window reminder', async () => {
+  resetRiskGuard()
+  const { adapter, calls } = adapterWith([
+    chatResponse({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] }),
+  ], { config: { contextWarnRatio: 0 } })
+  const chunks = await drain(adapter.stream({
+    model: 'deepseek-v4-pro-external',
+    sessionId: 'warn-off',
+    messages: [{ role: 'user', content: [{ type: 'text', text: '中'.repeat(1_350_000) }] }],
+  }))
+  assert.equal(chunks.at(-1).reason.kind, 'stop')
+  const firstUser = calls[0].body.messages.find((m) => m.role === 'user')
+  assert.doesNotMatch(String(firstUser.content), /\[上下文提醒\]/)
 })

@@ -19,7 +19,7 @@
 import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { release as osRelease } from 'node:os'
-import { CODES, MarvisError, codeForStatus } from './errors.js'
+import { CODES, MarvisError, codeForStatus, contextOverflowDetail } from './errors.js'
 import { buildBusInfo, mintTicket } from './cloud-beacon.js'
 import type { Ticket, TicketContext } from './cloud-beacon.js'
 import type { CloudCredentials } from './cloud-credentials.js'
@@ -295,7 +295,11 @@ export function classifyCloudError(status: number, body: CloudErrorBody | null):
   // `estimateCloudTokens` guard usually catches this before the wire; this branch is the
   // backstop for the estimate's residual error.
   if (code === 3000100 || code === 3000101) {
-    return new MarvisError(CODES.CONTEXT_WINDOW_EXCEEDED, { detail, status, raw: body })
+    return new MarvisError(CODES.CONTEXT_WINDOW_EXCEEDED, {
+      detail: contextOverflowDetail({ serverCode: code, serverMessage: message }),
+      status,
+      raw: body,
+    })
   }
   if (code === 4130001) return new MarvisError(CODES.CONFIG, { detail, status, raw: body })
   if (status === 429) {

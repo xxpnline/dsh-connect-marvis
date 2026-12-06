@@ -14,7 +14,7 @@
  * `block-start` is closed by exactly one `block-end`, `usage` precedes `finish`, `finish`
  * is last and its `reason` is an object.
  */
-import { CODES, MarvisError, toFailure } from './errors.js'
+import { CODES, MarvisError, contextOverflowDetail, contextWarningDetail, toFailure } from './errors.js'
 import { CloudClient, CLOUD_MAX_OUTPUT_TOKENS, estimateCloudTokens, readSse, toCloudUsage } from './cloud-client.js'
 import { clearRiskGuard, noteRiskBlock, riskRemainingMs } from './cloud-guard.js'
 import { PaceAborted } from './cloud-pace.js'
@@ -316,6 +316,15 @@ export class CloudAdapter {
   readonly #showReasoning: boolean
   readonly #maxRetries: number
   /**
+   * Near-window reminder (v1.24.35).
+   *
+   * 0 disables it. The production default is 0.85 (config.ts). A reminder after the window is
+   * exceeded would be useless — the model cannot run — so this fires while the request still fits.
+   */
+  readonly #contextWarnRatio: number
+  /** One reminder per conversation, not per request. */
+  readonly #warnedSessions = new Set<string>()
+  /**
    * v1.20: the cloud route ran without any timeout — a stalled socket held a turn open until
    * the user killed it. The same two numbers the gateway path honours (config.ts) now apply
    * here: a whole-request ceiling and an idle gap between frames.
@@ -384,6 +393,10 @@ export class CloudAdapter {
     this.#showReasoning = reasoning === true
     const retries = Number(options.maxRetries ?? options.config?.maxRetries)
     this.#maxRetries = Number.isFinite(retries) && retries >= 0 ? Math.min(5, Math.floor(retries)) : 1
+    // Absent config means a bare unit test: keep the reminder off rather than inject notes into
+    // request bodies that were not written for it. Production always passes normalised config.
+    const warnRatio = Number(options.config?.contextWarnRatio ?? 0)
+    this.#contextWarnRatio = Number.isFinite(warnRatio) ? Math.max(0, Math.min(0.99, warnRatio)) : 0
     this.#requestTimeoutMs = positiveOr(options.config?.requestTimeoutMs, CLOUD_REQUEST_TIMEOUT_MS)
     this.#idleTimeoutMs = positiveOr(options.config?.idleTimeoutMs, CLOUD_IDLE_TIMEOUT_MS)
     this.#pace = options.pace
@@ -1058,9 +1071,34 @@ export class CloudAdapter {
     const promptTokens = estimateCloudTokens(messages, tools)
     if (promptTokens + maxTokens > model.contextWindow) {
       yield* finishError(new MarvisError(CODES.CONTEXT_WINDOW_EXCEEDED, {
-        detail: `estimated prompt ≈${promptTokens} tokens plus ${maxTokens} reserved for the answer exceeds the ${model.contextWindow}-token window of "${model.id}"; fold or split the history (e.g. the compress tool) or choose a model with a larger window`,
+        detail: contextOverflowDetail({
+          estimated: promptTokens,
+          reserved: maxTokens,
+          window: model.contextWindow,
+          model: model.id,
+        }),
       }))
       return
+    }
+
+    // v1.24.35: warn while the conversation can still run.
+    //
+    // The old failure text told the user to compress the conversation, but once the window is
+    // exceeded the model cannot produce a turn — that instruction can never be sent. The only
+    // useful moment is before the wall, so the reminder is injected into a request that still
+    // fits. `256` covers the note's own tokens; the 0.85 default leaves room to act.
+    if (this.#contextWarnRatio > 0
+      && options.sessionId
+      && !this.#warnedSessions.has(options.sessionId)
+      && promptTokens >= this.#contextWarnRatio * model.contextWindow
+      && promptTokens + 256 + maxTokens <= model.contextWindow) {
+      this.#warnedSessions.add(options.sessionId)
+      this.#foldSystemPrefix(messages, contextWarningDetail({
+        estimated: promptTokens,
+        window: model.contextWindow,
+        model: model.id,
+        ratio: this.#contextWarnRatio,
+      }))
     }
 
     // v1.24: machine-wide pacing before a byte goes out.

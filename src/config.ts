@@ -40,6 +40,14 @@ export interface MarvisConfig {
   quotaMinAvail: number
   quotaTtlMs: number
   maxRetries: number
+  /**
+   * Fraction of the cloud model's window at which one proactive reminder is injected.
+   *
+   * 0 disables it. The default (0.85) is deliberately ON: once a request has already exceeded
+   * the window the model cannot run at all, so "compress this conversation" can no longer be
+   * sent as a chat message. The reminder has to arrive while there is still room to act.
+   */
+  contextWarnRatio: number
   customModels: CustomModel[]
   limiterEnabled: boolean
   maxConcurrent: number
@@ -94,6 +102,7 @@ export const DEFAULTS = Object.freeze({
   quotaMinAvail: 1000,
   quotaTtlMs: 60000,
   maxRetries: 1,
+  contextWarnRatio: 0.85,
   customModels: [] as CustomModel[],
   limiterEnabled: true,
   maxConcurrent: 1,
@@ -178,6 +187,9 @@ export function normalizeConfig(input: RawConfig = {}): MarvisConfig {
     quotaMinAvail: toInt(quota.minAvail ?? raw.quotaMinAvail, DEFAULTS.quotaMinAvail),
     quotaTtlMs: toInt(quota.ttlMs ?? raw.quotaTtlMs, DEFAULTS.quotaTtlMs),
     maxRetries: Number.isFinite(Number(raw.maxRetries)) ? Math.max(0, Math.min(5, Number(raw.maxRetries))) : DEFAULTS.maxRetries,
+    contextWarnRatio: Number.isFinite(Number(raw.contextWarnRatio))
+      ? Math.max(0, Math.min(0.99, Number(raw.contextWarnRatio)))
+      : DEFAULTS.contextWarnRatio,
     customModels: Array.isArray(raw.customModels)
       ? raw.customModels
           .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object' && typeof (m as Record<string, unknown>).id === 'string' && String((m as Record<string, unknown>).id).trim()))
@@ -275,6 +287,7 @@ export const VOLATILE_FIELDS = Object.freeze([
   'maxSwitchesPerCall',
   'budgetEnabled',
   'budgetDailyTokens',
+  'contextWarnRatio',
 ] as const)
 
 /** Descriptions double as the settings card's help text, so they say what changes when. */
@@ -303,6 +316,11 @@ const FIELD_META: Record<string, { type: 'boolean' | 'number'; default: boolean 
     type: 'number',
     default: DEFAULTS.budgetDailyTokens,
     description: 'Optional local daily token budget (all accounts together). 0 = no local ceiling: the accounts\' own credits are the limit.',
+  },
+  contextWarnRatio: {
+    type: 'number',
+    default: DEFAULTS.contextWarnRatio,
+    description: 'When a request is estimated to use this fraction of the model window, inject one reminder asking the user to compress the conversation (0 = off; default 0.85). Once the window is exceeded the model cannot run, so the reminder must arrive before that.',
   },
 }
 
@@ -340,6 +358,7 @@ const DICT_TYPES: Record<string, string> = {
   failoverOnRateLimit: 'boolean',
   autoSwitch: 'boolean',
   maxSwitchesPerCall: 'integer 0..5',
+  contextWarnRatio: 'number',
   usageRefreshMs: 'number',
   quotaLowPct: 'number',
 }

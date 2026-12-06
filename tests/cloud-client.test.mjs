@@ -27,7 +27,7 @@ import {
   readSse,
   toCloudUsage,
 } from '../.v2-test/targets/cloud-client.js'
-import { CODES } from '../.v2-test/targets/errors.js'
+import { CODES, contextOverflowDetail } from '../.v2-test/targets/errors.js'
 
 const credentials = {
   accessToken: 'mv_test_token_0000000000000001',
@@ -238,6 +238,27 @@ test('C-CLI16b 3000101 is a context-window failure, never a retryable gateway er
   const err = classifyCloudError(400, { code: 3000101, msg: 'invalid parameter' })
   assert.equal(err.code, CODES.CONTEXT_WINDOW_EXCEEDED)
   assert.equal(err.retryable, false)
+  assert.match(String(err.detail), /3000101/)
+  assert.match(String(err.detail), /无法继续/)
+  assert.match(String(err.detail), /\/acp/)
+})
+
+test('C-CLI16c the overflow sentence never tells the user to send a message after the wall', () => {
+  const local = contextOverflowDetail({
+    estimated: 1_084_222,
+    reserved: 32_000,
+    window: 1_000_000,
+    model: 'deepseek-v4-pro-external',
+  })
+  assert.match(local, /全新会话|新开会话/)
+  assert.match(local, /\/acp/)
+  assert.match(local, /未发送、未重试、未扣额度/)
+  assert.doesNotMatch(local, /请立即压缩/)
+
+  const server = contextOverflowDetail({ serverCode: 3000101, serverMessage: 'invalid parameter' })
+  assert.match(server, /3000101: invalid parameter/)
+  assert.match(server, /无法继续/)
+  assert.match(server, /未重试、未扣额度/)
 })
 
 // ---- system-prompt folding -------------------------------------------------
