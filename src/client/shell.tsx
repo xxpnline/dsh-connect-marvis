@@ -29,6 +29,7 @@ import { ModelsTab } from './panels/models.js'
 import { CapabilitiesTab } from './panels/capabilities.js'
 import { DiagnosticsTab } from './panels/diagnostics.js'
 import { CloudPanel } from './panels/cloud.js'
+import { ContextPanel } from './panels/context.js'
 
 type Text = Record<string, string>
 
@@ -89,6 +90,7 @@ export const TABS = [
   { id: 'overview', key: 'tabOverview' },
   { id: 'models', key: 'tabModels' },
   { id: 'cloud', key: 'tabCloud' },
+  { id: 'context', key: 'tabContext' },
   { id: 'diagnostics', key: 'tabDiagnostics' },
 ]
 
@@ -188,6 +190,7 @@ export function SettingsPage(_props: SettingsPageProps): React.ReactElement {
   else if (tab === 'capabilities')
     panel = React.createElement(CapabilitiesTab, { text: text, data: data, busy: busy, result: result, onAction: runAction, onDismissResult: () => setResult(null) })
   else if (tab === 'cloud') panel = React.createElement(CloudPanel, { text: text, data: data })
+  else if (tab === 'context') panel = React.createElement(ContextPanel, { text: text, data: data })
   else panel = React.createElement(DiagnosticsTab, { text: text, data: data })
 
   // One tab's bad payload should cost that tab, not the drawer: the boundary catches render

@@ -24,6 +24,7 @@ import { Config, envDefaults, normalizeConfig } from './config.js'
 import type { MarvisConfig } from './config.js'
 import { MarvisAdapter } from './adapter.js'
 import { listModels } from './models.js'
+import { CODES, MarvisError } from './errors.js'
 import { resolveLocale } from './i18n.js'
 import { maskToken } from './tokens.js'
 import { registerWebRoutes } from './web-routes.js'
@@ -127,6 +128,18 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
   // "Settings → Models" -- see `settings-ns.ts`.
   const settingsNs = settingsNamespaceOf(ctx)
   const home = dshHome()
+  // v1.24.36: the settings console's near-window reminder is a provider setting. Write it
+  // through the host settings service so `liveConfig` sees it on the next request; a private
+  // file would create a second source of truth the adapter never reads.
+  const saveContextWarnRatio = async (value: number): Promise<void> => {
+    const settings = ctx.get?.('settings') as
+      | { scope(ns: string): { update(patch: Record<string, unknown>): Promise<void> } }
+      | undefined
+    if (!settings || typeof settings.scope !== 'function') {
+      throw new MarvisError(CODES.CONFIG, { detail: 'settings service is not available' })
+    }
+    await settings.scope(settingsNs).update({ contextWarnRatio: value })
+  }
   // v1.24.24: a writer that died between staging and rename leaves a full copy of the vault —
   // tokens included — beside the real file. Only the next process can clean up after it, so the
   // sweep runs here, once, and never throws: an unreadable state directory is reported by the
@@ -359,7 +372,7 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
         // object made that stamp a no-op (the two keys are not in the frozen field table), so a
         // documented `cloudOnly: false` registered both adapters while the console still reported
         // "cloud". Handing over the merged input keeps the web view and `apply()` on one source.
-        webCtx.effect(() => registerWebRoutes(webCtx as RegisterWebCtx, { config: merged, home, locale }))
+        webCtx.effect(() => registerWebRoutes(webCtx as RegisterWebCtx, { config: merged, home, locale, deps: { saveContextWarnRatio } }))
       })
     } catch (err) {
       ctx.logger?.debug?.('marvis web routes unavailable', err instanceof Error ? err.message : String(err))

@@ -147,6 +147,7 @@ export const ACTION_PATHS = Object.freeze({
   accountsImport: '/marvis/accounts-import',
   accountsRedetect: '/marvis/accounts-redetect',
   poolPolicy: '/marvis/pool-policy',
+  contextWarn: '/marvis/context-warn',
   cloudImport: '/marvis/cloud-import',
   cloudSelect: '/marvis/cloud-select',
   cloudRemove: '/marvis/cloud-remove',

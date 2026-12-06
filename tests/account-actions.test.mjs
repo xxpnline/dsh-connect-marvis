@@ -147,6 +147,7 @@ test('A07 the dispatch table covers every account-pool action id', async () => {
     'accounts-import',
     'accounts-redetect',
     'pool-policy',
+    'context-warn',
   ]
   const handlers = Object.keys(ACTION_HANDLERS).sort()
   assert.equal(JSON.stringify(handlers), JSON.stringify([...POOL_ACTIONS].sort()), 'dispatch has exactly the pool actions')

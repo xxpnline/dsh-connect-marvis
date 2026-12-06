@@ -320,6 +320,9 @@ export const CSS = [
   '.dcm-field input{height:28px;padding:0 9px;border:1px solid var(--dcm-hairline);border-radius:var(--dcm-r-sm);background:var(--dsw-alias-settings-card-fill);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;min-width:0;transition:border-color .16s var(--dcm-ease),box-shadow .16s var(--dcm-ease)}',
   '.dcm-field input:disabled{opacity:.5}',
   '.dcm-field input:focus{outline:none;border-color:var(--dsw-alias-state-business-primary);box-shadow:0 0 0 3px color-mix(in srgb,var(--dsw-alias-state-business-primary) 18%,transparent)}',
+  '.dcm-context-presets{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 2px}',
+  '.dcm-context-actions{display:flex;align-items:center;gap:10px;margin-top:8px}',
+  '.dcm-context-panel .dcm-muted{line-height:1.55}',
   // Select and textarea were left at browser defaults while inputs were themed, so two controls
   // on the same panel looked like they came from different applications.
   '.dcm-settings select,.dcm-settings textarea,.dcm-modal select,.dcm-modal textarea{height:28px;padding:0 8px;border:1px solid var(--dcm-hairline);border-radius:var(--dcm-r-sm);background:var(--dsw-alias-settings-card-fill);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;min-width:0;transition:border-color .16s var(--dcm-ease),box-shadow .16s var(--dcm-ease)}',

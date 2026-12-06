@@ -4,7 +4,7 @@
  * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
  */
 /**
- * `/marvis` HTTP routes for the settings console: 31 exact routes (13 GET, 18 POST) plus one prefix fallback, one
+ * `/marvis` HTTP routes for the settings console: 32 exact routes (13 GET, 19 POST) plus one prefix fallback, one
  * static self-description route and one JSON-404 catch-all for the rest of the namespace.
  *
  * ── Response envelope (locked by T32) ───────────────────────────────────────────────
@@ -104,6 +104,9 @@ export const ROUTE_PATHS = Object.freeze([
   // server, and the panel polls it next to `/cloud-accounts`.
   Object.freeze({ id: 'cloud-wallets', path: `${WEB_ROUTE_PREFIX}/cloud-wallets`, kind: 'exact', methods: Object.freeze(['GET']) }),
   Object.freeze({ id: 'cloud-pool', path: `${WEB_ROUTE_PREFIX}/cloud-pool`, kind: 'exact', methods: Object.freeze(['GET']) }),
+  // v1.24.36: the settings console writes the near-window reminder through DSH's settings
+  // service. Appended last so every pre-existing route index stays stable.
+  Object.freeze({ id: 'context-warn', path: ACTION_PATHS.contextWarn, kind: 'exact', methods: Object.freeze(['POST']) }),
 ])
 
 const ACTION_IDS = new Set([
@@ -125,6 +128,7 @@ const ACTION_IDS = new Set([
   'cloud-qr-start',
   'cloud-qr-poll',
   'cloud-qr-cancel',
+  'context-warn',
 ])
 
 export interface RouteDeps {
@@ -139,6 +143,8 @@ export interface RouteDeps {
   limiterSnapshot?: () => Promise<unknown>
   detectAccount?: (input: { home?: string; env?: NodeJS.ProcessEnv; store?: AccountStore }) => Promise<unknown>
   poolPolicy?: () => unknown
+  /** v1.24.36: writes `contextWarnRatio` through DSH's settings service. */
+  saveContextWarnRatio?: (value: number) => Promise<void>
   now?: () => number
   /** Injected in tests so the login exchange never touches the network. */
   fetchImpl?: typeof fetch
@@ -192,6 +198,7 @@ function context({ config, home, env = process.env, locale = 'en', deps = {} }: 
       limiterSnapshot: deps.limiterSnapshot,
       detectAccount: deps.detectAccount,
       poolPolicy: deps.poolPolicy,
+      saveContextWarnRatio: deps.saveContextWarnRatio,
       fetchImpl: deps.fetchImpl,
     },
   }

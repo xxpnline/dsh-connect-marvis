@@ -1,6 +1,6 @@
 # 上下文超窗：3000101 的真实根因与修复
 
-> 适用版本：v1.24.35 起。本文记录 `MARVIS_GATEWAY_ERROR [3000101: invalid parameter]` 的排查过程、实测证据、修复边界，以及给其他 provider 插件的通用排查清单。
+> 适用版本：v1.24.36 起。本文记录 `MARVIS_GATEWAY_ERROR [3000101: invalid parameter]` 的排查过程、实测证据、修复边界，以及给其他 provider 插件的通用排查清单。
 
 ## 症状
 
@@ -81,6 +81,11 @@ DSH 会重试一次（约 500 ms），再次失败；用户看不到“上下文
    - 提醒文本要求模型告诉用户输入 `/acp`，并让模型把最早对话压缩到窗口的 60% 以下（1M 窗口约 60 万）
    - 裸配置（测试/其他调用方不传 config）回退为 0，避免无意中改变请求
    - `contextOverflowDetail` / `contextWarningDetail` 放在 `src/errors.ts`，本地与服务端共用同一套可行动文案
+6. v1.24.36 把比例做成后台可管理的字段：
+   - 设置页第五个 tab「上下文提醒」，显示当前值 + 预设（0/0.70/0.80/0.85/0.90/0.95）+ 0–0.99 输入；
+   - `POST /marvis/context-warn` 校验后调用 DSH settings 服务，下一条消息生效，无需重启；
+   - 页面小字说明默认 0.85、0=关闭、建议 0.80–0.90、每会话一次、只影响 `marvis-cloud`、不自动裁剪，以及“超过 100% 后连压缩指令都发不出去”；
+   - 失败时明确报错，不假装保存成功。
 
 ### 为什么提醒必须提前（v1.24.35）
 
@@ -99,8 +104,8 @@ DSH 会重试一次（约 500 ms），再次失败；用户看不到“上下文
 
 ## 验证
 
-- `node --test --test-reporter=tap tests/*.test.mjs`：**2002 tests / 2001 pass / 0 fail / 1 skip**。
-- 新增/更新测试：`C-CLI16b`（3000101 → 非重试 `CONTEXT_WINDOW_EXCEEDED`，detail 含 `/acp` 与“无法继续”）、`C-CLI16c`（本地/服务端文案，不出现“请立即压缩”这种做不到的指令）、`C-CLI40`（中英文密度）、`C-CLI41`（tools / 图片增量）、`C-ADP55`（3.9M 中文字符预检失败且 `fetch` 0 次）、`C-ADP56`（3.0M 字符仍能到达上游）、`C-ADP57`（1.35M 中文字符、比例 0.85 → 首条用户消息带 `[上下文提醒]`，同会话第二次不重复）、`C-ADP58`（比例 0 无提醒）、`U41`（默认 0.85 / 0 关闭 / 2 夹到 0.99 / -1 夹到 0）。
+- `node --test --test-reporter=tap tests/*.test.mjs`：**2004 tests / 2003 pass / 0 fail / 1 skip**。
+- 新增/更新测试：`C-CLI16b`（3000101 → 非重试 `CONTEXT_WINDOW_EXCEEDED`，detail 含 `/acp` 与“无法继续”）、`C-CLI16c`（本地/服务端文案，不出现“请立即压缩”这种做不到的指令）、`C-CLI40`（中英文密度）、`C-CLI41`（tools / 图片增量）、`C-ADP55`（3.9M 中文字符预检失败且 `fetch` 0 次）、`C-ADP56`（3.0M 字符仍能到达上游）、`C-ADP57`（1.35M 中文字符、比例 0.85 → 首条用户消息带 `[上下文提醒]`，同会话第二次不重复）、`C-ADP58`（比例 0 无提醒）、`U41`（默认 0.85 / 0 关闭 / 2 夹到 0.99 / -1 夹到 0）、`T57`/`T58`（context-warn 保存与失败）、`C13`/`C18`/`C20`（第五个 tab 与标记）。
 - 安装后的 `lib` 复验：3.9M 字符 → `estimate=1,115,838`；`classify` → `CONTEXT_WINDOW_EXCEEDED` / `retryable=false`；adapter 预检 → 同码，`fetch-calls 0`；近窗请求注入提醒后仍正常完成。
 - 构建：`tsdown` + `verify-entry-artifacts` + `build-test-shadow` + `verify-product-freshness` + `release-check` 全部通过。
 
@@ -119,12 +124,16 @@ DSH 会重试一次（约 500 ms），再次失败；用户看不到“上下文
 
 - `src/cloud-client.ts`：`estimateCloudTokens`、`classifyCloudError`
 - `src/cloud-adapter.ts`：`#streamImpl` 预检、`contextWarnRatio` 提醒注入
+- `src/account-actions.ts`：`contextWarnAction`
 - `src/errors.ts`：`contextOverflowDetail`、`contextWarningDetail`
 - `src/config.ts`：`contextWarnRatio`
-- `tests/cloud-client.test.mjs`：C-CLI16b / C-CLI16c / C-CLI40 / C-CLI41
-- `tests/cloud-adapter.test.mjs`：C-ADP55 / C-ADP56 / C-ADP57 / C-ADP58
-- `tests/config-schema.test.mjs`：U41
-- `README.md`：v1.24.35 / v1.24.34 / v1.24.33 小节
+- `src/web-routes-actions.ts`：`ACTION_PATHS.contextWarn`
+- `src/web-routes.ts` / `src/web-routes-summary.ts` / `src/index.ts`：路由、当前值、settings 写入
+- `src/client/panels/context.tsx` / `src/client/shell.tsx` / `src/client/copy-*.ts` / `src/client/styles.ts`
+- `tests/account-actions.test.mjs`：A07
+- `tests/web-routes.test.mjs`：T01/T02/T13/T57/T58
+- `tests/client.test.mjs`：C05/C13/C18/C20
+- `README.md`：v1.24.36 / v1.24.35 / v1.24.34 / v1.24.33 小节
 
 ## 回滚
 

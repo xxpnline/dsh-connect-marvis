@@ -62,6 +62,7 @@ export interface ActionContext {
     checkHealth?: typeof checkHealth
     getWallet?: ProbeWallet
     detectAccount?: typeof detectMachineAccount
+    saveContextWarnRatio?: (value: number) => Promise<void>
   }
 }
 
@@ -317,6 +318,8 @@ export async function accountRefreshAction(env: ActionEnv): Promise<ActionPayloa
 /** One table for dispatch, so adding an action is one row plus the path entry. */
 export const ACTION_HANDLERS = Object.freeze({
   'pool-policy': poolPolicyAction,
+  // v1.24.36: persisted through DSH's settings service, not a pool file.
+  'context-warn': contextWarnAction,
   'account-use': accountUseAction,
   'account-remove': accountRemoveAction,
   'account-test': accountTestAction,
@@ -326,3 +329,30 @@ export const ACTION_HANDLERS = Object.freeze({
   'accounts-redetect': accountsRedetectAction,
   'account-refresh': accountRefreshAction,
 } as Record<string, (env: ActionEnv) => Promise<ActionPayload>>)
+
+/** 0 turns the near-window reminder off; anything above 0.99 can never fire in time. */
+export const CONTEXT_WARN_MIN = 0
+export const CONTEXT_WARN_MAX = 0.99
+
+/**
+ * v1.24.36: persist the near-window reminder ratio through the host settings service.
+ *
+ * This rides the existing loopback action path (POST, JSON body, generic failure envelope)
+ * rather than exposing a second HTTP surface. The settings write means the adapter's live
+ * config sees the value on the next request; a private file would create two sources of truth.
+ *
+ * @param env - action body + the context built by the route module
+ */
+export async function contextWarnAction(env: ActionEnv): Promise<ActionPayload> {
+  const raw = env.body.contextWarnRatio
+  const value = typeof raw === 'number' ? raw : Number(raw)
+  if (raw === undefined || raw === null || typeof raw === 'boolean' || !Number.isFinite(value) || value < CONTEXT_WARN_MIN || value > CONTEXT_WARN_MAX) {
+    throw new MarvisError(CODES.CONFIG, {
+      detail: `contextWarnRatio must be a number in [${CONTEXT_WARN_MIN}, ${CONTEXT_WARN_MAX}]`,
+    })
+  }
+  const save = env.o.deps.saveContextWarnRatio
+  if (!save) throw new MarvisError(CODES.CONFIG, { detail: 'settings service is not available' })
+  await save(value)
+  return { ok: true, action: env.action, contextWarnRatio: value }
+}

@@ -80,12 +80,12 @@ function makeDeps(overrides = {}) {
   }
 }
 
-test('T01 exact routes exported under /marvis (13 reads + 18 actions)', async () => {
+test('T01 exact routes exported under /marvis (13 reads + 19 actions)', async () => {
   const mod = await import('../.v2-test/targets/web-routes.js')
   assert.deepEqual(Object.keys(mod).sort(), ['ROUTE_PATHS', 'WEB_ROUTE_PREFIX', 'createWebRoutes', 'registerWebRoutes', 'resetSummaryInflight'])
   assert.equal(WEB_ROUTE_PREFIX, '/marvis')
   const routes = createWebRoutes({ config: makeConfig(tempDir()), deps: makeDeps() })
-  assert.equal(routes.length, 32)
+  assert.equal(routes.length, 33)
   assert.deepEqual(routes.map((route) => [route.kind, route.path]), [
     ['exact', '/marvis/summary'],
     ['exact', '/marvis/snapshots'],
@@ -118,6 +118,7 @@ test('T01 exact routes exported under /marvis (13 reads + 18 actions)', async ()
     ['exact', '/marvis/cloud-qr-cancel'],
     ['exact', '/marvis/cloud-wallets'],
     ['exact', '/marvis/cloud-pool'],
+    ['exact', '/marvis/context-warn'],
     ['prefix', '/marvis'],
   ])
 })
@@ -133,6 +134,7 @@ test('T02 summary happy path (ready, live wallet, limiter, accounts)', async () 
   assert.equal(json.connection.state, 'ready')
   assert.equal(json.connection.agentReady, true)
   assert.equal(json.wallet.source, 'live')
+  assert.equal(json.contextWarnRatio, 0.85)
   assert.equal(json.wallet.avail, 900)
   assert.equal(json.wallet.stale, false)
   assert.equal(json.budget.enabled, true)
@@ -378,13 +380,13 @@ test('T13 duplicate registration throws, first disposer removes all routes', asy
   }
   const options = { config: makeConfig(tempDir()), deps: makeDeps() }
   const dispose = registerWebRoutes({ webServer: server }, options)
-  assert.equal(server.routes.size, 32)
+  assert.equal(server.routes.size, 33)
   assert.throws(() => registerWebRoutes({ webServer: server }, options), /duplicate route/)
-  assert.equal(server.routes.size, 32)
+  assert.equal(server.routes.size, 33)
   dispose()
   assert.equal(server.routes.size, 0)
   const second = registerWebRoutes({ webServer: server }, options)
-  assert.equal(server.routes.size, 32)
+  assert.equal(server.routes.size, 33)
   second()
 })
 
@@ -987,4 +989,41 @@ test('T56 GET /marvis/pool on an empty store is a valid answer, not an error', a
   assert.equal(res.json.accounts.length, 0)
   assert.equal(res.json.usable, 0)
   assert.equal(res.json.activeId, null)
+})
+
+test('T57 POST /marvis/context-warn validates the ratio and forwards it to the settings writer', async () => {
+  const dir = tempDir()
+  const saved = []
+  const routes = createWebRoutes({
+    home: dir,
+    config: makeConfig(dir),
+    deps: makeDeps({ saveContextWarnRatio: async (value) => { saved.push(value) } }),
+  })
+  const index = routes.findIndex((r) => r.path === '/marvis/context-warn')
+  const good = await post(routes, index, '/marvis/context-warn', { contextWarnRatio: 0.9 })
+  assert.equal(good.status, 200)
+  assert.equal(good.json.ok, true)
+  assert.equal(good.json.contextWarnRatio, 0.9)
+  assert.deepEqual(saved, [0.9])
+
+  const off = await post(routes, index, '/marvis/context-warn', { contextWarnRatio: '0' })
+  assert.equal(off.status, 200)
+  assert.equal(off.json.contextWarnRatio, 0)
+  assert.deepEqual(saved, [0.9, 0])
+
+  for (const body of [{ contextWarnRatio: 1 }, { contextWarnRatio: -0.1 }, { contextWarnRatio: 'abc' }, { contextWarnRatio: true }, {}]) {
+    const bad = await post(routes, index, '/marvis/context-warn', body)
+    assert.equal(bad.status, 400, JSON.stringify(body))
+    assert.equal(bad.json.error.code, 'MARVIS_CONFIG')
+  }
+  assert.deepEqual(saved, [0.9, 0], 'invalid values must not reach the settings service')
+})
+
+test('T58 POST /marvis/context-warn reports a missing settings writer instead of pretending to save', async () => {
+  const dir = tempDir()
+  const routes = createWebRoutes({ home: dir, config: makeConfig(dir), deps: makeDeps() })
+  const index = routes.findIndex((r) => r.path === '/marvis/context-warn')
+  const res = await post(routes, index, '/marvis/context-warn', { contextWarnRatio: 0.8 })
+  assert.equal(res.status, 400)
+  assert.equal(res.json.error.code, 'MARVIS_CONFIG')
 })
