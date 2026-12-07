@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { normalizeConfig } from '../.v2-test/targets/config.js'
 import { CODES } from '../.v2-test/targets/errors.js'
 import { admit, backoffFor, commitAdmission, Limiter, recordFailure, recordSuccess } from '../.v2-test/targets/limiter.js'
-import { checkBudget } from '../.v2-test/targets/budget.js'
+import { checkBudget, todayKey } from '../.v2-test/targets/budget.js'
 import { readState, withStateLock } from '../.v2-test/targets/state-store.js'
 
 function config(overrides = {}) {
@@ -203,7 +203,7 @@ test('L08 cooling down throws MARVIS_COOLDOWN and sends nothing', async () => {
 test('L09 daily budget exhaustion throws MARVIS_BUDGET_EXCEEDED (fail closed)', () => {
   const dir = mkdtempSync(join(tmpdir(), 'marvis-l09-'))
   const cfg = normalizeConfig({ stateDir: dir, budgetDailyTokens: 100 })
-  const today = new Date().toISOString().slice(0, 10)
+  const today = todayKey()
   writeFileSync(join(dir, 'usage.json'), JSON.stringify({ version: 1, budget: { date: today, usedTokens: 100 } }))
   assert.throws(() => checkBudget({ home: dir, config: cfg }), (err) => err.code === CODES.BUDGET_EXCEEDED)
   writeFileSync(join(dir, 'usage.json'), '{corrupt')

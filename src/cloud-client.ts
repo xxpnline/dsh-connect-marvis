@@ -42,12 +42,37 @@ export const CLOUD_MIN_OUTPUT_TOKENS = 2048
  */
 const ASCII_LETTERS_PER_TOKEN = 3.6
 const ASCII_DIGITS_PER_TOKEN = 3
-const ASCII_OTHER_PER_TOKEN = 3
-const NON_ASCII_TOKENS_PER_CHAR = 0.64
+/**
+ * Punctuation / code / JSON. Measured 2026-12-07: 2.29 chars/token for code, 1.72 for compact
+ * JSON. The estimator keeps this as a DIVISOR, so it must be the SMALLER (denser) one — using
+ * 3.0 under-counted both by 24% and 43%, and the repeated-JSON probe still came out 17% under
+ * at 1.72, so this is the measured value that never under-counts.
+ */
+const ASCII_OTHER_PER_TOKEN = 1.45
+/**
+ * Sub-token density of one non-ASCII code point.
+ *
+ * MEASURED 2026-12-07 against the live endpoint, not assumed. The old 0.64 came from one probe
+ * of "natural Chinese prose" and UNDER-COUNTED by 36% for the case that actually overflows a
+ * session: repeated/technical ideographs tokenise near one token per character (measured
+ * 1.001 tok/char on 30k repeated 中, 0.573 on 25.2k of natural prose). Under-counting is the
+ * dangerous direction — this estimator is a pre-flight SAFETY gate, so a prompt it says fits
+ * while the endpoint refuses is exactly the failure it exists to prevent.
+ *
+ * 1.001 is the densest measured value, so the gate errs toward refusing early rather than
+ * sending a request the endpoint will reject.
+ */
+const NON_ASCII_TOKENS_PER_CHAR = 1.001
 /** Message framing, tool-call JSON and our own estimate error all bias low; 3% covers them. */
 const ESTIMATE_SAFETY_RATIO = 1.03
 const TOKENS_PER_MESSAGE = 4
-const TOKENS_PER_IMAGE = 1100
+/**
+ * Flat visual price of one forwarded image. Exported so the adapter's `imageRequestPricing`
+ * hook charges the host's token meter the SAME number this estimator uses — two constants
+ * would drift, and the meter would then disagree with the pre-flight guard about the same
+ * picture (v1.25.0).
+ */
+export const TOKENS_PER_IMAGE = 1100
 
 export const CLOUD_BASE_URL = 'https://yybadaccess.3g.qq.com'
 export const CLOUD_CHAT_PATH = '/v1/chat/completions'
@@ -124,6 +149,7 @@ export function platformOsVersion(release: string = osRelease()): string {
 
 export interface CloudMessage {
   role: 'system' | 'user' | 'assistant' | 'tool'
+  /** A tool reply may carry multimodal parts on a vision route (v1.25.0), matching pi-ai. */
   content: string | CloudContentPart[] | null
   tool_calls?: CloudToolCall[]
   tool_call_id?: string
@@ -264,13 +290,49 @@ export interface CloudErrorBody {
   code?: number | string
   msg?: string
   message?: string
+  /** Some proxies report the wait in-body instead of an HTTP `Retry-After` header. */
+  retryAfter?: unknown
+  retry_after?: unknown
+  retryAfterMs?: unknown
+}
+
+/**
+ * Extract a usable retry delay from a 429 response.
+ *
+ * Accepts seconds, milliseconds or an HTTP date in `Retry-After`, then falls back to the
+ * same fields in the error body. `undefined` means "no trustworthy delay was reported" —
+ * callers then fall back to their own backoff. Never returns a non-finite, zero or negative
+ * number: the limiter treats such a value as authoritative and would stop backing off.
+ */
+function retryDelayMs(status: number, body: CloudErrorBody | null, headers?: Headers | null): number | undefined {
+  if (status !== 429 && Number(body?.code ?? 0) !== 429 && Number(body?.code ?? 0) !== 4100002) return undefined
+  const candidates: unknown[] = [headers?.get('retry-after'), body?.retryAfterMs, body?.retryAfter, body?.retry_after]
+  for (const candidate of candidates) {
+    if (candidate === null || candidate === undefined || candidate === '') continue
+    if (typeof candidate === 'number' && Number.isFinite(candidate) && candidate > 0) return Math.ceil(candidate)
+    if (typeof candidate === 'string') {
+      const trimmed = candidate.trim()
+      if (trimmed.length === 0) continue
+      const seconds = Number(trimmed)
+      // Retry-After is in seconds; a fractional value still means seconds.
+      if (Number.isFinite(seconds) && seconds > 0) return Math.ceil(seconds * 1000)
+      const asDate = Date.parse(trimmed)
+      if (Number.isFinite(asDate)) {
+        const delay = asDate - Date.now()
+        if (delay > 0) return Math.ceil(delay)
+      }
+    }
+  }
+  return undefined
 }
 
 /** Map an endpoint error body/status onto our taxonomy (CLOUD-FACTS §4, §17). */
-export function classifyCloudError(status: number, body: CloudErrorBody | null): MarvisError {
+export function classifyCloudError(status: number, body: CloudErrorBody | null, headers?: Headers | null): MarvisError {
   const code = Number(body?.code ?? 0)
   const message = String(body?.msg ?? body?.message ?? '')
-  const detail = code ? `${code}: ${message}` : message || `http ${status}`
+  const retryAfterMs = retryDelayMs(status, body, headers)
+  const wait = retryAfterMs === undefined ? '' : ` retry after ${retryAfterMs}ms`
+  const detail = (code ? `${code}: ${message}` : message || `http ${status}`) + wait
 
   if (status === 401 || code === 4100403) return new MarvisError(CODES.AUTH, { detail, status, raw: body })
   // 402 is the wallet's "no credits left on this account". Until v1.16 it fell through to
@@ -302,8 +364,16 @@ export function classifyCloudError(status: number, body: CloudErrorBody | null):
     })
   }
   if (code === 4130001) return new MarvisError(CODES.CONFIG, { detail, status, raw: body })
-  if (status === 429) {
-    return new MarvisError(CODES.RATE_LIMITED, { detail, status, raw: body, retryable: true })
+  // A 429 body may arrive inside a 200 SSE error frame; classify by the reported code as well
+  // so a mid-stream rate limit never masquerades as a retryable GATEWAY_ERROR.
+  if (status === 429 || code === 429 || code === 4100002) {
+    return new MarvisError(CODES.RATE_LIMITED, {
+      detail,
+      status,
+      raw: body,
+      retryable: true,
+      ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+    })
   }
   if (status >= 500) return new MarvisError(CODES.GATEWAY_ERROR, { detail, status, raw: body, retryable: true })
   return new MarvisError(codeForStatus(status), { detail, status, raw: body })
@@ -480,7 +550,7 @@ export class CloudClient {
         } catch {
           /* non-JSON error body */
         }
-        throw classifyCloudError(retried.status, retriedBody)
+        throw classifyCloudError(retried.status, retriedBody, retried.headers)
       }
 
       // Output-ceiling fallback. 3000100 ("max input token error") is not a plain "value too
@@ -511,10 +581,10 @@ export class CloudClient {
         } catch {
           /* non-JSON error body */
         }
-        throw classifyCloudError(retried.status, retriedBody)
+        throw classifyCloudError(retried.status, retriedBody, retried.headers)
       }
 
-      throw classifyCloudError(response.status, parsed)
+      throw classifyCloudError(response.status, parsed, response.headers)
     }
     return response
   }

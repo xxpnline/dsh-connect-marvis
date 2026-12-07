@@ -63,6 +63,7 @@ export interface ActionContext {
     getWallet?: ProbeWallet
     detectAccount?: typeof detectMachineAccount
     saveContextWarnRatio?: (value: number) => Promise<void>
+    saveContextRescue?: (value: boolean) => Promise<void>
   }
 }
 
@@ -320,6 +321,8 @@ export const ACTION_HANDLERS = Object.freeze({
   'pool-policy': poolPolicyAction,
   // v1.24.36: persisted through DSH's settings service, not a pool file.
   'context-warn': contextWarnAction,
+  // v1.25.0: the overflow-rescue toggle rides the same settings-service path.
+  'context-rescue': contextRescueAction,
   'account-use': accountUseAction,
   'account-remove': accountRemoveAction,
   'account-test': accountTestAction,
@@ -343,8 +346,8 @@ export const CONTEXT_WARN_MAX = 0.99
  *
  * @param env - action body + the context built by the route module
  */
-export async function contextWarnAction(env: ActionEnv): Promise<ActionPayload> {
-  const raw = env.body.contextWarnRatio
+export async function contextWarnAction({ action, o, body }: ActionEnv): Promise<ActionPayload> {
+  const raw = body.contextWarnRatio
   // Do not let JS coercion accept `''`/`[]` as 0: only a real number or a non-empty numeric
   // string is a save. Otherwise an empty form field silently disables the reminder.
   const value = typeof raw === 'number'
@@ -357,8 +360,26 @@ export async function contextWarnAction(env: ActionEnv): Promise<ActionPayload> 
       detail: `contextWarnRatio must be a number in [${CONTEXT_WARN_MIN}, ${CONTEXT_WARN_MAX}]`,
     })
   }
-  const save = env.o.deps.saveContextWarnRatio
+  const save = o.deps.saveContextWarnRatio
   if (!save) throw new MarvisError(CODES.CONFIG, { detail: 'settings service is not available' })
   await save(value)
-  return { ok: true, action: env.action, contextWarnRatio: value }
+  return { ok: true, action, contextWarnRatio: value }
+}
+
+/**
+ * v1.25.0: persist the overflow-rescue toggle through the host settings service.
+ *
+ * Only a real boolean (or the exact strings 'true'/'false' a form may send) is a save;
+ * `Boolean('')`/`Boolean(0)` coercion would silently flip the switch on a malformed body.
+ */
+export async function contextRescueAction({ action, o, body }: ActionEnv): Promise<ActionPayload> {
+  const raw = body.contextRescue
+  const value = typeof raw === 'boolean' ? raw : raw === 'true' ? true : raw === 'false' ? false : null
+  if (value === null) {
+    throw new MarvisError(CODES.CONFIG, { detail: 'contextRescue must be a boolean' })
+  }
+  const save = o.deps.saveContextRescue
+  if (!save) throw new MarvisError(CODES.CONFIG, { detail: 'settings service is not available' })
+  await save(value)
+  return { ok: true, action, contextRescue: value }
 }

@@ -38,6 +38,7 @@ import { safeMessage } from './web-routes-util.js'
 import { checkHintFor } from './check-hints.js'
 import { cloudOnly } from './cloud-config.js'
 import { cloudFacts, cloudVerdicts, type CloudFacts } from './cloud-checks.js'
+import { rescueServicesVerdict } from './rescue-check.js'
 import { describeCandidates, policyPath, readPolicy } from './pool.js'
 import { canWrite, newestSnapshotAt } from './fs-probe.js'
 import { findBeaconAddon } from './cloud-credentials.js'
@@ -56,6 +57,8 @@ interface ConsoleContext {
     accountStore?: AccountStore
     peekWalletCache?: (input: { host?: string; port?: number; home?: string; ttlMs?: number }) => WalletFact | null
     poolPolicy?: () => LoadedPolicy
+    /** v1.27.3: which host services the automatic fold can actually reach on this composition. */
+    rescueServices?: () => { meter: boolean; compaction: boolean; agents: boolean } | null
   }
 }
 
@@ -265,6 +268,11 @@ export function buildChecks(o: ConsoleContext, report: Report, facts: BuildFacts
     for (const verdict of cloudVerdicts(facts.cloud)) {
       checks.push({ ...verdict, hint: checkHintFor(verdict.id).zh, hintEn: checkHintFor(verdict.id).en })
     }
+    add(() => {
+      const verdict = rescueServicesVerdict(o.deps?.rescueServices)
+      const hint = checkHintFor(verdict.id)
+      return { ...verdict, hint: hint.zh, hintEn: hint.en }
+    })
     sharedChecks(o, report, facts, add)
   } else {
     add(() => {

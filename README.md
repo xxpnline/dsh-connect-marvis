@@ -213,7 +213,7 @@ node lib/bin.js version
 
 ## 状态
 
-当前版本 **`1.24.38`**，`node --test --test-reporter=tap tests/*.test.mjs` → **2005 tests / 2004 pass / 0 fail / 1 skip**
+当前版本 **`1.24.43`**，`node --test --test-reporter=tap tests/*.test.mjs` → **2022 tests / 2021 pass / 0 fail / 1 skip**
 （v0.7.1 首次落盘时为 1440/1439；随后修四个 Windows 文件锁缺陷与两处并发自伤新增 D122–D132 十一条、收紧 D130 与一批
 计时断言，两份通过数下限 1439→1441→1443→1447→1450→1452→1456→1461→1466→1467→1476→1481→1485（1456 是 R9 新增 B-CA09/B-CA10、T47 改写、密钥规则自测与两处临时文件权限测试后的值；1461 是 G5/G6 获得产品入口后的值；1466 是 R9e 补上 G5 成功路径与目录作用域三条测试后的值；1467 是 S25 把两个 HTTP 读取点钉到同一个 scope 后的值；1476 是修"字段存在但形状错误"五个测试并把三个把错误行为写成断言的旧测试改对之后的当前值；1481 是数组不算对象、快照日表损坏即拒绝之后的值；1485 是把锁的截止期从不跳变的单调时钟上量、并给"墙钟往前跳"和"墙钟冻结"各加一条测试之后的当前值。**注意：1444/1445/1448 只在早期草稿注释里出现过，1463 只是"新增了 R9-N2/R9-N3"的那个测试数，1470、1472、1483 是注释或工作区里写过而没有任何提交携带过的值，这些都从未作为常量提交**（`git log -S` 可查），历史数不追溯改写）；
 两个 `tsc --noEmit` 均 0；`pnpm build` 全标记（`ENTRIES_OK 3/3`、`PILOT_MODULES 3/3`、`SCANNED_NODE_FILES 57`）；
@@ -403,6 +403,113 @@ kind 列必须是定宽且无背景；外加一条通用规则：**任何设置�
 是一行无用的重复声明（它永远和 `.dcm-actions` 一起用，后者已经声明了 flex），顺手删掉。
 
 存储格式、写动作（18 个）、其余路由都没变。
+
+## v1.26.0：超窗自救真正生效了（v1.25.0 的从未跑过）
+
+- **实测**：解压 8 个真实会话日志，每个 `marvis-cloud` `CONTEXT_WINDOW_EXCEEDED` 的会话，
+  `compaction/start` 事件数都是 0 —— v1.25.0 的宿主 rescue 一次都没执行。
+- **根因**：`dsh-web-app` 把 compaction 从宿主平面搬进 Agent preset 的隔离域
+  （`disabled: true` + `isolate: { compaction: true }`），Cordis 按**读取方**的隔离标签解析服务，
+  宿主平面上的插件 `ctx.get('compaction')` 必然拿到 `undefined`；`tokenMeter`/`agents` 仍在宿主平面。
+- **新方案**：新增 `src/local-fold.ts`，由适配器自己做折叠——把最旧历史分批交给模型做摘要
+  （每批 ≤ 窗口 35%，目标 60%，最多 8 轮，最近 35% 原样保留），摘要替换该段后在同一调用内重发。
+  宿主 rescue 仍在阶段一尝试（暴露 compaction 的 profile 上质量更好），本地折叠是阶段二兜底。
+- **两条正确性约束**：切点不得落在 `tool` 消息上（否则孤儿 tool 回复会被上游拒绝）；
+  未被摘要的剩余消息必须原样保留（早期实现会静默丢弃——端到端测试抓到）。
+- **拒绝文案不再沉默**：折叠跑了但不够 / 折叠没跑（关闭、无 sessionId、无区间、摘要请求）分别说明。
+
+## v1.25.0：超窗自救 + 工具截图真的发给模型
+
+- **超窗自救（学习 workbuddy 的 context-rescue）**：确认超窗（本地预检或线上 3000100/3000101）时，
+  通过宿主 `tokenMeter`/`compaction`/`agents` 三个服务把最旧历史折叠成摘要
+  （目标窗口 60%，每段 ≤35%，最多 8 段），再**同一调用内**重建请求并重发。
+  在 billion-context 关闭宿主自动压缩的 profile 上，这是长会话唯一的活路。
+  中文密度修正：折叠目标按适配器估算与宿主 meter 的比值换算，不会"第一轮就达标"。
+  设置页「上下文」tab 新增开关（默认开）；摘要请求（purpose=compaction）永不嵌套自救；
+  折叠不可用时维持原有诚实拒绝，绝不静默裁剪。详见 `docs/CONTEXT-OVERFLOW.md` v1.25.0 节。
+- **工具截图转发**：视觉模型上，tool 结果里的图片以多模态 parts 上线（此前从未被解析/发送）；
+  文本模型保留可见占位符。`imageRequestPricing`/`imageRequestTarget` 与真实请求对齐，
+  宿主 tokenMeter 与 CUA 坐标映射不再失配。
+- 修复两个跨日测试缺陷（预算/账本 fixture 用 UTC 日期，本地 08:00 前必红）；
+  路由表迁入 `web-routes-actions.ts`（`web-routes.ts` 回到 500 行结构门禁以内）。
+
+## v1.24.43：云端报错不再让用户去找不存在的本地 gateway
+
+用户症状里有一条「明确的报错信息」。真机核对发现云端路径（HTTPS 直连 `yybadaccess.3g.qq.com`）的失败文案却沿用了本地 gateway 路径的说法：401 让用户「启动 Marvis、确认 CDP 9222 可用」、断流让用户「检查 gateway / WebSocket」、不可达让用户检查 `127.0.0.1:10123`。云端路径根本没有这些东西——照着提示排查只会白费力气，正是「用一会就不能用」时最误导人的一环。
+
+- `src/errors.ts` 新增 `cloudMessageFor(code, locale, detail)`：为 AUTH/QUOTA/UNREACHABLE/GATEWAY_ERROR/TRANSPORT 五个云端常见码提供云端文案（重新扫码登录、充值/换号、检查网络、云端暂时不可用），其余码沿用原 `TEXT` 表，detail 后缀规则与 `messageFor` 完全一致。
+- `src/cloud-adapter.ts` 的 `finishError` 在生成 `DshFailure.message` 时，对非 ABORTED 的 `MarvisError` 改用 `cloudMessageFor`；稳定错误码、`providerCode`、`providerRetryAfterMs`、`status` 全部不变，因此 DSH 的重试/分类逻辑不受影响。
+- 新增 U34（五个码的中英文都不再出现 CDP/9222/10123/WebSocket/gateway，detail 保留，未覆盖的 TIMEOUT 与原文一致）、C-ADP30 追加断言（真实 TRANSPORT finish 的 message 不含 gateway 字样、含 cloud/云端）。
+
+| 验证 | 结果 |
+| --- | --- |
+| 云端报错文案 | U34：5 码 × 2 语言全部无 gateway/CDP/WebSocket 字样，detail 后缀保留 |
+| 端到端 finish | C-ADP30：TRANSPORT finish 的 message 为云端文案，`providerCode` 不变 |
+| 全量 | 2022 tests / 2021 pass / 0 fail / 1 skip |
+
+## v1.24.42：宿主不给 sessionId 时，近窗提醒照样只发一次
+
+`contextWarnRatio` 的提前提醒此前用 `options.sessionId` 做「每会话一次」去重，但云端 provider 的注册路径并不保证把 `sessionId` 透传给 adapter——不注入时 `options.sessionId` 恒为空，提醒条件里的 `&& options.sessionId` 永远为假。结果就是长会话一路涨到窗口上限都没有任何提醒，直到本地预检直接抛 `CONTEXT_WINDOW_EXCEEDED`，用户体感正是「用一会就不能用」。
+
+- 去重键改为优先 `options.sessionId`，缺失时退回「首条 `user`/`system` 消息前 200 字」的稳定指纹（通用提示词 v5 §6.2 的其他 provider 同款做法）。指纹变化（首条消息被重新生成）最多导致多提醒一次，比永不提醒好。
+- `Set` 上限 500 条，淘汰最旧，避免长驻进程按会话数无限增长。
+- 新增 C-ADP59（无 sessionId 仍提醒且同会话只一次）、C-ADP60（不同指纹独立提醒）。
+
+| 验证 | 结果 |
+| --- | --- |
+| 无 sessionId 近窗提醒 | C-ADP59：首轮注入 `[上下文提醒]`，同会话第二轮不重复 |
+| 不同会话独立 | C-ADP60：不同指纹各自提醒 |
+| 既有契约 | C-ADP57/58（有 sessionId 与比例 0）保持全绿 |
+| 全量 | 2021 tests / **2020 pass** / 0 fail / 1 skip |
+
+## v1.24.41：429 的 Retry-After 现在真的按住机器级闸门
+
+v1.24.39 让 `classifyCloudError` 从 429 提取 `Retry-After` 并写进取票器的 `nextAllowedAt`，但真机探针 `H:\DeepSeek Harness\.dsh-tmp\probe-ratelimit-backoff.mjs` 发现这个 60 秒退避被静默丢弃：`paceDecision()` 把超过 `minInterval+jitter`（默认 2.6s）的 `nextAllowedAt` 当成时钟回拨谎值直接忽略，`paceCommit()` 又把它改回 2s。结果是网关明确要求停 60 秒，机器却立刻放行下一个请求——既可能再次撞限流，也让「用一会就不能用」的卡顿/失败难以解释。
+
+- 给 pacing state 增加显式的、防时钟回拨的 `rateLimitUntil` / `rateLimitSetAt`：`noteRateLimit()` 写入服务器截止期，`paceDecision()` 把它当作可信暂停（`reason:'rate-limit'`），`paceCommit()` 只清理已过期的截止期，不缩短仍有效的。原有的 `nextAllowedAt` 时钟回拨防护原样保留。
+- 降级（共享 state 不可用）时用本地镜像保存同一对字段，恢复时按更大截止期合并。
+- 探针实测：修复前 `decision={"ok":true,"waitMs":0,"reason":"ok"}`（60s 被无视）；修复后 `decision={"ok":false,"waitMs":60000,"reason":"rate-limit"}`，到点后恢复常规间隔，`paceCommit` 不再覆盖活截止期。
+
+| 验证 | 结果 |
+| --- | --- |
+| paceDecision 直接钉死长截止期 | P114：`waitMs=60000`、`reason='rate-limit'`，到点放行 |
+| 时钟回拨不信任 | P115：`setAt` 在未来 3h 的伪截止期被忽略 |
+| 提交不覆盖 | P116：活截止期保留、过期截止期清零 |
+| 既有契约 | P113、R1a/R1c、R40、future-recent 全绿 |
+| 全量 | 2019 tests / **2018 pass** / 0 fail / 1 skip |
+
+## v1.24.40：新的一轮不再从被 bench 的账号起手
+
+真实活动日志 `activity.jsonl` 里有 1587 次 switch，其中 1563 次是 `QUOTA → ORIs`：每一轮新对话都在刚被 bench（QUOTA 30 分钟）的 vault active 上先烧一次必然失败的请求，再靠本轮 override 换到备用账号。因为 R20 明确规定 rotate 不改写用户选的 `active`，下一轮又重复——这就是「用一会就不能用」的体感来源。
+
+- 新增 `pickStartingAccount()`（`src/cloud-pool.ts`）：新的一轮如果 active 正在 bench，就直接从健康的备用账号起手（只改本轮，不写 vault，R20 契约不变）。`autoSwitch` 关闭（配置硬关或策略文件）时仍用 active，尊重用户选择；所有账号都被 bench 时回退 active，让错误发生在真实请求里，不制造本地 `NO_ACCOUNT`。
+- `index.ts` 的 cloud `credentials` hook 改为调用该函数，继续保留 cookie-jar 回退路径。
+- 复现脚本实测：修复前 `calls=["primary","backup","primary","backup"]`、`quotaFailures=2`；修复后 `calls=["backup","backup"]`、`quotaFailures=0`。
+
+| 验证 | 结果 |
+| --- | --- |
+| 起手跳过被 bench 的 active | P-start1/P-start2：连续两轮都从 backup 起手，vault active 不变 |
+| 关闭切换时尊重用户选择 | P-start3：`autoSwitch:false` 或 config 硬关都仍从 active 起手 |
+| bench 过期 / 全部 bench / 空 vault | P-start4/5/6：过期回 active、全 bench 回退 active、空库回退 cookie-jar |
+| 全量 | 2016 tests / **2015 pass** / 0 fail / 1 skip |
+
+## v1.24.39：断流不再报成功，429 会按住机器级闸门
+
+两个真实使用中的缺陷，都是「看起来正常、其实错」：
+
+- **断流伪装成 `stop`**：云端 SSE 从不发 `[DONE]`（`CLOUD-FACTS.md` §4.1 真机抓包：87 行、无哨兵，靠 `finish_reason` 收尾）。socket 中途关闭时 `for await` 会正常结束，旧代码把半截答案当成 `stop` 成功返回，用户不知道后面丢了。现在 `sawTerminator` 只在收到 `finish_reason` 或 `[DONE]` 时置位，流结束却没有结束标记先关块、再报可重试的 `MARVIS_TRANSPORT`（`stream ended before finish_reason; the response may be truncated`）。首帧后本就不换号，所以不会把两段答案拼起来。
+- **429 只慢一轮**：旧代码把 429 映射成 `MARVIS_RATE_LIMITED`，但 (a) 不读 `Retry-After`、文案里没有等待时间；(b) SSE 内 `code:429/4100002` 的错误帧被当 `GATEWAY_ERROR`；(c) 机器级 pacer 不感知 429，同机其他并发请求照常拿槽。现在 `classifyCloudError` 从 `Retry-After` 头（秒/日期）和 body 的 `retryAfter/retry_after/retryAfterMs` 提取有效等待写进 `retryAfterMs`（DSH 收到 `providerRetryAfterMs`），SSE 内 429 也归 `RATE_LIMITED`，适配器收到带等待的 429 调 `CloudPacer.noteRateLimit()` 把下一槽推到服务端截止期——失败只记日志，不改变用户看到的错误。
+
+真机从未抓到 429 响应（`CLOUD-FACTS.md` 零命中），限流部分全部是 mock 注入验证，报告据此声明。
+
+| 验证 | 结果 |
+| --- | --- |
+| 流无 `finish_reason` | C-ADP43b：`MARVIS_TRANSPORT` + `finish_reason` 文案，不再是 `stop` |
+| 429 等待透传 | C-ADP43c：`providerRetryAfterMs=5000`，pacer 收到 5000 |
+| Retry-After 解析 | C-CLI14b：`Retry-After: 7`→7000ms、body `retryAfterMs:2500`→2500ms、非法值→undefined |
+| SSE 内 429 | C-CLI14c：`code:429/4100002`→`MARVIS_RATE_LIMITED` |
+| pacer 按住闸门 | P113：`noteRateLimit(30000)` 把 `nextAllowedAt` 推到截止期，短等待不缩短长等待 |
+| 全量 | 2010 tests / **2009 pass** / 0 fail / 1 skip |
 
 ## v1.24.38：压缩不是一句“压到 60 万”，而是一套动作
 

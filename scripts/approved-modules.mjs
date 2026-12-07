@@ -97,6 +97,14 @@ export const APPROVED_RUNTIME_MODULES = Object.freeze([
   'account-actions',
   // --- v1.9.0 filesystem probes (1) ---
   'fs-probe',
+  // --- v1.25.0 host-driven context-overflow rescue (1) ---
+  'context-rescue',
+  // --- v1.26.0 adapter-local history folding (1) ---
+  'local-fold',
+  // --- v1.26.6 durable reminder dedupe (1) ---
+  'reminder-store',
+  // --- v1.27.3 auto-fold diagnostics verdict (1) ---
+  'rescue-check',
 ])
 
 /**

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { CODES, MarvisError, codeForStatus, fromGatewayError, messageFor, toFailure } from '../.v2-test/targets/errors.js'
+import { CODES, MarvisError, cloudMessageFor, codeForStatus, fromGatewayError, messageFor, toFailure } from '../.v2-test/targets/errors.js'
 
 test('U29 every code has both languages and a stable prefix', () => {
   for (const code of Object.values(CODES)) {
@@ -43,4 +43,18 @@ test('U33 localized() returns the matching variant and detail is appended', () =
   assert.match(error.localized('zh-CN'), /响应超时/)
   assert.match(error.localized('en'), /\[idle timeout\]/)
   assert.equal(error.retryable, false)
+})
+
+test('U34 cloudMessageFor never tells the user to start a local gateway / CDP 9222', () => {
+  for (const code of [CODES.AUTH, CODES.QUOTA, CODES.UNREACHABLE, CODES.GATEWAY_ERROR, CODES.TRANSPORT]) {
+    for (const locale of ['en', 'zh-CN']) {
+      const text = cloudMessageFor(code, locale, 'probe-detail')
+      assert.doesNotMatch(text, /CDP|9222|10123|WebSocket|gateway/i, `${code} ${locale}: ${text}`)
+      assert.match(text, /\[probe-detail\]/, 'detail suffix preserved')
+    }
+  }
+  assert.match(cloudMessageFor(CODES.AUTH, 'en'), /Cloud Accounts tab/)
+  assert.match(cloudMessageFor(CODES.AUTH, 'zh-CN'), /云端账号/)
+  // Codes without a cloud-specific sentence keep the canonical message.
+  assert.equal(cloudMessageFor(CODES.TIMEOUT, 'en'), messageFor(CODES.TIMEOUT, 'en'))
 })

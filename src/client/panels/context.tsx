@@ -17,13 +17,20 @@
  */
 import * as React from 'react'
 import { postJson, describeError } from '../data.js'
-import { ACTION_CONTEXT_WARN, isRecord } from '../types.js'
+import { ACTION_CONTEXT_WARN, ACTION_CONTEXT_RESCUE, isRecord } from '../types.js'
 import { Section } from '../ui.js'
 
 type Text = Record<string, string>
 
 interface ContextData {
-  summary?: { contextWarnRatio?: unknown }
+  summary?: { contextWarnRatio?: unknown; contextRescue?: unknown }
+}
+
+function savedRescue(data: unknown): boolean {
+  const payload = isRecord(data) ? (data as ContextData) : {}
+  const summary = isRecord(payload.summary) ? payload.summary : {}
+  // Absent means the production default: ON. Only an explicit false disables it.
+  return summary.contextRescue !== false
 }
 
 const PRESETS = [0, 0.7, 0.8, 0.85, 0.9, 0.95]
@@ -82,6 +89,42 @@ export function ContextPanel(props: { text: Text; data?: unknown }): React.React
       })
       .then(function () {
         setBusy(false)
+      })
+  }
+
+  const initialRescue = savedRescue(props.data)
+  const rescuePair = React.useState<boolean>(initialRescue)
+  const rescue = rescuePair[0]
+  const setRescue = rescuePair[1]
+  React.useEffect(function () {
+    setRescue(initialRescue)
+  }, [initialRescue])
+  const rescueBusyPair = React.useState(false)
+  const rescueBusy = rescueBusyPair[0]
+  const setRescueBusy = rescueBusyPair[1]
+  const rescueStatusPair = React.useState<{ ok: boolean; text: string } | null>(null)
+  const rescueStatus = rescueStatusPair[0]
+  const setRescueStatus = rescueStatusPair[1]
+
+  const saveRescue = function (next: boolean): void {
+    setRescueBusy(true)
+    setRescueStatus(null)
+    postJson(ACTION_CONTEXT_RESCUE, { contextRescue: next })
+      .then(function (response: unknown) {
+        const ok = isRecord(response) && Boolean(response.ok)
+        if (!ok) {
+          setRescueStatus({ ok: false, text: text.contextSaveFailed || 'Save failed.' })
+          return
+        }
+        const savedNext = isRecord(response) && typeof response.contextRescue === 'boolean' ? response.contextRescue : next
+        setRescue(savedNext)
+        setRescueStatus({ ok: true, text: text.contextSaved || 'Saved.' })
+      })
+      .catch(function (error: unknown) {
+        setRescueStatus({ ok: false, text: describeError(error) })
+      })
+      .then(function () {
+        setRescueBusy(false)
       })
   }
 
@@ -152,6 +195,46 @@ export function ContextPanel(props: { text: Text; data?: unknown }): React.React
         status.text,
       )
       : null,
+    React.createElement(Section, { ui: 'marvis-rescue-section', title: text.rescueTitle || 'Overflow auto-fold' },
+      React.createElement('p', { className: 'dcm-muted' }, text.rescueIntro || ''),
+      React.createElement(
+        'div',
+        { className: 'dcm-context-actions' },
+        React.createElement(
+          'button',
+          {
+            type: 'button',
+            className: 'dcm-button dcm-small',
+            disabled: rescueBusy,
+            'data-dsh-ui': 'marvis-rescue-toggle',
+            'data-on': rescue ? '1' : '0',
+            onClick: function () { saveRescue(!rescue) },
+          },
+          rescueBusy
+            ? (text.saving || 'Saving…')
+            : rescue
+              ? (text.rescueOn || 'On — click to turn off')
+              : (text.rescueOff || 'Off — click to turn on'),
+        ),
+        React.createElement('span', { className: 'dcm-caption dcm-muted', 'data-dsh-ui': 'marvis-rescue-saved-value' },
+          (text.contextCurrent || 'Current') + ': ' + (rescue ? (text.rescueStateOn || 'on') : (text.rescueStateOff || 'off'))),
+      ),
+      rescueStatus
+        ? React.createElement(
+          'p',
+          {
+            className: 'dcm-muted',
+            role: 'status',
+            'data-dsh-ui': 'marvis-rescue-status',
+            'data-ok': rescueStatus.ok ? '1' : '0',
+          },
+          rescueStatus.text,
+        )
+        : null,
+      React.createElement('p', { className: 'dcm-muted' }, text.rescueNoteHow || ''),
+      React.createElement('p', { className: 'dcm-muted' }, text.rescueNoteHost || ''),
+      React.createElement('p', { className: 'dcm-muted' }, text.rescueNoteNoTrim || ''),
+    ),
     React.createElement(Section, { ui: 'marvis-context-help', title: text.contextHelpTitle || 'How it behaves' },
       React.createElement('p', { className: 'dcm-muted' }, text.contextNoteDefault || ''),
       React.createElement('p', { className: 'dcm-muted' }, text.contextNoteOff || ''),

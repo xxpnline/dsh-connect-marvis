@@ -45,6 +45,16 @@ export const CLOUD_MAX_PER_MINUTE = 12
 
 const MINUTE_MS = 60_000
 
+/**
+ * A server's `Retry-After` may legitimately be minutes long, but capping it protects two things:
+ * `setTimeout` overflows (and turns the wait loop into a state-file spin) past 2^31-1 ms, and a
+ * multi-day silent stall is indistinguishable from a dead provider to the user. Beyond a day a
+ * fresh 429 simply re-arms the pause.
+ */
+const MAX_RATE_LIMIT_MS = 24 * 60 * 60 * 1000
+/** Slack for minor clock nudges when validating a persisted 429 deadline against its duration. */
+const RATE_LIMIT_SKEW_MS = 60_000
+
 export interface CloudPaceConfig {
   paceMinIntervalMs?: number
   paceJitterMs?: number
@@ -58,6 +68,15 @@ export interface CloudPaceState {
   lastSentAt: number
   /** When the next request may start (kept so a restart honours an already-earned wait). */
   nextAllowedAt: number
+  /**
+   * Server-authoritative 429 deadline (v1.24.41). Kept separate from `nextAllowedAt` because the
+   * latter is bounded by `minInterval + jitter` and deliberately distrusted beyond that ceiling to
+   * survive clock rollbacks; a `Retry-After` of tens of seconds is legitimate and must not be
+   * thrown away by that guard. Set by `noteRateLimit`, cleared once its deadline has passed.
+   */
+  rateLimitUntil: number
+  /** Clock reading when `rateLimitUntil` was written; anchors its clock-rollback validation. */
+  rateLimitSetAt: number
   /** Start of the current one-minute bucket. */
   minuteStart: number
   /** Requests admitted inside the current bucket. */
@@ -74,7 +93,7 @@ export interface CloudPaceState {
   recent: number[]
 }
 
-export type PaceReason = 'ok' | 'interval' | 'rpm' | 'disabled'
+export type PaceReason = 'ok' | 'interval' | 'rpm' | 'disabled' | 'rate-limit'
 
 export interface PaceDecision {
   ok: boolean
@@ -117,7 +136,7 @@ export function normalizePaceConfig(raw: unknown): Required<CloudPaceConfig> {
 
 /** An empty pace state: never sent, no bucket open. */
 export function emptyPaceState(): CloudPaceState {
-  return { version: 1, lastSentAt: 0, nextAllowedAt: 0, minuteStart: 0, minuteCount: 0, recent: [] }
+  return { version: 1, lastSentAt: 0, nextAllowedAt: 0, rateLimitUntil: 0, rateLimitSetAt: 0, minuteStart: 0, minuteCount: 0, recent: [] }
 }
 
 /** Read a persisted pace state, treating anything unreadable as "never sent". */
@@ -127,6 +146,8 @@ export function normalizePaceState(raw: unknown): CloudPaceState {
     version: 1,
     lastSentAt: Math.max(0, Number(source.lastSentAt) || 0),
     nextAllowedAt: Math.max(0, Number(source.nextAllowedAt) || 0),
+    rateLimitUntil: Math.max(0, Number(source.rateLimitUntil) || 0),
+    rateLimitSetAt: Math.max(0, Number(source.rateLimitSetAt) || 0),
     minuteStart: Math.max(0, Number(source.minuteStart) || 0),
     minuteCount: Math.max(0, Math.trunc(Number(source.minuteCount) || 0)),
     recent: normalizeRecent(source.recent),
@@ -209,6 +230,13 @@ export function paceDecision(input: {
   const config = input.config
   if (!config.paceEnabled) return { ok: true, waitMs: 0, reason: 'disabled', jitter: 0 }
 
+  // A 429's `Retry-After` is a server deadline and outranks our own spacing. It is held in its
+  // own field so the interval's `honestCeiling` clock-rollback guard cannot discard a legitimate
+  // multi-second wait. `#waitTurn` re-admits after sleeping, so returning only this wait is safe:
+  // rpm/interval are re-evaluated once the pause is over.
+  const rateLimitWait = trustedRateLimitWait(state, input.now)
+  if (rateLimitWait > 0) return { ok: false, waitMs: rateLimitWait, reason: 'rate-limit', jitter: 0 }
+
   // The ceiling is checked against the requests actually admitted in the last sixty seconds,
   // not against a wall-clock bucket (v1.24.27). With a fixed window, twelve in the last second
   // of one minute and twelve in the first second of the next are both "legal" — 24 requests in
@@ -256,6 +284,27 @@ export function paceDecision(input: {
   return { ok: true, waitMs: 0, reason: 'ok', jitter }
 }
 
+/**
+ * How long a persisted 429 deadline still requires, or 0 when it is absent/expired/untrustworthy.
+ *
+ * A `Retry-After` can legitimately be minutes long, so the interval's `honestCeiling` guard cannot
+ * be used here. Instead the recorded duration (`rateLimitUntil - rateLimitSetAt`) bounds the wait:
+ * if the clock rolled backwards, `until - now` would be far larger than the duration we actually
+ * published, and such a value is discarded rather than slept through. The slack absorbs small
+ * clock nudges without re-opening a paused gate a second early.
+ */
+function trustedRateLimitWait(state: CloudPaceState, now: number): number {
+  const until = state.rateLimitUntil
+  if (!(until > now)) return 0
+  const setAt = state.rateLimitSetAt
+  if (!(setAt > 0)) return 0
+  const duration = until - setAt
+  if (!(duration > 0) || duration > MAX_RATE_LIMIT_MS) return 0
+  const wait = until - now
+  if (wait > duration + RATE_LIMIT_SKEW_MS) return 0
+  return Math.min(wait, MAX_RATE_LIMIT_MS)
+}
+
 /** Apply one admission to the state. */
 export function paceCommit(input: { state: unknown; config: Required<CloudPaceConfig>; now: number; jitter: number }): CloudPaceState {
   const next = normalizePaceState(input.state)
@@ -270,6 +319,13 @@ export function paceCommit(input: { state: unknown; config: Required<CloudPaceCo
   next.minuteCount = (bucketExpired ? 0 : next.minuteCount) + 1
   next.lastSentAt = input.now
   next.nextAllowedAt = input.now + input.config.paceMinIntervalMs + input.jitter
+  // The gate only commits an admission after `paceDecision` cleared the 429 pause, so any
+  // deadline still in the file here has expired. Drop it so a later clock rollback cannot revive
+  // an old, long-dead pause from a `rateLimitUntil` that is no longer meaningful.
+  if (next.rateLimitUntil > 0 && next.rateLimitUntil <= input.now) {
+    next.rateLimitUntil = 0
+    next.rateLimitSetAt = 0
+  }
   // Pruned on write as well as on read: the file is the only place this survives a restart, and
   // an array that only ever grows would turn every decision into a scan of the whole day.
   const windowStart = input.now - MINUTE_MS
@@ -418,6 +474,8 @@ export class CloudPacer {
    */
   #localAt = 0
   #localNextAllowedAt = 0
+  #localRateLimitUntil = 0
+  #localRateLimitSetAt = 0
   #localMinuteStart = 0
   #localMinuteCount = 0
   /** The same trailing window, kept privately while the shared file is unreachable. */
@@ -520,6 +578,8 @@ export class CloudPacer {
       this.#degraded = false
       this.#localAt = 0
       this.#localNextAllowedAt = 0
+      this.#localRateLimitUntil = 0
+      this.#localRateLimitSetAt = 0
       this.#localMinuteStart = 0
       this.#localMinuteCount = 0
       this.#localRecent = []
@@ -544,6 +604,8 @@ export class CloudPacer {
       version: 1,
       lastSentAt: Math.max(current.lastSentAt, this.#localAt),
       nextAllowedAt: Math.max(current.nextAllowedAt, this.#localNextAllowedAt),
+      rateLimitUntil: Math.max(current.rateLimitUntil, this.#localRateLimitUntil),
+      rateLimitSetAt: this.#localRateLimitUntil > current.rateLimitUntil ? this.#localRateLimitSetAt : current.rateLimitSetAt,
       minuteStart: current.minuteStart,
       minuteCount: current.minuteCount,
       recent: mergeRecent(current.recent, this.#localRecent),
@@ -605,6 +667,56 @@ export class CloudPacer {
   }
 
   /**
+   * A 429 arrived: hold the machine-wide gate until the server's deadline.
+   *
+   * Without this, a rate limit only slowed DSH's own retry of one turn; every other concurrent
+   * turn kept receiving slots at the normal cadence and the machine kept hammering the endpoint
+   * that had just asked it to stop. Pushing `nextAllowedAt` makes the next `acquire()` on ANY turn
+   * wait, and because DSH retries the whole `stream()` call that wait also covers the retry that
+   * follows a 429 — including one aimed at a rotated account (the limit is machine-wide).
+   *
+   * Never throws: a 429 is already being reported to the user, and a bookkeeping failure here
+   * must not replace that error. The degraded mirror is armed with the same deadline so a later
+   * `#mergeLocal` cannot collapse it when the shared file becomes reachable again.
+   */
+  async noteRateLimit(retryAfterMs: number, now?: number): Promise<boolean> {
+    if (!Number.isFinite(retryAfterMs) || retryAfterMs <= 0) return false
+    const at = now ?? this.clock()
+    const duration = Math.min(retryAfterMs, MAX_RATE_LIMIT_MS)
+    const deadline = at + duration
+    // `nextAllowedAt` stays as an additional nudge for the degraded mirror and older readers, but
+    // the authoritative pause is `rateLimitUntil` + its set-at anchor, which `paceDecision`
+    // trusts past the interval's honest ceiling.
+    if (this.#degraded) {
+      this.#localNextAllowedAt = Math.max(this.#localNextAllowedAt, deadline)
+      this.#localRateLimitUntil = Math.max(this.#localRateLimitUntil, deadline)
+      this.#localRateLimitSetAt = Math.max(this.#localRateLimitSetAt, at)
+      return true
+    }
+    try {
+      await this.store.update((current) => ({
+        state: {
+          ...current,
+          nextAllowedAt: Math.max(current.nextAllowedAt, deadline),
+          rateLimitUntil: Math.max(current.rateLimitUntil, deadline),
+          rateLimitSetAt: current.rateLimitUntil >= deadline ? current.rateLimitSetAt : at,
+        },
+        result: null,
+      }))
+      return true
+    } catch (err) {
+      if (err instanceof MarvisError) {
+        this.#degraded = true
+        this.#recoverAt = at + CLOUD_PACE_RECOVER_MS
+        this.#localNextAllowedAt = Math.max(this.#localNextAllowedAt, deadline)
+        this.#localRateLimitUntil = Math.max(this.#localRateLimitUntil, deadline)
+        this.#localRateLimitSetAt = Math.max(this.#localRateLimitSetAt, at)
+      }
+      return false
+    }
+  }
+
+  /**
    * Give back the minute a slot consumed, because the request it was reserving never went out.
    *
    * Never throws, for the same reason `settle` does not: it runs on the failure path of a request
@@ -635,6 +747,10 @@ export class CloudPacer {
   #armLocal(now: number): void {
     this.#localAt = now
     this.#localNextAllowedAt = Math.max(this.#localNextAllowedAt, now + this.config.paceMinIntervalMs)
+    if (this.#localRateLimitUntil > 0 && this.#localRateLimitUntil <= now) {
+      this.#localRateLimitUntil = 0
+      this.#localRateLimitSetAt = 0
+    }
   }
 
   /** The degraded path: identical arithmetic, private state, never touches the disk. */
@@ -648,6 +764,8 @@ export class CloudPacer {
       version: 1,
       lastSentAt: this.#localAt,
       nextAllowedAt: this.#localNextAllowedAt,
+      rateLimitUntil: this.#localRateLimitUntil,
+      rateLimitSetAt: this.#localRateLimitSetAt,
       minuteStart: this.#localMinuteStart,
       minuteCount: this.#localMinuteCount,
       recent: this.#localRecent,
@@ -658,6 +776,8 @@ export class CloudPacer {
     this.#admittedAt = committed.recent[committed.recent.length - 1] ?? now
     this.#localAt = committed.lastSentAt
     this.#localNextAllowedAt = committed.nextAllowedAt
+    this.#localRateLimitUntil = committed.rateLimitUntil
+    this.#localRateLimitSetAt = committed.rateLimitSetAt
     this.#localMinuteStart = committed.minuteStart
     this.#localMinuteCount = committed.minuteCount
     this.#localRecent = committed.recent

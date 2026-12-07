@@ -40,10 +40,11 @@ test('U38 Config.dict() stays callable and keeps the full config type map', () =
   const types = Config.dict()
   // v1.24: 30 → 34. The cloud route got its own pacing numbers (min interval, jitter, per-minute
   // ceiling, on/off); they are separate from the gateway limiter's four, so they add up rather
-  // than replace. v1.24.35 adds contextWarnRatio, the near-window reminder, for 35. The
+  // than replace. v1.24.35 adds contextWarnRatio, the near-window reminder, for 35.
+  // v1.25.0 adds contextRescue, the overflow auto-fold toggle, for 36. The
   // assertion stays exact on purpose: a field that silently vanishes from the map is a setting
   // the user can no longer override.
-  assert.equal(Object.keys(types).length, 35, 'the map is the full config surface, not just the volatile subset')
+  assert.equal(Object.keys(types).length, 36, 'the map is the full config surface, not just the volatile subset')
   assert.equal(types.cloudPaceEnabled, 'boolean')
   assert.equal(types.cloudMinIntervalMs, 'number')
   assert.equal(types.cloudJitterMs, 'number')
@@ -125,4 +126,16 @@ test('U41 contextWarnRatio defaults on at 0.85 and 0 disables it', () => {
   assert.equal(Config({ contextWarnRatio: true }).contextWarnRatio, 0.85)
   assert.equal(Config({ contextWarnRatio: '0' }).contextWarnRatio, 0)
   assert.equal(Config({ contextWarnRatio: '0.9' }).contextWarnRatio, 0.9)
+})
+
+test('U41b contextRescue defaults ON and only an explicit false disables it', () => {
+  assert.equal(Config({}).contextRescue, true)
+  assert.equal(Config({ contextRescue: false }).contextRescue, false)
+  // Coercion traps: a malformed value must not silently disable the rescue.
+  assert.equal(Config({ contextRescue: null }).contextRescue, true)
+  assert.equal(Config({ contextRescue: '' }).contextRescue, true)
+  assert.equal(Config({ contextRescue: 0 }).contextRescue, true)
+  assert.equal(Config({ contextRescue: 'false' }).contextRescue, true, 'only a real boolean is a save')
+  const types = Config.dict()
+  assert.equal(types.contextRescue, 'boolean')
 })

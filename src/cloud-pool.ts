@@ -23,7 +23,7 @@ import { join } from 'node:path'
 import { CODES, MarvisError } from './errors.js'
 import { readState, stateDir, withStateLockSync, writeState } from './state-store.js'
 import { readCloudAccounts } from './cloud-accounts.js'
-import { switchableOn } from './pool.js'
+import { readPolicy, switchableOn } from './pool.js'
 
 /**
  * The shape `switchableOn` accepts, derived from its own signature so this file never has to
@@ -255,6 +255,47 @@ function canStillAnswer(account: CloudAccountRecord, nowMs: number): boolean {
   if (!Number.isFinite(expiresAt) || expiresAt <= 0) return true
   if (expiresAt * 1000 > nowMs) return true
   return Boolean(account.refreshToken)
+}
+
+/**
+ * v1.24.40: the account a NEW turn should start on.
+ *
+ * Rotation only overrides the current call (`CallContext.override`) and deliberately leaves the
+ * vault's `active` alone (R20). That rule is right — a 429 must not silently rewrite the user's
+ * chosen account — but it had a cost nobody measured: every subsequent turn still started on the
+ * very account that had just been benched, burned one QUOTA/AUTH request, and only then rotated.
+ * With a 30-minute QUOTA bench that is a guaranteed failed first request on EVERY turn until the
+ * bench expires, which is what users reported as "用一会就不能用".
+ *
+ * This function closes that gap without breaking R20: the vault selection is still untouched,
+ * but when the active account is resting we START the turn on a healthy alternate. The preference
+ * chain deliberately ends at the active account (and at the cookie-jar path via `null`), so a
+ * benched active with no healthy alternate still produces a real provider error on the wire —
+ * never a local "no account" failure that would be harder to diagnose.
+ *
+ * `autoSwitch === false` is a hard off: the user asked for the active account, so that is what
+ * they get, benched or not.
+ */
+export function pickStartingAccount(options: CloudPoolOptions & { enabled?: boolean } = {}): CloudAccountRecord | null {
+  const state = readCloudAccounts(options)
+  const active = state.active
+    ? state.accounts.find((item) => item.openid === state.active) ?? null
+    : null
+  if (!active) return null
+  // Mirror planRotation's two independent gates: a hard config off and the stored policy.
+  // If rotation was disabled, changing the starting account would be a silent switch the user
+  // explicitly forbade.
+  if (options.enabled === false) return active
+  // A read-only or missing policy must not block the turn: degrade to "start on active".
+  let autoSwitch = true
+  try {
+    autoSwitch = readPolicy(options).autoSwitch !== false
+  } catch {
+    /* operational loss only, never a failed turn */
+  }
+  if (!autoSwitch) return active
+  if (!benchOf(active.openid, options)) return active
+  return pickCloudAccount({ ...options, exclude: [active.openid] }) ?? active
 }
 
 /** Whether an account is currently benched; null when it is free. */

@@ -4,7 +4,7 @@
  * Copyright (c) 2026 NORMAN <https://github.com/xxpnline>. MIT licensed, see LICENSE.
  */
 /**
- * `/marvis` HTTP routes for the settings console: 32 exact routes (13 GET, 19 POST) plus one prefix fallback, one
+ * `/marvis` HTTP routes for the settings console: 33 exact routes (13 GET, 20 POST) plus one prefix fallback, one
  * static self-description route and one JSON-404 catch-all for the rest of the namespace.
  *
  * ── Response envelope (locked by T32) ───────────────────────────────────────────────
@@ -38,7 +38,9 @@ import { readSnapshotPoints, recordSnapshot } from './snapshots.js'
 import { resolveToken } from './tokens.js'
 import { emptyUsageState, readUsage, summarizeUsage } from './usage.js'
 import { getWallet, peekWalletCache } from './wallet.js'
-import { ACTION_PATHS, runAction } from './web-routes-actions.js'
+import { ACTION_PATHS, ACTION_IDS, ROUTE_PATHS, WEB_ROUTE_PREFIX, runAction, type RouteSpec } from './web-routes-actions.js'
+
+export { ROUTE_PATHS, WEB_ROUTE_PREFIX } from './web-routes-actions.js'
 import { handleSummary } from './web-routes-summary.js'
 import { cloudAccountsPayload, cloudAuthorizePayload, cloudPoolPayload, runCloudAction, type CloudRouteContext } from './web-routes-cloud.js'
 import { cloudWalletReport } from './cloud-wallet.js'
@@ -47,89 +49,6 @@ import { capabilitiesPayload, diagnosticsPayload, modelsPayload, poolPayload } f
 import { TRANSPORT_CODES, cacheStamp, errorObject, failure, isLoopback, parseDays, safeMessage, sanitizeParam, sendJson, warning } from './web-routes-util.js'
 
 export { resetSummaryInflight } from './web-routes-summary.js'
-
-export const WEB_ROUTE_PREFIX = '/marvis'
-
-interface RouteSpec {
-  id: string
-  path: string
-  kind: 'exact' | 'prefix'
-  methods: readonly string[]
-}
-
-/**
- * THE route table. Order is load-bearing: `createWebRoutes` emits exactly this order and
- * T44 asserts it, so appending is the only safe edit. `ACTION_INDEX` in the test file and
- * any `routes[index]` use in scripts depend on it (never insert in the middle).
- *
- * `methods` is the contract the wrapper enforces (405) and the one the meta route publishes.
- */
-export const ROUTE_PATHS = Object.freeze([
-  Object.freeze({ id: 'summary', path: `${WEB_ROUTE_PREFIX}/summary`, kind: 'exact', methods: Object.freeze(['GET']) }),
-  Object.freeze({ id: 'snapshots', path: `${WEB_ROUTE_PREFIX}/snapshots`, kind: 'exact', methods: Object.freeze(['GET']) }),
-  Object.freeze({ id: 'usage-days', path: `${WEB_ROUTE_PREFIX}/usage-days`, kind: 'exact', methods: Object.freeze(['GET']) }),
-  Object.freeze({ id: 'models', path: `${WEB_ROUTE_PREFIX}/models`, kind: 'exact', methods: Object.freeze(['GET']) }),
-  Object.freeze({ id: 'capabilities', path: `${WEB_ROUTE_PREFIX}/capabilities`, kind: 'exact', methods: Object.freeze(['GET']) }),
-  Object.freeze({ id: 'diagnostics', path: `${WEB_ROUTE_PREFIX}/diagnostics`, kind: 'exact', methods: Object.freeze(['GET']) }),
-  Object.freeze({ id: 'account-use', path: ACTION_PATHS.accountUse, kind: 'exact', methods: Object.freeze(['POST']) }),
-  Object.freeze({ id: 'account-remove', path: ACTION_PATHS.accountRemove, kind: 'exact', methods: Object.freeze(['POST']) }),
-  Object.freeze({ id: 'account-test', path: ACTION_PATHS.accountTest, kind: 'exact', methods: Object.freeze(['POST']) }),
-  Object.freeze({ id: 'account-refresh', path: ACTION_PATHS.accountRefresh, kind: 'exact', methods: Object.freeze(['POST']) }),
-  Object.freeze({ id: 'accounts-test-batch', path: ACTION_PATHS.accountsTestBatch, kind: 'exact', methods: Object.freeze(['POST']) }),
-  Object.freeze({ id: 'accounts-export', path: ACTION_PATHS.accountsExport, kind: 'exact', methods: Object.freeze(['POST']) }),
-  Object.freeze({ id: 'accounts-import', path: ACTION_PATHS.accountsImport, kind: 'exact', methods: Object.freeze(['POST']) }),
-  Object.freeze({ id: 'accounts-redetect', path: ACTION_PATHS.accountsRedetect, kind: 'exact', methods: Object.freeze(['POST']) }),
-  Object.freeze({ id: 'activity', path: `${WEB_ROUTE_PREFIX}/activity`, kind: 'exact', methods: Object.freeze(['GET']) }),
-  Object.freeze({ id: 'pool', path: `${WEB_ROUTE_PREFIX}/pool`, kind: 'exact', methods: Object.freeze(['GET']) }),
-  Object.freeze({ id: 'pool-policy', path: ACTION_PATHS.poolPolicy, kind: 'exact', methods: Object.freeze(['POST']) }),
-  // Appended last on purpose: it keeps every action index above stable.
-  Object.freeze({ id: 'routes', path: `${WEB_ROUTE_PREFIX}/routes`, kind: 'exact', methods: Object.freeze(['GET']) }),
-  // v0.8 cloud account vault. Append-only, same reason as `routes` above.
-  Object.freeze({ id: 'cloud-accounts', path: `${WEB_ROUTE_PREFIX}/cloud-accounts`, kind: 'exact', methods: Object.freeze(['GET']) }),
-  Object.freeze({ id: 'cloud-authorize', path: `${WEB_ROUTE_PREFIX}/cloud-authorize`, kind: 'exact', methods: Object.freeze(['GET']) }),
-  Object.freeze({ id: 'cloud-import', path: `${WEB_ROUTE_PREFIX}/cloud-import`, kind: 'exact', methods: Object.freeze(['POST']) }),
-  Object.freeze({ id: 'cloud-select', path: `${WEB_ROUTE_PREFIX}/cloud-select`, kind: 'exact', methods: Object.freeze(['POST']) }),
-  Object.freeze({ id: 'cloud-remove', path: `${WEB_ROUTE_PREFIX}/cloud-remove`, kind: 'exact', methods: Object.freeze(['POST']) }),
-  Object.freeze({ id: 'cloud-rename', path: `${WEB_ROUTE_PREFIX}/cloud-rename`, kind: 'exact', methods: Object.freeze(['POST']) }),
-  Object.freeze({ id: 'cloud-login', path: `${WEB_ROUTE_PREFIX}/cloud-login`, kind: 'exact', methods: Object.freeze(['POST']) }),
-  // v0.9: probe (and top up) the lease of every vaulted login. POST so it can carry a single
-  // `openid`; without a body it walks the whole vault.
-  Object.freeze({ id: 'cloud-check', path: `${WEB_ROUTE_PREFIX}/cloud-check`, kind: 'exact', methods: Object.freeze(['POST']) }),
-  // v1.1: the console opens a QR round itself — a headless browser paints the vendor's code and
-  // the callback is read back from the address bar, so nobody has to paste a URL.
-  Object.freeze({ id: 'cloud-qr-start', path: `${WEB_ROUTE_PREFIX}/cloud-qr-start`, kind: 'exact', methods: Object.freeze(['POST']) }),
-  Object.freeze({ id: 'cloud-qr-poll', path: `${WEB_ROUTE_PREFIX}/cloud-qr-poll`, kind: 'exact', methods: Object.freeze(['POST']) }),
-  Object.freeze({ id: 'cloud-qr-cancel', path: `${WEB_ROUTE_PREFIX}/cloud-qr-cancel`, kind: 'exact', methods: Object.freeze(['POST']) }),
-  // v1.15: per-account credit readings. A read, not an action: it changes nothing on the
-  // server, and the panel polls it next to `/cloud-accounts`.
-  Object.freeze({ id: 'cloud-wallets', path: `${WEB_ROUTE_PREFIX}/cloud-wallets`, kind: 'exact', methods: Object.freeze(['GET']) }),
-  Object.freeze({ id: 'cloud-pool', path: `${WEB_ROUTE_PREFIX}/cloud-pool`, kind: 'exact', methods: Object.freeze(['GET']) }),
-  // v1.24.36: the settings console writes the near-window reminder through DSH's settings
-  // service. Appended last so every pre-existing route index stays stable.
-  Object.freeze({ id: 'context-warn', path: ACTION_PATHS.contextWarn, kind: 'exact', methods: Object.freeze(['POST']) }),
-])
-
-const ACTION_IDS = new Set([
-  'account-use',
-  'account-remove',
-  'account-test',
-  'account-refresh',
-  'accounts-test-batch',
-  'accounts-export',
-  'accounts-import',
-  'accounts-redetect',
-  'pool-policy',
-  'cloud-import',
-  'cloud-select',
-  'cloud-remove',
-  'cloud-rename',
-  'cloud-login',
-  'cloud-check',
-  'cloud-qr-start',
-  'cloud-qr-poll',
-  'cloud-qr-cancel',
-  'context-warn',
-])
 
 export interface RouteDeps {
   accountStore?: AccountStore
@@ -145,6 +64,10 @@ export interface RouteDeps {
   poolPolicy?: () => unknown
   /** v1.24.36: writes `contextWarnRatio` through DSH's settings service. */
   saveContextWarnRatio?: (value: number) => Promise<void>
+  /** v1.25.0: writes `contextRescue` through DSH's settings service. */
+  saveContextRescue?: (value: boolean) => Promise<void>
+  /** v1.27.3: which host services the automatic fold can reach (see the Auto-fold check). */
+  rescueServices?: () => { meter: boolean; compaction: boolean; agents: boolean } | null
   now?: () => number
   /** Injected in tests so the login exchange never touches the network. */
   fetchImpl?: typeof fetch
@@ -199,6 +122,8 @@ function context({ config, home, env = process.env, locale = 'en', deps = {} }: 
       detectAccount: deps.detectAccount,
       poolPolicy: deps.poolPolicy,
       saveContextWarnRatio: deps.saveContextWarnRatio,
+      saveContextRescue: deps.saveContextRescue,
+      rescueServices: deps.rescueServices,
       fetchImpl: deps.fetchImpl,
     },
   }

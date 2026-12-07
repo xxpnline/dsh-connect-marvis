@@ -29,19 +29,21 @@ import { resolveLocale } from './i18n.js'
 import { maskToken } from './tokens.js'
 import { registerWebRoutes } from './web-routes.js'
 import { CloudAdapter, CLOUD_PROVIDER_ID } from './cloud-adapter.js'
-import { activeAccount, credentialsFromAccount, discardStaging, tailOf } from './cloud-accounts.js'
+import { credentialsFromAccount, discardStaging, tailOf } from './cloud-accounts.js'
 import { readCredentials } from './cloud-credentials.js'
 import { cloudEnabled, cloudOnly, CLOUD_SETTINGS_NAMESPACE } from './cloud-config.js'
 import { settingsNamespaceOf } from './settings-ns.js'
 import { liveConfig, unwrapConfig } from './volatile.js'
 import { appendActivity } from './activity.js'
-import { cloudSwitchableOn } from './cloud-pool.js'
+import { cloudSwitchableOn, pickStartingAccount } from './cloud-pool.js'
 import { startRenewalLoop } from './cloud-renewer.js'
 import { readPolicy } from './pool.js'
 import { planRotation } from './cloud-rotate.js'
 import { CloudPacer } from './cloud-pace.js'
 import { noteRiskInLog, noteRiskRecovered } from './risk-log.js'
 import { attachmentStoreOf, createImageResolver } from './cloud-images.js'
+import { createContextRescue } from './context-rescue.js'
+import type { ContextRescueDeps, RescueAgent, RescueAgents, RescueCompaction, RescueTokenMeter } from './context-rescue.js'
 import { setConfiguredStateDir } from './state-store.js'
 
 export const name = 'dsh-connect-marvis'
@@ -144,6 +146,17 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
     }
     await settings.scope(settingsNs).update({ contextWarnRatio: value })
   }
+  // v1.25.0: same settings-service path for the overflow-rescue toggle. One source of truth:
+  // the adapter reads `contextRescue` through the live config on the next request.
+  const saveContextRescue = async (value: boolean): Promise<void> => {
+    const settings = ctx.get?.('settings') as
+      | { scope(ns: string): { update(patch: Record<string, unknown>): Promise<void> } }
+      | undefined
+    if (!settings || typeof settings.scope !== 'function') {
+      throw new MarvisError(CODES.CONFIG, { detail: 'settings service is not available' })
+    }
+    await settings.scope(settingsNs).update({ contextRescue: value })
+  }
   // v1.24.24: a writer that died between staging and rename leaves a full copy of the vault —
   // tokens included — beside the real file. Only the next process can clean up after it, so the
   // sweep runs here, once, and never throws: an unreadable state directory is reported by the
@@ -176,6 +189,20 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
     return handle
   }
 
+  // v1.27.3: which host services the automatic fold can reach on this composition. Probed
+  // lazily (the services mount in any order) and exported to the diagnostics tab, where a
+  // missing `compaction` used to be invisible.
+  const rescueServices = (): { meter: boolean; compaction: boolean; agents: boolean } => {
+    const read = (name: string): boolean => {
+      try {
+        return ctx.get?.(name) !== undefined
+      } catch {
+        return false
+      }
+    }
+    return { meter: read('tokenMeter'), compaction: read('compaction'), agents: read('agents') }
+  }
+
   try {
     // Second provider: cloud-only path. Constructed first because the shared discovery
     // callback below dispatches to whichever providers actually registered.
@@ -188,11 +215,41 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
       ? new CloudPacer({ home, env: process.env, config: live as unknown as Record<string, unknown> })
       : null
 
+    // v1.25.0: the host services that can fold history are optional — a host without a
+    // compaction implementation simply has no `compaction` service, and the rescue then
+    // reports "nothing folded" instead of failing a request. Resolved per attempt rather
+    // than captured, because plugin load order decides when each service exists.
+    const hostService = <T>(serviceName: string): T | undefined => {
+      try {
+        return ctx.get?.(serviceName) as T | undefined
+      } catch {
+        return undefined
+      }
+    }
+    // v1.27.3: record what the rescue can actually resolve. The v1.25.0 failure was invisible
+    // for two versions precisely because a missing service produced NO output at all: the
+    // rescue returned false, the refusal said "no foldable range", and nothing named the real
+    // cause (compaction lives inside the Agent preset's isolation scope on dsh-web-app
+    // profiles, so a host-plane plugin cannot see it). Surfacing the resolution makes that
+    // distinguishable from "the history really has nothing to fold".
+    const contextRescue = createContextRescue((): ContextRescueDeps => ({
+      meter: hostService<RescueTokenMeter>('tokenMeter'),
+      compaction: hostService<RescueCompaction>('compaction'),
+      agents: hostService<RescueAgents>('agents'),
+      log: (message: string, error?: unknown) => {
+        ctx.logger?.debug?.(message, error instanceof Error ? error.message : String(error ?? ''))
+      },
+    }))
+
     const cloudAdapter = cloud
       ? new CloudAdapter({
           locale,
           config: live as unknown as Record<string, unknown>,
           home,
+          // v1.25.0: fold history on a confirmed overflow, then re-derive and resend inside
+          // the same call (the host's own overflow retry is disabled on bili profiles).
+          resolveContextRescue: () => contextRescue,
+          resolveAgent: (sessionId: string): RescueAgent | undefined => hostService<RescueAgents>('agents')?.get(sessionId),
           // v1.20: DSH image blocks reference the durable attachment store instead of carrying
           // base64. Without this hook the adapter could only see inline payloads, so a real
           // screenshot silently vanished from the request.
@@ -201,7 +258,11 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
           // console, so a signed-out client no longer blanks the provider. With an empty
           // vault this is byte-for-byte the old behaviour (read the live cookie jar).
           credentials: () => {
-            const account = activeAccount({ home })
+            // v1.24.40: when the stored active account is resting (QUOTA/AUTH bench), start the
+            // turn on a healthy alternate instead of burning a guaranteed-failing request first.
+            // pickStartingAccount never rewrites the vault selection (R20): the user's choice is
+            // intact, only THIS turn's starting identity is adjusted.
+            const account = pickStartingAccount({ home, enabled: live.autoSwitch !== false })
             return account ? credentialsFromAccount(account) : readCredentials()
           },
           // v1.16 auto-switch. The bench (how long a refused account sits out) comes from the
@@ -226,7 +287,9 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
           },
           // v1.24: the gate. Waits for a machine-wide slot before the first byte goes out.
           ...(cloudPacer ? { pace: (signal?: AbortSignal) => cloudPacer.acquire(signal),
-            paceSettle: (id: unknown, sent: boolean) => { void cloudPacer.settle(Number(id), sent) }, } : {}),
+            paceSettle: (id: unknown, sent: boolean) => { void cloudPacer.settle(Number(id), sent) },
+            // v1.24.39: a 429 holds the machine-wide gate, not just DSH's retry of one turn.
+            paceRateLimit: (retryAfterMs: number) => { void cloudPacer.noteRateLimit(retryAfterMs) }, } : {}),
           // v1.24: the durable half of the risk history. `cloud-guard` stays in memory on
           // purpose; this records *when* it happened so the console can show the window after
           // it is over. Fire-and-forget: history must never delay a turn.
@@ -376,7 +439,7 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
         // object made that stamp a no-op (the two keys are not in the frozen field table), so a
         // documented `cloudOnly: false` registered both adapters while the console still reported
         // "cloud". Handing over the merged input keeps the web view and `apply()` on one source.
-        webCtx.effect(() => registerWebRoutes(webCtx as RegisterWebCtx, { config: webConfig, home, locale, deps: { saveContextWarnRatio } }))
+        webCtx.effect(() => registerWebRoutes(webCtx as RegisterWebCtx, { config: webConfig, home, locale, deps: { saveContextWarnRatio, saveContextRescue, rescueServices } }))
       })
     } catch (err) {
       ctx.logger?.debug?.('marvis web routes unavailable', err instanceof Error ? err.message : String(err))

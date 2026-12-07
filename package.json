@@ -1,6 +1,6 @@
 {
   "name": "dsh-connect-marvis",
-  "version": "1.24.38",
+  "version": "1.27.7",
   "icon": "icons/dsh-connect-marvis.svg",
   "description": "Marvis (local gateway at 127.0.0.1:10123) as a DeepSeek Harness LLM provider.",
   "type": "module",
@@ -73,7 +73,8 @@
     "verify:env": "node scripts/verify-env-independence.mjs",
     "check:release": "node scripts/release-check.mjs",
     "verify:fresh": "node scripts/verify-product-freshness.mjs",
-    "verify:struct": "node scripts/verify-structure.mjs"
+    "verify:struct": "node scripts/verify-structure.mjs",
+    "replay:real": "node scripts/replay-real-sessions.mjs"
   },
   "dependencies": {},
   "devDependencies": {

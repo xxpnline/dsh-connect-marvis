@@ -213,3 +213,79 @@ test('P112: snapshot reports the wait without consuming a slot', async () => {
   assert.equal(snapshot.waitMs, CONFIG.paceMinIntervalMs)
   assert.equal(state.minuteCount, 1, 'snapshot must not count as a send')
 })
+
+test('P114: paceDecision honours a long Retry-After past the interval honest ceiling', () => {
+  const now = 1_790_000_000_000
+  // A 60s server deadline written by noteRateLimit. The old code stored it in `nextAllowedAt`,
+  // where the clock-rollback guard discarded anything beyond min+jitter (2.6s) and let the next
+  // request straight through — exactly the bug this test pins down.
+  const state = { ...emptyPaceState(), rateLimitUntil: now + 60_000, rateLimitSetAt: now }
+  const decision = paceDecision({ state, config: CONFIG, now, random: () => 0 })
+  assert.equal(decision.ok, false)
+  assert.equal(decision.reason, 'rate-limit')
+  assert.equal(decision.waitMs, 60_000)
+  // At the deadline the pause is over and normal spacing resumes.
+  const after = paceDecision({ state, config: CONFIG, now: now + 60_000, random: () => 0 })
+  assert.equal(after.ok, true)
+  assert.equal(after.reason, 'ok')
+})
+
+test('P115: a rolled-back 429 deadline is not slept through', () => {
+  const now = 1_790_000_000_000
+  // The pause was written 3 hours "in the future" (clock rolled back since): setAt = now + 3h,
+  // until = setAt + 60s. `until - now` is now ~3h, far beyond the 60s duration actually published,
+  // so the guard must distrust it rather than stall the machine for hours.
+  const setAt = now + 3 * 60 * 60_000
+  const state = { ...emptyPaceState(), rateLimitUntil: setAt + 60_000, rateLimitSetAt: setAt }
+  const decision = paceDecision({ state, config: CONFIG, now, random: () => 0 })
+  assert.equal(decision.ok, true)
+  assert.equal(decision.reason, 'ok')
+})
+
+test('P116: paceCommit keeps a live 429 deadline and clears an expired one', () => {
+  const now = 1_790_000_000_000
+  const live = paceCommit({
+    state: { ...emptyPaceState(), rateLimitUntil: now + 60_000, rateLimitSetAt: now },
+    config: NO_JITTER,
+    now,
+    jitter: 0,
+  })
+  assert.equal(live.rateLimitUntil, now + 60_000)
+  assert.equal(live.nextAllowedAt, now + NO_JITTER.paceMinIntervalMs)
+
+  const expired = paceCommit({
+    state: { ...emptyPaceState(), rateLimitUntil: now - 1, rateLimitSetAt: now - 60_000 },
+    config: NO_JITTER,
+    now,
+    jitter: 0,
+  })
+  assert.equal(expired.rateLimitUntil, 0)
+  assert.equal(expired.rateLimitSetAt, 0)
+})
+
+test('P113: a 429 holds the shared gate for the server deadline', async () => {
+  const time = fakeClock()
+  const pacer = new CloudPacer({ config: NO_JITTER, clock: time.clock, sleep: time.sleep, random: () => 0 })
+  let state = emptyPaceState()
+  pacer.store.read = async () => state
+  pacer.store.update = async (mutate) => {
+    const produced = mutate(state)
+    state = produced.state
+    return produced
+  }
+  assert.equal(await pacer.noteRateLimit(30_000), true)
+  assert.equal(state.nextAllowedAt, time.base + 30_000)
+  // A concurrent turn must wait out the deadline even though no slot was consumed.
+  const before = state.minuteCount
+  const acquired = pacer.acquire()
+  assert.equal(state.minuteCount, before, 'the next acquire must not send before the deadline')
+  time.advance(30_000)
+  await pacer.settle(await acquired)
+  assert.equal(state.minuteCount, before + 1)
+  // A shorter deadline must not collapse an already longer one. `settle` above re-armed the
+  // interval from the advanced clock, so the existing deadline is base + 30_000 + interval.
+  const longerDeadline = state.nextAllowedAt
+  await pacer.noteRateLimit(1_000)
+  assert.equal(state.nextAllowedAt, longerDeadline)
+  assert.equal(await pacer.noteRateLimit(0), false)
+})

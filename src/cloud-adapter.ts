@@ -14,8 +14,27 @@
  * `block-start` is closed by exactly one `block-end`, `usage` precedes `finish`, `finish`
  * is last and its `reason` is an object.
  */
-import { CODES, MarvisError, contextOverflowDetail, contextWarningDetail, toFailure } from './errors.js'
-import { CloudClient, CLOUD_MAX_OUTPUT_TOKENS, estimateCloudTokens, readSse, toCloudUsage } from './cloud-client.js'
+
+import { CODES, MarvisError, cloudMessageFor, contextFoldSkippedNote, contextOverflowDetail, contextFoldedNote, contextRescueFailedNote, contextWarningDetail, toFailure } from './errors.js'
+import type { ContextRescue, RescueAgent } from './context-rescue.js'
+import { RESCUE_MAX_ROUNDS } from './context-rescue.js'
+import {
+  FOLD_CHUNK_FRACTION,
+  FOLD_MAX_ROUNDS,
+  FOLD_TARGET_FRACTION,
+  FOLD_TAIL_FRACTION,
+  applyFold,
+  planFold,
+  summarizeInstruction,
+  summaryMessage,
+  takeFoldChunk,
+  oversizedIndexes,
+  isSafeCut,
+  isToolBalanced,
+} from './local-fold.js'
+import { createReminderStore } from './reminder-store.js'
+import { imageTargetFor, DEFAULT_MAX_REQUEST_BYTES, DEFAULT_MAX_REQUEST_PIXELS } from './cloud-images.js'
+import { CloudClient, CLOUD_MAX_OUTPUT_TOKENS, estimateCloudTokens, readSse, toCloudUsage, TOKENS_PER_IMAGE } from './cloud-client.js'
 import { clearRiskGuard, noteRiskBlock, riskRemainingMs } from './cloud-guard.js'
 import { PaceAborted } from './cloud-pace.js'
 import type { CloudMessage, CloudTool, CloudToolCall, RawUsage, Ticket } from './cloud-client.js'
@@ -39,6 +58,33 @@ const CLOUD_IDLE_TIMEOUT_MS = 60_000
 function positiveOr(value: unknown, fallback: number): number {
   const n = Number(value)
   return Number.isFinite(n) && n > 0 ? n : fallback
+}
+
+/**
+ * Stable conversation fingerprint for the near-window reminder (v1.24.42, playbook §6.2).
+ *
+ * Uses the first `user`/`system` message's text, capped at 200 chars — the same shape the other
+ * long-context providers use when the host cannot be relied on to pass a `sessionId`. Returns
+ * `null` when there is no text to key on; in that case the reminder is skipped rather than fired
+ * on every turn. Callers should prefer `options.sessionId` when present.
+ */
+function conversationFingerprint(messages: readonly CloudMessage[]): string | null {
+  for (const message of messages) {
+    if (message.role !== 'user' && message.role !== 'system') continue
+    const content = message.content
+    let text = ''
+    if (typeof content === 'string') text = content
+    else if (Array.isArray(content)) {
+      for (const part of content) {
+        if (part && (part as { type?: string }).type === 'text' && typeof (part as { text?: unknown }).text === 'string') {
+          text += (part as { text: string }).text
+        }
+      }
+    }
+    if (text.length === 0) continue
+    return `${message.role}:${text.slice(0, 200)}`
+  }
+  return null
 }
 
 // ---- chunk shapes (self-contained so DTS can name them) ---------------------
@@ -135,6 +181,7 @@ interface ContentBlockLike {
 interface MessageLike {
   role?: string
   content?: unknown
+  [field: string]: unknown
   /**
    * A real DSH tool turn is `{ role: 'tool', toolCallId, content: [text...] }` — the call id
    * lives on the message, not inside a `tool-result` block (v1.20 audit, 750/750 turns).
@@ -149,6 +196,32 @@ interface ToolSchemaLike {
   parameters?: unknown
 }
 
+/** What one fold attempt concluded (v1.26.0). */
+type FoldOutcome =
+  | { kind: 'folded'; messages: MessageLike[]; folded: number; report: { rounds: number; messages: number; before: number; after: number } }
+  | { kind: 'skipped'; reason: 'disabled' | 'no-session' | 'no-history' | 'nested' | 'summary-failed' }
+
+/**
+ * How many leading messages of a foldable prefix must be kept verbatim.
+ *
+ * A message (or tool-call/result pair) that alone exceeds the chunk budget can never be
+ * summarized. Re-planning it produces the same split every round, so the caller must step past
+ * it and fold what follows. This returns the smallest prefix whose removal leaves something
+ * foldable, or 0 when even that does not help.
+ */
+export function firstSkippablePrefix(
+  old: readonly MessageLike[],
+  chunkBudget: number,
+  estimate: (slice: readonly MessageLike[]) => number,
+): number {
+  for (let keep = 1; keep < old.length; keep += 1) {
+    if (!isSafeCut(old, keep)) continue
+    const rest = old.slice(keep)
+    if (rest.length === 0) return 0
+    if (estimate(rest) > chunkBudget) return keep
+  }
+  return 0
+}
 interface GenerateOptionsLike {
   provider?: string
   model?: string
@@ -265,6 +338,26 @@ export interface CloudAdapterOptions {
    * it never left (mint failed, the turn was cancelled) and the reservation should just lapse.
    */
   paceSettle?: (id: unknown, sent: boolean) => void
+  /**
+   * Report a server-supplied rate limit to the gate (v1.24.39).
+   *
+   * Called with the 429's `retryAfterMs` so every concurrent turn waits, not only the one DSH
+   * will retry. Fire-and-forget: reporting is best-effort bookkeeping and must never change the
+   * error the user actually sees.
+   */
+  paceRateLimit?: (retryAfterMs: number) => void
+  /**
+   * Resolve the host-side context-overflow rescue (v1.25.0). Omitted — or resolving to
+   * `undefined` — leaves the adapter exactly as it was: an overflow is reported and the
+   * host's own recovery (when registered) decides. Read per attempt: plugin load order
+   * decides when the host services exist.
+   */
+  resolveContextRescue?: () => ContextRescue | undefined
+  /**
+   * Resolve the live agent for a session, so a successful fold can re-derive the request
+   * messages from the smaller surface. Absent in a bare unit test.
+   */
+  resolveAgent?: (sessionId: string) => RescueAgent | undefined
 }
 
 const LOCALE_NAME = { 'zh-CN': 'Marvis 云端（免客户端）', en: 'Marvis Cloud (client-free)' }
@@ -322,8 +415,33 @@ export class CloudAdapter {
    * exceeded would be useless — the model cannot run — so this fires while the request still fits.
    */
   readonly #contextWarnRatio: number
-  /** One reminder per conversation, not per request. */
+  /** Host-side overflow rescue (v1.25.0); undefined keeps the pre-rescue behaviour. */
+  readonly #resolveContextRescue: (() => ContextRescue | undefined) | undefined
+  /** Live agent lookup for post-fold message re-derivation. */
+  readonly #resolveAgent: ((sessionId: string) => RescueAgent | undefined) | undefined
+  /** Whether the rescue may run at all; read live so a settings write applies next request. */
+  readonly #rescueEnabled: () => boolean
+  /**
+   * One reminder per conversation, not per request.
+   *
+   * v1.24.42: keyed by `options.sessionId` when the host supplies one, otherwise by a stable
+   * fingerprint of the conversation's first user/system turn (playbook §6.2). The cloud adapter
+   * does not control whether DSH forwards `sessionId`; when it does not, a hard-only `sessionId`
+   * gate made the near-window reminder silently never fire — a growing conversation hit the
+   * context wall with no warning at all. A fingerprint degrades gracefully (a regenerated first
+   * message may remind twice) which is strictly better than never reminding.
+   */
   readonly #warnedSessions = new Set<string>()
+  /**
+   * Durable "already reminded" ledger (v1.26.6). The in-memory Set above is correct within one
+   * process and forgets everything on restart, so a long conversation was nudged again after
+   * every DSH restart. This one survives, and stores only a hash of the conversation key.
+   */
+  readonly #reminderStore = createReminderStore(() => ({
+    home: this.#home,
+    env: process.env,
+    config: this.#config as { stateDir?: string } | undefined,
+  }))
   /**
    * v1.20: the cloud route ran without any timeout — a stalled socket held a turn open until
    * the user killed it. The same two numbers the gateway path honours (config.ts) now apply
@@ -343,6 +461,8 @@ export class CloudAdapter {
    */
   readonly #pace: ((signal?: AbortSignal) => Promise<unknown>) | undefined
   readonly #paceSettle: ((id: unknown, sent: boolean) => void) | undefined
+  /** Told the machine-wide gate about a 429 so concurrent turns back off too. */
+  readonly #paceRateLimit: ((retryAfterMs: number) => void) | undefined
   /** Observes a risk block so the console can show the last window, not just "right now". */
   readonly #onRiskBlock: ((at: number) => void) | undefined
   /** Observes recovery, which closes the recorded window. */
@@ -397,10 +517,16 @@ export class CloudAdapter {
     // request bodies that were not written for it. Production always passes normalised config.
     const warnRatio = Number(options.config?.contextWarnRatio ?? 0)
     this.#contextWarnRatio = Number.isFinite(warnRatio) ? Math.max(0, Math.min(0.99, warnRatio)) : 0
+    this.#resolveContextRescue = options.resolveContextRescue
+    this.#resolveAgent = options.resolveAgent
+    // Explicit `false` (config or a test double) is the only thing that turns it off; an
+    // absent config keeps the production default ON. Read per call, never snapshotted.
+    this.#rescueEnabled = () => options.config?.contextRescue !== false
     this.#requestTimeoutMs = positiveOr(options.config?.requestTimeoutMs, CLOUD_REQUEST_TIMEOUT_MS)
     this.#idleTimeoutMs = positiveOr(options.config?.idleTimeoutMs, CLOUD_IDLE_TIMEOUT_MS)
     this.#pace = options.pace
     this.#paceSettle = options.paceSettle
+    this.#paceRateLimit = options.paceRateLimit
     this.#onRiskBlock = options.onRiskBlock
     this.#onRiskClear = options.onRiskClear
   }
@@ -447,15 +573,39 @@ export class CloudAdapter {
    * a duck-typed adapter has it. Returning `undefined` is the documented "no separate image
    * pricing" answer and is what the base class returns.
    */
-  imageRequestPricing() {
-    return undefined
+  imageRequestPricing(_provider?: string, model?: string) {
+    // v1.25.0: charge the host's token meter the SAME flat visual price the pre-flight
+    // estimator uses (TOKENS_PER_IMAGE), so meter, compaction pressure and the wire guard
+    // agree about one picture. A text-only route forwards no pixels, so it keeps the
+    // documented "no separate pricing" answer and the host's neutral heuristic.
+    let vision = true
+    if (typeof model === 'string' && model.length > 0) {
+      try {
+        vision = resolveCloudModel(model).vision
+      } catch {
+        vision = false
+      }
+    }
+    if (!vision) return undefined
+    return {
+      priceImages(images: ReadonlyArray<{ offloaded?: boolean }>) {
+        // One price per occurrence, in order — the meter fails loud on a count mismatch.
+        // An offloaded image ships only its text summary, which the meter already prices.
+        return images.map((image) => ({ visualTokens: image?.offloaded === true ? 0 : TOKENS_PER_IMAGE, text: '' }))
+      },
+    }
   }
 
   /**
-   * Image request sizing hook. The host passes the original dimensions and expects the target
-   * the adapter wants; not shrinking anything keeps the bytes the caller already has.
+   * Image request sizing hook. Must answer the SAME projection the request serializer uses
+   * (cloud-images `imageTargetFor`: aspect-preserving fit into 4_194_304 pixels, 1 MiB cap) —
+   * the host derives screenshot coordinate mapping and its projection cache key from this
+   * target, so answering "original size" while sending a shrunk image mis-maps every click
+   * and re-encodes every turn (v1.25.0). Unknown dimensions keep the verbatim-read fallback.
    */
   imageRequestTarget(_provider: string, _model: string, image: { width?: number; height?: number; bytes?: number }) {
+    const target = imageTargetFor(image, DEFAULT_MAX_REQUEST_BYTES, DEFAULT_MAX_REQUEST_PIXELS)
+    if (target) return target
     return { width: image?.width ?? 0, height: image?.height ?? 0, maxBytes: image?.bytes ?? 0 }
   }
 
@@ -507,6 +657,7 @@ export class CloudAdapter {
   toCloudContent(
     blocks: unknown,
     images?: ReadonlyMap<string, { data: string; mediaType: string }>,
+    forwardToolImages = false,
   ): {
     content: string | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }>
     hasImage: boolean
@@ -518,7 +669,7 @@ export class CloudAdapter {
     // silently (audit-images F1).
     if (Array.isArray(blocks) && (blocks as ContentBlockLike[]).some((b) => b?.offloaded === true)) {
       const kept = (blocks as ContentBlockLike[]).filter((b) => b?.offloaded !== true)
-      const inner = this.toCloudContent(kept, images)
+      const inner = this.toCloudContent(kept, images, forwardToolImages)
       return { content: inner.content, hasImage: inner.hasImage, droppedImage: inner.droppedImage }
     }
     if (!Array.isArray(blocks)) return { content: '', hasImage: false, droppedImage: false }
@@ -542,8 +693,11 @@ export class CloudAdapter {
           }
           break
         case 'tool-result': {
-          const inner = this.toCloudContent(raw.content)
-          parts.push({ type: 'text', text: inner.content as string })
+          const inner = this.toCloudContent(raw.content, images, forwardToolImages)
+          if (typeof inner.content === 'string') parts.push({ type: 'text', text: inner.content })
+          else parts.push(...inner.content)
+          if (inner.hasImage) hasImage = true
+          if (inner.droppedImage) droppedImage = true
           break
         }
         case 'image': {
@@ -558,6 +712,10 @@ export class CloudAdapter {
             hasImage = true
             const url = data.startsWith('data:') ? data : `data:${mime};base64,${data}`
             parts.push({ type: 'image_url', image_url: { url } })
+          } else if (forwardToolImages) {
+            // v1.25.0: inside a tool reply on a vision route an unreadable picture keeps the
+            // old visible placeholder — degrading one screenshot must not kill the turn.
+            parts.push({ type: 'text', text: '[image produced by a tool — not forwarded]' })
           } else {
             // Never silent: an image the caller cannot forward must be visible to the caller,
             // otherwise the model answers a question about a picture it never received.
@@ -601,6 +759,16 @@ export class CloudAdapter {
     options: GenerateOptionsLike,
     images?: ReadonlyMap<string, { data: string; mediaType: string }>,
   ): { messages: CloudMessage[]; hasImage: boolean; droppedImage: boolean } {
+    // v1.25.0: a screenshot produced by a tool is a real picture the model should see. On a
+    // vision route the tool reply carries OpenAI multimodal parts (the same shape pi-ai's
+    // userContent() builds for tool results); a text-only route keeps the F2 placeholder —
+    // JSON.stringify of a data URL used to ship the base64 twice and break the window.
+    let forwardToolImages = false
+    try {
+      forwardToolImages = resolveCloudModel(options.model ?? CLOUD_DEFAULT_MODEL_ID).vision
+    } catch {
+      forwardToolImages = false
+    }
     const out: CloudMessage[] = []
     let hasImage = false
     let droppedImage = false
@@ -616,11 +784,11 @@ export class CloudAdapter {
       const others = blocks.filter((b) => b?.type !== 'tool-result')
       if (toolResults.length > 0) {
         for (const block of toolResults) {
-          const inner = this.toCloudContent(block.content, images)
+          const inner = this.toCloudContent(block.content, images, forwardToolImages)
           out.push({
             role: 'tool',
             tool_call_id: typeof block.toolCallId === 'string' ? block.toolCallId : '',
-            content: this.#toolText(inner.content),
+            content: forwardToolImages && Array.isArray(inner.content) ? inner.content : this.#toolText(inner.content),
           })
         }
         if (others.length === 0) continue
@@ -629,12 +797,11 @@ export class CloudAdapter {
       // The legacy shape above (a user message whose block is `tool-result`) still works, but
       // it is not what DSH produces — every audited turn took this branch instead.
       if (message?.role === 'tool') {
-        const { content: toolText } = this.toCloudContent(blocks, images)
-        const text = this.#toolText(toolText)
+        const { content: toolContent } = this.toCloudContent(blocks, images, forwardToolImages)
         out.push({
           role: 'tool',
           tool_call_id: typeof message.toolCallId === 'string' ? message.toolCallId : '',
-          content: text,
+          content: forwardToolImages && Array.isArray(toolContent) ? toolContent : this.#toolText(toolContent),
           ...(message.isError === true ? { is_error: true } : {}),
         })
         continue
@@ -713,28 +880,349 @@ export class CloudAdapter {
    * live in the attachment store. Returning an empty map when no hook was supplied keeps unit
    * tests working and makes the "dropped image" path explicit rather than invisible.
    */
-  async #resolveImages(options: GenerateOptionsLike, signal?: AbortSignal): Promise<Map<string, { data: string; mediaType: string }>> {
+  async #resolveImages(
+    options: GenerateOptionsLike,
+    signal?: AbortSignal,
+    cache?: Map<string, { data: string; mediaType: string } | null>,
+  ): Promise<Map<string, { data: string; mediaType: string }>> {
     const resolved = new Map<string, { data: string; mediaType: string }>()
     if (!this.#resolveImage) return resolved
     const messages = Array.isArray(options.messages) ? options.messages : []
     const seen = new Set<string>()
-    for (const message of messages) {
-      const blocks = Array.isArray(message?.content) ? (message.content as ContentBlockLike[]) : []
+    // v1.25.0: walk nested tool-result content too. The old scan only looked at TOP-LEVEL
+    // image blocks, so a screenshot inside a tool reply was never read from the store even
+    // on a vision route — the single biggest "the model never saw my picture" hole.
+    const resolveImage = this.#resolveImage
+    const visit = async (blocks: readonly ContentBlockLike[]): Promise<void> => {
       for (const block of blocks) {
+        if (block?.type === 'tool-result' && Array.isArray(block.content)) {
+          await visit(block.content as ContentBlockLike[])
+          continue
+        }
         if (block?.type !== 'image') continue
         const id = block.attachment?.attachmentId
         if (typeof id !== 'string' || !id || seen.has(id)) continue
         seen.add(id)
+        // A per-call cache keeps the fold from re-reading (and possibly re-encoding) the same
+        // attachment on every planning round. A null entry records "already tried, unreadable",
+        // so a broken attachment is not retried dozens of times either.
+        if (cache?.has(id) === true) {
+          const cached = cache.get(id)
+          if (cached) resolved.set(id, cached)
+          continue
+        }
         try {
-          const bytes = await this.#resolveImage({ ...block.attachment, attachmentId: id }, signal)
-          if (bytes && typeof bytes.data === 'string' && bytes.data) resolved.set(id, bytes)
+          const bytes = await resolveImage({ ...block.attachment, attachmentId: id }, signal)
+          if (bytes && typeof bytes.data === 'string' && bytes.data) {
+            resolved.set(id, bytes)
+            cache?.set(id, bytes)
+          } else {
+            cache?.set(id, null)
+          }
         } catch {
+          cache?.set(id, null)
           // A single unreadable attachment must not fail the turn: `droppedImage` turns it into
           // a visible degradation instead of a thrown error.
         }
       }
     }
+    for (const message of messages) {
+      const blocks = Array.isArray(message?.content) ? (message.content as ContentBlockLike[]) : []
+      await visit(blocks)
+    }
     return resolved
+  }
+
+  /**
+   * Fold history for one CONFIRMED overflow, host rescue first, adapter-local fold second.
+   *
+   * v1.25.0 tried the host `compaction` service. That is correct where the service is on the
+   * host plane, and inert where it is not: `dsh-web-app` disables the host-plane compaction
+   * rows and re-mounts them inside each Agent preset's `isolate: { compaction: true }` scope,
+   * and Cordis resolves a service through the READING context's isolation label — so a plugin
+   * on the host plane gets `undefined` from `ctx.get('compaction')`, while `tokenMeter` and
+   * `agents` (which stay host-plane) still resolve. Measured 2026-12-07: eight real sessions
+   * hit CONTEXT_WINDOW_EXCEEDED with zero `compaction/start` events.
+   *
+   * So when the host rescue cannot run, v1.26.0 summarizes the oldest history ITSELF: one
+   * bounded summarization request per chunk, through this same adapter, with
+   * `purpose: 'fold-summary'` so the summarization request can never start a nested fold.
+   * The result is the same substitution the host compaction transaction performs — one
+   * summary message standing in for the oldest span — except it lives in this request only
+   * and the durable history is left untouched.
+   *
+   * @returns the folded message list, or null when nothing could be folded.
+   */
+  async #foldHistory(
+    options: GenerateOptionsLike,
+    model: CloudModel,
+    window: number,
+    pressureTokens: number,
+    signal?: AbortSignal,
+  ): Promise<FoldOutcome> {
+    if (!this.#rescueEnabled()) return { kind: 'skipped', reason: 'disabled' }
+    if (options.purpose === 'compaction' || options.purpose === 'fold-summary') return { kind: 'skipped', reason: 'nested' }
+
+    // Stage 1: the host's own transaction, when this profile exposes it.
+    const sessionId = options.sessionId
+    if (typeof sessionId === 'string' && sessionId !== '') {
+      const rescue = this.#resolveContextRescue?.()
+      if (rescue) {
+        try {
+          if (await rescue.rescue(sessionId, window, pressureTokens)) {
+            const rederived = this.#rederiveRequest(options)
+            if (rederived) return { kind: 'folded', messages: rederived.messages, folded: 1, report: { rounds: 1, messages: 0, before: pressureTokens, after: pressureTokens } }
+          }
+        } catch (error: unknown) {
+          // An inert or failing host rescue must not block the local fold — but a CANCELLED
+          // turn must not silently continue folding either.
+          if (error instanceof MarvisError && error.code === CODES.ABORTED) throw error
+        }
+      }
+    }
+
+    // Stage 2: fold here, where the whole history already is.
+    const local = await this.#foldLocally(options, model, window, signal)
+    if (local !== null && 'messages' in local) {
+      return { kind: 'folded', messages: local.messages, folded: local.folded, report: local.report }
+    }
+    // A summary that was attempted and failed is a different answer from "this history has
+    // nothing foldable"; the refusal text has to tell them apart (v1.26.4).
+    if (local !== null && 'failure' in local) return { kind: 'skipped', reason: 'summary-failed' }
+    return { kind: 'skipped', reason: 'no-history' }
+  }
+
+  /**
+   * Summarize the oldest history until the request fits, chunk by chunk.
+   *
+   * Every bound is deliberate and mirrors the measured host design: the tail keeps roughly the
+   * most recent third, each chunk covers at most 35% of the window, the loop stops at 60% of
+   * the window or after {@link FOLD_MAX_ROUNDS} summaries, and a summary that fails is skipped
+   * rather than aborting the whole rescue.
+   */
+  /**
+   * How much of the foldable prefix must be kept verbatim because summarizing it makes no
+   * progress — the first index where folding the REST would actually shrink the request.
+   *
+   * @returns a positive count of messages to keep, or 0 when no such split exists.
+   */
+  #firstSkippablePrefixLength(plan: { old: readonly MessageLike[]; tail: readonly MessageLike[] }, chunkBudget: number, estimate: (slice: readonly MessageLike[]) => number): number {
+    return firstSkippablePrefix(plan.old, chunkBudget, estimate)
+  }
+
+  async #foldLocally(
+    options: GenerateOptionsLike,
+    model: CloudModel,
+    window: number,
+    signal?: AbortSignal,
+  ): Promise<{ messages: MessageLike[]; folded: number; report: { rounds: number; messages: number; before: number; after: number } } | { failure: 'summary-failed' } | null> {
+    let messages = Array.isArray(options.messages) ? [...options.messages] : []
+    if (messages.length < 2) return null
+
+    const target = Math.floor(window * FOLD_TARGET_FRACTION)
+    const tailBudget = Math.floor(window * FOLD_TAIL_FRACTION)
+    // The summarization request must leave room for its own instruction and answer.
+    // v1.27.7: raised from 2048. A chunk is ~35% of the window (~350k tokens on a 1M model), so
+    // a 2k-token summary compresses 171:1 — measured, and far too coarse to keep the decisions,
+    // file names and open errors a session needs to continue. The trade-off was measured before
+    // changing it: going to 8k tokens improves the ratio to 43:1 while needing the SAME number
+    // of fold rounds (20 -> 21 on a 4,000-turn history), because a bigger summary is still tiny
+    // next to the chunk it replaces. The extra cost is output tokens only (~170k for a 7.5M-token
+    // history), paid once per fold, against losing the session.
+    const summaryCeiling = Math.min(8192, Math.max(1024, Math.floor(target * 0.02)))
+    // v1.26.4: the chunk budget is bounded by what ONE SUMMARY REQUEST can actually carry.
+    //
+    // A chunk of 35% of the window is fine when history is made of many small messages, but a
+    // single large tool result can make the chunk alone exceed the window. The summary request
+    // then fails its own pre-flight and the fold silently gives up — measured: a 700k-character
+    // tool result produced a 1.03M-token chunk, the summary was refused, and the user got the
+    // "no foldable range" refusal with zero requests attempted.
+    //
+    // The instruction itself costs tokens, so reserve for it plus the answer's ceiling.
+    const instructionCost = estimateCloudTokens([{ role: 'user', content: [{ type: 'text', text: summarizeInstruction(this.#locale) }] }])
+    const chunkBudget = Math.max(
+      summaryCeiling * 4,
+      Math.floor(Math.min(window * FOLD_CHUNK_FRACTION, window - summaryCeiling - instructionCost - 1024)),
+    )
+    const estimate = (slice: readonly MessageLike[]): number =>
+      estimateCloudTokens(this.#buildMessages({ ...options, messages: [...slice] }).messages)
+
+    const originalEstimate = estimate(messages)
+    let foldedMessages = 0
+    let folded = 0
+    for (let round = 0; round < FOLD_MAX_ROUNDS; round += 1) {
+      // A fold can run for minutes on a huge history, and each round is a real request. Stop as
+      // soon as the caller has cancelled instead of finishing the remaining rounds.
+      if (signal?.aborted === true) throw new MarvisError(CODES.ABORTED)
+      const total = estimate(messages)
+      if (total <= target) break
+      const plan = planFold(messages, tailBudget, target, estimate)
+      if (!plan) break
+      // A message that ALONE busts the chunk budget can never be summarized: no arrangement of
+      // summaries replaces it. Walk past it and fold the rest, so one huge tool result does not
+      // condemn an otherwise foldable session. Measured: a 700k-character tool result made the
+      // chunk 1.03M tokens, the summary request was refused, and the session died with
+      // "no foldable range" while it was one skipped message away from being rescued.
+      const chunk = takeFoldChunk(plan.old, chunkBudget, estimate)
+      if (!chunk) break
+      // STAGNATION GUARD (v1.26.4). An oversized message at the head of the foldable prefix
+      // cannot be summarized, and `takeFoldChunk` legitimately returns a tiny chunk before it.
+      // Summarizing that tiny chunk leaves the huge message in exactly the same place, so the
+      // next round replans the identical split — measured: 64 summary requests, each folding
+      // 2 messages, with the request total never moving off 1.03M.
+      //
+      // The fix is to stop trying to summarize that message and instead KEEP it verbatim,
+      // folding only what comes after it. A message bigger than one summary request is
+      // structural; the fold's job is to shrink everything else around it.
+      // PROGRESS GUARD, not a size guess. Whether a chunk is "too small to matter" depends on
+      // the estimator, the window and the message granularity, so the loop measures what it
+      // actually achieved: if folding this chunk would not move the total meaningfully, the
+      // head of the prefix is unsummarizable and the fold must keep it verbatim instead of
+      // re-planning the identical split forever (measured: 64 identical summary requests).
+      const before = estimate(messages)
+      const projected = applyFold('', [...plan.old.slice(chunk.length), ...plan.tail])
+      const after = estimate(projected)
+      if (before - after < Math.max(1024, Math.floor(before * 0.02))) {
+        const skip = firstSkippablePrefix(plan.old, chunkBudget, estimate)
+        if (skip <= 0) break
+        messages = [...plan.old.slice(0, skip), ...plan.tail]
+        continue
+      }
+      const summary = await this.#summarizeChunk({ ...options, messages: chunk }, model, summaryCeiling, signal)
+      if (!summary) {
+        // Distinguish "the fold could not run" from "the fold ran and the summary failed".
+        // The generic refusal text sent the reader looking for a history problem that was not
+        // there; this reason lets the refusal say what actually happened.
+        // v1.26.8: returned, not stored — the adapter is shared by every conversation.
+        return { failure: 'summary-failed' }
+      }
+      // Anything the chunk budget did not cover STAYS, verbatim, between the summary and the
+      // tail. Dropping it would delete history that was never summarized.
+      const next = applyFold(summary, [...plan.old.slice(chunk.length), ...plan.tail], `${chunk.length} 条`) as MessageLike[]
+      // A REUSED tool call id cannot be summarized safely (see pinnedIndexes): if folding this
+      // chunk would orphan a later reply, keep the chunk verbatim and fold what follows instead.
+      // Measured: 158 such ids in one session; abandoning the whole fold there costs the user
+      // the entire turn, while skipping the group costs only that group's detail.
+      if (!isToolBalanced(next)) {
+        // This chunk cannot be summarized without orphaning a later reply (a reused tool call
+        // id — see pinnedIndexes). Stop folding rather than emit a request the gateway will
+        // refuse: whatever was folded so far still shrinks the request, and the caller reports
+        // the real reason instead of a mysterious 11111.
+        break
+      }
+      messages = next
+      foldedMessages += chunk.length
+      folded += 1
+    }
+    if (folded === 0) return null
+    // v1.26.8: returned, not stored on the instance. The adapter is a SINGLETON serving every
+    // conversation in the process, so a field here is shared mutable state: two turns folding
+    // at once could read each other's report (or clear it before its owner sent). The value now
+    // travels with the call that produced it.
+    return {
+      messages,
+      folded,
+      report: {
+        rounds: folded,
+        messages: foldedMessages,
+        before: originalEstimate,
+        after: estimate(messages),
+      },
+    }
+  }
+
+  /**
+   * Ask the model to condense one chunk of history.
+   *
+   * Runs through this same adapter with `purpose: 'fold-summary'`, which is what stops the
+   * summarization request from starting a nested fold. The response is collected as text only:
+   * tool calls in a summary answer are not folded into the summary, because a summary is prose
+   * by construction and a replayed call would be a fabricated one.
+   *
+   * @returns the summary text, or null when the request failed or produced nothing usable.
+   */
+  async #summarizeChunk(
+    chunkOptions: GenerateOptionsLike,
+    model: CloudModel,
+    maxTokens: number,
+    signal?: AbortSignal,
+  ): Promise<string | null> {
+    const instruction: MessageLike = {
+      role: 'user',
+      content: [{ type: 'text', text: summarizeInstruction(this.#locale) }],
+    }
+    const parts: string[] = []
+    try {
+      // A summary is TEXT. The chunk may carry hundreds of image blocks, and resolving them all
+      // for a request whose answer is prose wasted 486 store reads on a 237-image session
+      // (measured) — and inflated the summary request towards the window. Strip the pictures
+      // and keep their place with a marker so the summarizer still knows one was there.
+      const textOnly = (chunkOptions.messages ?? []).map((message) => {
+        const blocks = Array.isArray(message.content) ? (message.content as ContentBlockLike[]) : null
+        if (blocks === null || !blocks.some((block) => block?.type === 'image')) return message
+        const kept = blocks.map((block) => (block?.type === 'image'
+          ? { type: 'text', text: '[图片：摘要不包含图像内容]' }
+          : block))
+        return { ...message, content: kept }
+      })
+      const stream = this.stream({
+        ...chunkOptions,
+        messages: [...textOnly, instruction],
+        // No tools: a tool schema would let the model answer the instruction with a call
+        // instead of prose.
+        tools: undefined,
+        maxTokens,
+        purpose: 'fold-summary',
+        ...(signal === undefined ? {} : { signal }),
+      } as GenerateOptionsLike)
+      for await (const event of stream) {
+        if (event.type === 'text-delta') parts.push(event.text)
+        else if (event.type === 'finish') {
+          // An abort arrives as a FINISH EVENT, not as a throw: the nested stream classifies a
+          // cancelled call as `{kind:'aborted'}` and a failed one as `{kind:'error'}`.
+          // Returning null for both would turn a cancelled summarization into "the summary could
+          // not be produced", which the caller then reports as a fold failure. Re-throw the
+          // cancellation instead so it keeps its own meaning.
+          if (event.reason.kind === 'aborted') throw new MarvisError(CODES.ABORTED)
+          if (event.reason.kind === 'error') return null
+        }
+      }
+    } catch {
+      // A CANCELLED summarization is not a failed one. Swallowing the abort here made the
+      // cancel indistinguishable from "the summary could not be produced", and the turn then
+      // carried on with the original oversized request (measured: abort during a fold still
+      // finished with reason 'stop'). Re-throw so the caller sees the real cause.
+      if (signal?.aborted === true) throw new MarvisError(CODES.ABORTED)
+      return null
+    }
+    if (signal?.aborted === true) throw new MarvisError(CODES.ABORTED)
+    const text = parts.join('').trim()
+    return text.length > 0 ? text : null
+  }
+
+  /**
+   * Re-derive the request messages from the folded surface.
+   *
+   * `session.deriveMessages()` is the same derivation the agent loop itself uses to build a
+   * request, so the rebuilt list is exactly what the host would send on its own retry —
+   * compact-checkpoint summaries included, offloaded images projected. System prompt, tools,
+   * model and sampling options are carried over unchanged from the original request.
+   * Returns null when any piece is missing; the caller then reports the original overflow.
+   */
+  #rederiveRequest(options: GenerateOptionsLike): { messages: MessageLike[] } | null {
+    const sessionId = options.sessionId
+    if (typeof sessionId !== 'string' || sessionId === '') return null
+    const agent = this.#resolveAgent?.(sessionId)
+    const session = agent?.session
+    const derive = session?.deriveMessages
+    if (typeof derive !== 'function') return null
+    try {
+      const messages = derive.call(session)
+      if (!Array.isArray(messages) || messages.length === 0) return null
+      return { messages: messages as MessageLike[] }
+    } catch {
+      return null
+    }
   }
 
   /**
@@ -970,17 +1458,34 @@ export class CloudAdapter {
     }
     // Captured, not read through `this`: `finishError` is a plain generator below.
     const quotaHint = this.#quotaHint
+    const paceRateLimit = this.#paceRateLimit
     const finishError = function* (this: void, err: unknown): Generator<CloudStreamChunk> {
       if (finished) return
       finished = true
       clearOverride()
+      // A rate limit is machine-wide. Hold the shared gate for the server's deadline so the
+      // next turn (and DSH's own retry of this one) cannot immediately send another request.
+      // Best effort: a reporting failure must never replace the original 429.
+      if (err instanceof MarvisError && err.code === CODES.RATE_LIMITED && typeof err.retryAfterMs === 'number' && paceRateLimit) {
+        try { paceRateLimit(err.retryAfterMs) } catch { /* bookkeeping must not mask the error */ }
+      }
       const detail = toFailure(err, locale) as DshFailure & { providerCode?: string }
+      // v1.24.43: the canonical message table describes the *local gateway* path (start Marvis,
+      // open CDP 9222, check 127.0.0.1:10123, WebSocket). The cloud path never uses those — it
+      // is plain HTTPS to the cloud endpoint — so swap in cloud-accurate advice, keeping the
+      // stable failure code and providerCode intact. `toFailure` still supplies the detail
+      // suffix (server code/message, remaining seconds) verbatim.
+      if (err instanceof MarvisError && err.code !== CODES.ABORTED) {
+        detail.message = cloudMessageFor(err.code, locale, err.detail)
+      }
       // A quota refusal is the one failure whose next step lives outside the adapter.
       if (err instanceof MarvisError && err.code === CODES.QUOTA) {
         const hint = quotaHint ? quotaHint() : null
         if (hint) detail.message = `${detail.message} ${hint}`
       }
       if (err instanceof MarvisError && err.code !== CODES.ABORTED) detail.providerCode = err.code
+      // `toFailure` above already copies a MarvisError's `retryAfterMs` into
+      // `providerRetryAfterMs`, so a server-supplied 429 wait reaches DSH's retry gate.
       const failure = err instanceof MarvisError && err.code === CODES.ABORTED
         ? { kind: 'aborted' as const, failure: detail }
         : { kind: 'error' as const, failure: detail }
@@ -1037,198 +1542,288 @@ export class CloudAdapter {
       return
     }
 
-    const images = await this.#resolveImages(options, options.signal)
-    const built = this.#buildMessages(options, images)
-    const messages = built.messages
-    const tools = this.toCloudTools(options.tools)
-    // v1.20: the old gate tested `Array.isArray(m.content)`, which is true for EVERY request
-    // once the system prompt is folded into the first user turn — so a text-only turn against a
-    // non-vision model was refused as if it carried a picture. Ask the converter instead.
-    if (built.hasImage && !model.vision) {
-      yield* finishError(new MarvisError(CODES.CONFIG, { detail: `model "${model.id}" does not accept images; use HY-Vision-2.0-instruct` }))
-      return
-    }
-    if (built.droppedImage) {
-      yield* finishError(new MarvisError(CODES.CONFIG, {
-        detail: 'an image in this conversation could not be read from the attachment store, so it cannot be sent; re-attach it and try again',
-      }))
-      return
-    }
-
-    // v1.24.33: refuse a request that cannot fit BEFORE spending a round trip.
-    //
-    // The window constrains `prompt_tokens`; reserving `max_completion_tokens` inside it is the
-    // conservative reading. A prompt over it returns HTTP 400 `3000101 invalid parameter`
-    // (measured: 900039 tokens pass, 1.09M fail). DSH's own meter divides every string by 4, so a
-    // Chinese-heavy session is under-counted by ~2x and DSH never compacts: the adapter used to
-    // upload the whole prompt, classify 3000101 as a retryable GATEWAY_ERROR, retry once and fail
-    // again in ~500ms. A local, honest refusal is the only correct outcome — the request is
-    // deterministic and no account or retry can change it.
-    //
-    // Pressure is NOT applied here: DSH's compaction plugin is disabled in this profile (the
-    // billion-context bundle sets `compaction-basic.auto: false`), so the user has to fold or
-    // split the history explicitly (the `compress` tool) or choose a larger-window model.
-    const promptTokens = estimateCloudTokens(messages, tools)
-    if (promptTokens + maxTokens > model.contextWindow) {
-      yield* finishError(new MarvisError(CODES.CONTEXT_WINDOW_EXCEEDED, {
-        detail: contextOverflowDetail({
-          estimated: promptTokens,
-          reserved: maxTokens,
-          window: model.contextWindow,
-          model: model.id,
-        }),
-      }))
-      return
-    }
-
-    // v1.24.35: warn while the conversation can still run.
-    //
-    // The old failure text told the user to compress the conversation, but once the window is
-    // exceeded the model cannot produce a turn — that instruction can never be sent. The only
-    // useful moment is before the wall, so the reminder is injected into a request that still
-    // fits. `256` covers the note's own tokens; the 0.85 default leaves room to act.
-    if (this.#contextWarnRatio > 0
-      && options.sessionId
-      && !this.#warnedSessions.has(options.sessionId)
-      && promptTokens >= this.#contextWarnRatio * model.contextWindow
-      && promptTokens + 256 + maxTokens <= model.contextWindow) {
-      this.#warnedSessions.add(options.sessionId)
-      this.#foldSystemPrefix(messages, contextWarningDetail({
-        estimated: promptTokens,
-        window: model.contextWindow,
-        model: model.id,
-        ratio: this.#contextWarnRatio,
-      }))
-    }
-
-    // v1.24: machine-wide pacing before a byte goes out.
-    //
-    // The audit in v1.24 found the cloud path had no throttle at all while the gateway path had
-    // one since v0.2 — on the one route whose refusal (403/4100404) is triggered by request
-    // density. This waits for a slot; it does not retry, and it does not swallow the cancel.
-    //
-    // Placed before `AbortSignal.timeout` on purpose: the request ceiling measures the request,
-    // not the queue, so a long wait for a slot must not eat the caller's budget.
-    let paceSlot: unknown = null
-    if (this.#pace) {
-      try {
-        paceSlot = await this.#pace(options.signal)
-      } catch (err) {
-        yield* finishError(err instanceof PaceAborted ? new MarvisError(CODES.ABORTED) : err)
+    // v1.25.0 rescue loop: prepare → pre-flight → send, re-entered after a successful fold.
+    // WorkBuddy's context-rescue folds and lets the HOST retry; on this profile the host's
+    // overflow recovery is disabled (billion-context `compaction-basic.auto: false`), so the
+    // retry must happen here, inside the same call, against the re-derived smaller surface.
+    let response: Response
+    let rescueAttempted = false
+    let foldSkipReason: 'disabled' | 'no-session' | 'no-history' | 'nested' | 'summary-failed' | null = null
+    // v1.26.8: per-call, not instance state — see the note on #foldLocally.
+    let foldReport: { rounds: number; messages: number; before: number; after: number } | null = null
+    // The request as it arrived, kept so a fold that fails the tool-balance guard can be undone.
+    const originalMessagesBeforeFold = options.messages
+    // One byte cache for the whole call (v1.26.9): every fold round re-plans the message list,
+    // and each plan used to re-resolve every attachment from the host store.
+    const imageCache = new Map<string, { data: string; mediaType: string } | null>()
+    rescueLoop: for (let attempt = 0; ; attempt += 1) {
+      const images = await this.#resolveImages(options, options.signal, imageCache)
+      const built = this.#buildMessages(options, images)
+      const messages = built.messages
+      const tools = this.toCloudTools(options.tools)
+      // v1.20: the old gate tested `Array.isArray(m.content)`, which is true for EVERY request
+      // once the system prompt is folded into the first user turn — so a text-only turn against a
+      // non-vision model was refused as if it carried a picture. Ask the converter instead.
+      if (built.hasImage && !model.vision) {
+        yield* finishError(new MarvisError(CODES.CONFIG, { detail: `model "${model.id}" does not accept images; use HY-Vision-2.0-instruct` }))
         return
       }
-    }
+      if (built.droppedImage) {
+        yield* finishError(new MarvisError(CODES.CONFIG, {
+          detail: 'an image in this conversation could not be read from the attachment store, so it cannot be sent; re-attach it and try again',
+        }))
+        return
+      }
 
-    // Account switching (v1.16).
-    //
-    // The rule is the same one the gateway path has always honoured (CONTRACTS-V2 C-P07): a
-    // refusal may be retried on another account ONLY while the turn has produced nothing. The
-    // loop below covers exactly the request that opens the turn, which is the last safe place —
-    // once the first byte of an answer exists, switching would duplicate or contradict text the
-    // user already saw, so a mid-stream failure is reported instead (see `finishError`).
-    //
-    // It also never switches for a code that says the REQUEST is wrong (400, context window,
-    // content filter): another account would refuse it identically, and the user would wait for
-    // a second round trip to learn nothing.
-    // One ceiling for the whole opening request (all account retries included). `any` keeps the
-    // caller's own signal authoritative: cancelling still aborts immediately.
-    const requestTimeout = AbortSignal.timeout(this.#requestTimeoutMs)
-    const requestSignal = options.signal ? AbortSignal.any([options.signal, requestTimeout]) : requestTimeout
+      // v1.24.33: refuse a request that cannot fit BEFORE spending a round trip.
+      //
+      // The window constrains `prompt_tokens`; reserving `max_completion_tokens` inside it is the
+      // conservative reading. A prompt over it returns HTTP 400 `3000101 invalid parameter`
+      // (measured: 900039 tokens pass, 1.09M fail). DSH's own meter divides every string by 4, so a
+      // Chinese-heavy session is under-counted by ~2x and DSH never compacts: the adapter used to
+      // upload the whole prompt, classify 3000101 as a retryable GATEWAY_ERROR, retry once and fail
+      // again in ~500ms. A local, honest refusal is the only correct outcome — the request is
+      // deterministic and no account or retry can change it.
+      //
+      // v1.25.0: an overflow now has a way out BEFORE the refusal — #foldHistory drives the
+      // host's own compaction service (which stays mounted even when its AUTO trigger is
+      // disabled by billion-context). Only when no fold is possible does the refusal stand,
+      // and then the user still has `compress` or a larger-window model.
+      const promptTokens = estimateCloudTokens(messages, tools)
+      if (promptTokens + maxTokens > model.contextWindow) {
+        // v1.25.0: a confirmed local overflow is the rescue's FIRST trigger. Fold the oldest
+        // history through the host's compaction service and re-derive the request from the
+        // smaller surface; only when no fold is possible does the honest local refusal stand.
+        // This never trims on an estimate below the window — the guard above is the same
+        // deterministic refusal v1.24.33 measured, now with a way out before it fires.
+        const attemptFold = attempt < RESCUE_MAX_ROUNDS
+          ? await this.#foldHistory(options, model, model.contextWindow, promptTokens, options.signal)
+          : { kind: 'skipped' as const, reason: 'no-history' as const }
+        if (attemptFold.kind === 'folded') {
+          rescueAttempted = true
+          foldReport = attemptFold.report
+          options = { ...options, messages: attemptFold.messages }
+          continue rescueLoop
+        }
+        foldSkipReason = attemptFold.reason
+        yield* finishError(new MarvisError(CODES.CONTEXT_WINDOW_EXCEEDED, {
+          detail: contextOverflowDetail({
+            estimated: promptTokens,
+            reserved: maxTokens,
+            window: model.contextWindow,
+            model: model.id,
+          }) + (rescueAttempted
+          ? ` ${contextRescueFailedNote()}。`
+          : foldSkipReason ? ` ${contextFoldSkippedNote(foldSkipReason)}。` : ''),
+        }))
+        return
+      }
 
-    let response: Response
-    try {
-      let switches = 0
-      // Every account this call has already burned, including the vault's active one.
-      const tried: string[] = [credentials.openid]
-      for (;;) {
+      // v1.26.5: if a fold just changed the history, say so in the request that goes out.
+      // Injected here (not in the fold loop) so it lands exactly once per request, after any
+      // number of fold rounds, and carries the REAL before/after numbers.
+      if (foldReport !== null) {
+        // FINAL GUARD (v1.27.0): a fold must never produce a request the gateway will refuse as
+        // an "orphan tool message". Real transcripts reuse tool call ids, so the cut rule alone
+        // cannot promise this — the assembled list is checked instead. On failure the fold is
+        // abandoned and the original (unfolded) request goes out, which is the honest outcome:
+        // the overflow refusal then explains itself instead of a mysterious 11111.
+        if (!isToolBalanced(messages as never)) {
+          // A fold that breaks tool pairing must be discarded, NOT retried: retrying re-enters
+          // the same fold from the same starting point and loops (measured: 8 identical summary
+          // requests, converging on nothing). planFold now guarantees a balanced tail, so this
+          // is a belt-and-braces check; if it ever fires, the honest refusal goes out instead.
+          return void (yield* finishError(new MarvisError(CODES.CONTEXT_WINDOW_EXCEEDED, {
+            detail: contextOverflowDetail({ estimated: promptTokens, reserved: maxTokens, window: model.contextWindow, model: model.id })
+              + ` ${contextRescueFailedNote()}。`,
+          })))
+        }
+        this.#foldSystemPrefix(messages, contextFoldedNote(foldReport))
+        foldReport = null
+      }
+
+      // v1.24.35: warn while the conversation can still run.
+      //
+      // The old failure text told the user to compress the conversation, but once the window is
+      // exceeded the model cannot produce a turn — that instruction can never be sent. The only
+      // useful moment is before the wall, so the reminder is injected into a request that still
+      // fits. `256` covers the note's own tokens; the 0.85 default leaves room to act.
+      // v1.24.42: prefer the host sessionId; when the host does not forward one, key on the
+      // conversation fingerprint so the reminder still fires exactly once (playbook §6.2).
+      const fingerprint = conversationFingerprint(messages)
+      const warnKey = options.sessionId || (fingerprint ? `fingerprint:${fingerprint}` : null)
+      if (this.#contextWarnRatio > 0
+        && warnKey
+        && !this.#warnedSessions.has(warnKey)
+        && !this.#reminderStore.has(warnKey)
+        && promptTokens >= this.#contextWarnRatio * model.contextWindow
+        && promptTokens + 256 + maxTokens <= model.contextWindow) {
+        this.#warnedSessions.add(warnKey)
+        this.#reminderStore.mark(warnKey)
+        // Bound the set: a long-lived process must not grow one entry per conversation forever.
+        if (this.#warnedSessions.size > 500) {
+          const oldest = this.#warnedSessions.values().next().value
+          if (oldest !== undefined) this.#warnedSessions.delete(oldest)
+        }
+        this.#foldSystemPrefix(messages, contextWarningDetail({
+          estimated: promptTokens,
+          window: model.contextWindow,
+          model: model.id,
+          ratio: this.#contextWarnRatio,
+        }))
+      }
+
+      // v1.24: machine-wide pacing before a byte goes out.
+      //
+      // The audit in v1.24 found the cloud path had no throttle at all while the gateway path had
+      // one since v0.2 — on the one route whose refusal (403/4100404) is triggered by request
+      // density. This waits for a slot; it does not retry, and it does not swallow the cancel.
+      //
+      // Placed before `AbortSignal.timeout` on purpose: the request ceiling measures the request,
+      // not the queue, so a long wait for a slot must not eat the caller's budget.
+      let paceSlot: unknown = null
+      if (this.#pace) {
         try {
-          // v1.24.4: one slot per REQUEST, not per turn.
-          //
-          // The claim above belongs to the opening attempt only. A rotated retry is a second
-          // request arriving right behind the first — reusing the settled slot meant the gate
-          // never saw it, so a refusal that burned three accounts produced three back-to-back
-          // requests with a single interval between them: the exact burst the gate exists to
-          // prevent, on the path whose refusal is density-driven.
-          //
-          // The first iteration skips this because it already holds the slot claimed above.
-          if (switches > 0 && this.#pace) {
-            try {
-              paceSlot = await this.#pace(options.signal)
-            } catch (err) {
-              throw err instanceof PaceAborted ? new MarvisError(CODES.ABORTED) : err
-            }
-          }
-          // v1.24.11: a slot claimed for a request that never got minted must be handed back.
-          //
-          // `prepare` signs the request through the beacon addon, which throws when the addon is
-          // missing, the uskey comes back too short or the live cookie jar is locked. The slot was
-          // already reserved at that point; without this release it stays in `#slots` forever —
-          // one entry per failed mint in a long-running process, and, worse, `settle` is what
-          // re-arms the interval, so the gate keeps a deadline that no request owns.
-          let prepared: { headers: Record<string, string> }
-          try {
-            prepared = client.prepare(model.id)
-          } catch (err) {
-            if (paceSlot !== null && this.#paceSettle) this.#paceSettle(paceSlot, false)
-            paceSlot = null
-            throw err
-          }
-          const { headers } = prepared
-          // v1.24.2: the slot is released here, not when it was reserved. Minting can take
-          // seconds; measuring the gap from the reservation let the endpoint see two requests
-          // bunched together while our own ledger showed a clean interval.
-          if (paceSlot !== null && this.#paceSettle) this.#paceSettle(paceSlot, true)
-          paceSlot = null
-          response = await client.post(
-            {
-              model: model.id,
-              messages,
-              ...(tools.length > 0 ? { tools } : {}),
-              maxTokens,
-              ...(typeof options.temperature === 'number' ? { temperature: options.temperature } : {}),
-              signal: requestSignal,
-              // Ask for server-sent events so the caller sees text as it is produced instead of
-              // waiting for the whole answer. The endpoint answers with `text/plain` rather than
-              // `text/event-stream`, so the branch below keys off both.
-              stream: true,
-            },
-            headers,
-          )
-          break
+          paceSlot = await this.#pace(options.signal)
         } catch (err) {
-          // v1.21: a risk block arms the local guard *before* anything else happens, so the
-          // console can explain the pause and the next call is refused without a round trip.
-          if (err instanceof MarvisError && err.code === CODES.RISK_BLOCKED) {
-            noteRiskBlock()
-            // v1.24: also note it durably. The guard is per-process on purpose (a disk record
-            // of "you are blocked" outlives the block), but the *history* is what lets the
-            // console say "last refused 11:26–17:01, now fine" instead of a bare green tick
-            // the morning after a five-hour outage.
-            this.#onRiskBlock?.(Date.now())
-          }
-          const decide = this.#switchableOn ?? cloudSwitchableOn
-          const switchable = err instanceof MarvisError && decide(err.code)
-          // A timeout is not an account problem: retrying it on another account just burns
-          // another ceiling, so only the caller's own cancel stops the switch loop early.
-          const timedOut = err instanceof MarvisError && err.code === CODES.TIMEOUT
-          if (!switchable || timedOut || switches >= this.#maxSwitches || !this.#rotate || options.signal?.aborted) throw err
-          const failed = credentials
-          const next = this.#rotate(failed, err as MarvisError, [...tried])
-          if (!next) throw err
-          if (tried.includes(next.openid)) throw err
-          tried.push(next.openid)
-          switches += 1
-          ctx.override = next
-          credentials = next
-          ctx.last = next
-          this.#onSwitch?.(failed, next, err as MarvisError)
-          // Renewal belongs to the account we are about to use, not the one that refused.
-          credentials = await this.ensureFreshCredentials(ctx)
+          yield* finishError(err instanceof PaceAborted ? new MarvisError(CODES.ABORTED) : err)
+          return
         }
       }
-    } catch (err) {
-      yield* finishError(err)
-      return
+
+      // Account switching (v1.16).
+      //
+      // The rule is the same one the gateway path has always honoured (CONTRACTS-V2 C-P07): a
+      // refusal may be retried on another account ONLY while the turn has produced nothing. The
+      // loop below covers exactly the request that opens the turn, which is the last safe place —
+      // once the first byte of an answer exists, switching would duplicate or contradict text the
+      // user already saw, so a mid-stream failure is reported instead (see `finishError`).
+      //
+      // It also never switches for a code that says the REQUEST is wrong (400, context window,
+      // content filter): another account would refuse it identically, and the user would wait for
+      // a second round trip to learn nothing.
+      // One ceiling for the whole opening request (all account retries included). `any` keeps the
+      // caller's own signal authoritative: cancelling still aborts immediately.
+      const requestTimeout = AbortSignal.timeout(this.#requestTimeoutMs)
+      const requestSignal = options.signal ? AbortSignal.any([options.signal, requestTimeout]) : requestTimeout
+
+      try {
+        let switches = 0
+        // Every account this call has already burned, including the vault's active one.
+        const tried: string[] = [credentials.openid]
+        for (;;) {
+          try {
+            // v1.24.4: one slot per REQUEST, not per turn.
+            //
+            // The claim above belongs to the opening attempt only. A rotated retry is a second
+            // request arriving right behind the first — reusing the settled slot meant the gate
+            // never saw it, so a refusal that burned three accounts produced three back-to-back
+            // requests with a single interval between them: the exact burst the gate exists to
+            // prevent, on the path whose refusal is density-driven.
+            //
+            // The first iteration skips this because it already holds the slot claimed above.
+            if (switches > 0 && this.#pace) {
+              try {
+                paceSlot = await this.#pace(options.signal)
+              } catch (err) {
+                throw err instanceof PaceAborted ? new MarvisError(CODES.ABORTED) : err
+              }
+            }
+            // v1.24.11: a slot claimed for a request that never got minted must be handed back.
+            //
+            // `prepare` signs the request through the beacon addon, which throws when the addon is
+            // missing, the uskey comes back too short or the live cookie jar is locked. The slot was
+            // already reserved at that point; without this release it stays in `#slots` forever —
+            // one entry per failed mint in a long-running process, and, worse, `settle` is what
+            // re-arms the interval, so the gate keeps a deadline that no request owns.
+            let prepared: { headers: Record<string, string> }
+            try {
+              prepared = client.prepare(model.id)
+            } catch (err) {
+              if (paceSlot !== null && this.#paceSettle) this.#paceSettle(paceSlot, false)
+              paceSlot = null
+              throw err
+            }
+            const { headers } = prepared
+            // v1.24.2: the slot is released here, not when it was reserved. Minting can take
+            // seconds; measuring the gap from the reservation let the endpoint see two requests
+            // bunched together while our own ledger showed a clean interval.
+            if (paceSlot !== null && this.#paceSettle) this.#paceSettle(paceSlot, true)
+            paceSlot = null
+            response = await client.post(
+              {
+                model: model.id,
+                messages,
+                ...(tools.length > 0 ? { tools } : {}),
+                maxTokens,
+                ...(typeof options.temperature === 'number' ? { temperature: options.temperature } : {}),
+                signal: requestSignal,
+                // Ask for server-sent events so the caller sees text as it is produced instead of
+                // waiting for the whole answer. The endpoint answers with `text/plain` rather than
+                // `text/event-stream`, so the branch below keys off both.
+                stream: true,
+              },
+              headers,
+            )
+            break
+          } catch (err) {
+            // v1.21: a risk block arms the local guard *before* anything else happens, so the
+            // console can explain the pause and the next call is refused without a round trip.
+            if (err instanceof MarvisError && err.code === CODES.RISK_BLOCKED) {
+              noteRiskBlock()
+              // v1.24: also note it durably. The guard is per-process on purpose (a disk record
+              // of "you are blocked" outlives the block), but the *history* is what lets the
+              // console say "last refused 11:26–17:01, now fine" instead of a bare green tick
+              // the morning after a five-hour outage.
+              this.#onRiskBlock?.(Date.now())
+            }
+            const decide = this.#switchableOn ?? cloudSwitchableOn
+            const switchable = err instanceof MarvisError && decide(err.code)
+            // A timeout is not an account problem: retrying it on another account just burns
+            // another ceiling, so only the caller's own cancel stops the switch loop early.
+            const timedOut = err instanceof MarvisError && err.code === CODES.TIMEOUT
+            if (!switchable || timedOut || switches >= this.#maxSwitches || !this.#rotate || options.signal?.aborted) throw err
+            const failed = credentials
+            const next = this.#rotate(failed, err as MarvisError, [...tried])
+            if (!next) throw err
+            if (tried.includes(next.openid)) throw err
+            tried.push(next.openid)
+            switches += 1
+            ctx.override = next
+            credentials = next
+            ctx.last = next
+            this.#onSwitch?.(failed, next, err as MarvisError)
+            // Renewal belongs to the account we are about to use, not the one that refused.
+            credentials = await this.ensureFreshCredentials(ctx)
+          }
+        }
+      } catch (err) {
+        // v1.25.0: the endpoint's own window refusal (3000100/3000101) is the rescue's SECOND
+        // trigger — the estimate's residual error let this request through. Nothing has been
+        // yielded yet (the refusal arrived before any response body), so folding and re-sending
+        // cannot duplicate output the user already saw. The loop cap bounds the total retries.
+        if (err instanceof MarvisError && err.code === CODES.CONTEXT_WINDOW_EXCEEDED && attempt < RESCUE_MAX_ROUNDS) {
+          const attemptFold = await this.#foldHistory(options, model, model.contextWindow, promptTokens, options.signal)
+          if (attemptFold.kind === 'folded') {
+            rescueAttempted = true
+            foldReport = attemptFold.report
+            options = { ...options, messages: attemptFold.messages }
+            continue rescueLoop
+          }
+          foldSkipReason = attemptFold.reason
+          if (rescueAttempted) {
+            err = new MarvisError(CODES.CONTEXT_WINDOW_EXCEEDED, {
+              detail: `${err.detail} ${contextRescueFailedNote()}。`,
+              status: err.status,
+              raw: err.raw,
+            })
+          }
+        }
+        yield* finishError(err)
+        return
+      }
+      break
+
     }
 
     // The endpoint answered at all: whatever is in the body, the classifier is no longer
@@ -1330,6 +1925,12 @@ export class CloudAdapter {
     let finishReason = ''
     let usage: DshTokenUsage | undefined
     let sawFrame = false
+    // The cloud endpoint never sends `[DONE]`: a stream is only *complete* when it carries a
+    // finish_reason (or a proxy's [DONE] sentinel). A socket that closes after a few text frames
+    // looks identical to a healthy end to `for await`, so without this flag a truncated answer
+    // was reported as `stop` and the user never knew the rest was lost. Track a real terminator
+    // and fail loudly when it is missing.
+    let sawTerminator = false
 
     // Blocks must be closed on every exit path, including a mid-stream transport failure,
     // or DSH's validator rejects the turn after the text has already been shown.
@@ -1406,8 +2007,14 @@ export class CloudAdapter {
             }
           }
         }
-        if (frame.finishReason) finishReason = frame.finishReason
-        if (frame.done) break
+        if (frame.finishReason) {
+          finishReason = frame.finishReason
+          sawTerminator = true
+        }
+        if (frame.done) {
+          sawTerminator = true
+          break
+        }
       }
     } catch (err) {
       yield* closeBlocks()
@@ -1421,6 +2028,18 @@ export class CloudAdapter {
 
     if (!sawFrame) {
       yield* finishError(new MarvisError(CODES.EMPTY_RESPONSE, { detail: 'the stream produced no frames' }))
+      return
+    }
+    if (!sawTerminator) {
+      // The body ended without a finish_reason and without [DONE]: the socket was cut mid-answer.
+      // Deliver the block-end frames first (DSH rejects an unterminated block), then report a
+      // retriable transport failure rather than a plausible-looking `stop`. No account switch:
+      // the caller may already have shown the partial text.
+      yield* closeBlocks()
+      yield* finishError(new MarvisError(CODES.TRANSPORT, {
+        detail: 'stream ended before finish_reason; the response may be truncated',
+        retryable: true,
+      }))
       return
     }
     if (reasoningParts.length === 0 && textParts.length === 0 && calls.size === 0) {

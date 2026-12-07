@@ -29,6 +29,7 @@ import {
   cloudPoolPath,
   cloudSwitchableOn,
   pickCloudAccount,
+  pickStartingAccount,
   readCloudPool,
   writeCloudPool,
 } from '../.v2-test/targets/cloud-pool.js'
@@ -399,4 +400,96 @@ test('cloudBenchMsFor maps each switchable code to its policy duration', () => {
     3_600_000,
     'any code that reaches this function without a rule still gets a finite duration, because a zero bench would silently disable the cooldown',
   )
+})
+
+// ---- v1.24.40: pickStartingAccount — a new turn must not start on a benched active ------------
+function seedPolicy(box, patch) {
+  mkdirSync(box.env.MARVIS_STATE_DIR, { recursive: true })
+  writeFileSync(join(box.env.MARVIS_STATE_DIR, 'pool-policy.json'), JSON.stringify(patch))
+}
+
+function bench(box, openid, until) {
+  writeFileSync(cloudPoolPath(optionsAt(box)), JSON.stringify({ version: 1, benched: { [openid]: { until, reason: 'QUOTA' } } }))
+}
+
+test('P-start1: a benched active starts the turn on a healthy alternate, vault untouched', () => {
+  const box = sandbox()
+  try {
+    seedVault(box, 'primary', [account('primary', 'QC'), account('backup', 'WX')])
+    seedPolicy(box, { autoSwitch: true, switchOnQuota: true })
+    bench(box, 'primary', NOW + 30 * 60_000)
+    const picked = pickStartingAccount(optionsAt(box))
+    assert.equal(picked?.openid, 'backup', 'the new turn must skip the resting active')
+    assert.equal(readCloudAccounts(optionsAt(box)).active, 'primary', 'R20: the vault selection is the user\'s, never rewritten by a bench')
+  } finally {
+    box.dispose()
+  }
+})
+
+test('P-start2: two consecutive turns with a benched active both start healthy (no QUOTA burn)', () => {
+  const box = sandbox()
+  try {
+    seedVault(box, 'primary', [account('primary', 'QC'), account('backup', 'WX')])
+    seedPolicy(box, { autoSwitch: true, switchOnQuota: true })
+    bench(box, 'primary', NOW + 30 * 60_000)
+    // Simulating index.ts: every turn calls the hook; the stored active never changes.
+    assert.equal(pickStartingAccount(optionsAt(box))?.openid, 'backup')
+    assert.equal(pickStartingAccount(optionsAt(box))?.openid, 'backup', 'the second turn must not regress to the benched active')
+  } finally {
+    box.dispose()
+  }
+})
+
+test('P-start3: autoSwitch off (policy or hard config) keeps the active account', () => {
+  const box = sandbox()
+  try {
+    seedVault(box, 'primary', [account('primary', 'QC'), account('backup', 'WX')])
+    bench(box, 'primary', NOW + 30 * 60_000)
+    seedPolicy(box, { autoSwitch: false })
+    assert.equal(pickStartingAccount(optionsAt(box))?.openid, 'primary', 'stored policy off means no silent starting-account change')
+    seedPolicy(box, { autoSwitch: true, switchOnQuota: true })
+    assert.equal(pickStartingAccount({ ...optionsAt(box), enabled: false })?.openid, 'primary', 'config hard-off wins over the stored policy')
+  } finally {
+    box.dispose()
+  }
+})
+
+test('P-start4: an expired bench returns to the active account', () => {
+  const box = sandbox()
+  try {
+    seedVault(box, 'primary', [account('primary', 'QC'), account('backup', 'WX')])
+    seedPolicy(box, { autoSwitch: true, switchOnQuota: true })
+    bench(box, 'primary', NOW - 1)
+    assert.equal(pickStartingAccount(optionsAt(box))?.openid, 'primary', 'a bench that already expired must not keep diverting turns')
+  } finally {
+    box.dispose()
+  }
+})
+
+test('P-start5: all accounts benched falls back to active instead of a local no-account', () => {
+  const box = sandbox()
+  try {
+    seedVault(box, 'primary', [account('primary', 'QC'), account('backup', 'WX')])
+    seedPolicy(box, { autoSwitch: true, switchOnQuota: true })
+    writeFileSync(cloudPoolPath(optionsAt(box)), JSON.stringify({
+      version: 1,
+      benched: {
+        primary: { until: NOW + 30 * 60_000, reason: 'QUOTA' },
+        backup: { until: NOW + 30 * 60_000, reason: 'QUOTA' },
+      },
+    }))
+    assert.equal(pickStartingAccount(optionsAt(box))?.openid, 'primary', 'with no healthy alternate the provider error must surface on the wire, not a local NO_ACCOUNT')
+  } finally {
+    box.dispose()
+  }
+})
+
+test('P-start6: an empty vault returns null so the cookie-jar path stays intact', () => {
+  const box = sandbox()
+  try {
+    seedVault(box, null, [])
+    assert.equal(pickStartingAccount(optionsAt(box)), null)
+  } finally {
+    box.dispose()
+  }
 })

@@ -2,8 +2,8 @@
   "source": "lib/*.js @ v0.5.1 (e69ec9d)",
   "target": "src/*.ts (v0.6.0 / v2)",
   "note": "31 runtime JS modules. V0 ports 3 leaf pilots; client is deferred to V3. VERIFIED by lead 2026-11-23: 31 files, 0 cycles.",
-  "runtimeTotal": 58,
-  "approvedRuntimeTotal": 58,
+  "runtimeTotal": 62,
+  "approvedRuntimeTotal": 62,
   "entries": [
     {
       "from": "lib/errors.js",
@@ -313,6 +313,26 @@
       "to": "src/cloud-renewer.ts",
       "status": "ported",
       "note": "v1.16: the background renewal sweep; without it a WeChat lease (2 hours, measured) expires before the next chat turn touches it"
+    },
+    {
+      "from": "lib/context-rescue.js",
+      "to": "src/context-rescue.ts",
+      "status": "ported"
+    },
+    {
+      "from": "lib/local-fold.js",
+      "to": "src/local-fold.ts",
+      "status": "ported"
+    },
+    {
+      "from": "lib/reminder-store.js",
+      "to": "src/reminder-store.ts",
+      "status": "ported"
+    },
+    {
+      "from": "lib/rescue-check.js",
+      "to": "src/rescue-check.ts",
+      "status": "ported"
     }
   ]
 }

@@ -16,6 +16,7 @@ import { CLOUD_PROVIDER_ID, CloudAdapter, cloudModelIds } from '../.v2-test/targ
 import { CODES } from '../.v2-test/targets/errors.js'
 import { activeAccount, cloudAccountsPath, upsertAccount } from '../.v2-test/targets/cloud-accounts.js'
 import { noteRiskBlock, resetRiskGuard, riskRemainingMs, riskStrikes } from '../.v2-test/targets/cloud-guard.js'
+import { todayKey } from '../.v2-test/targets/budget.js'
 
 const credentials = {
   accessToken: 'mv_test_token_0000000000000001',
@@ -43,6 +44,11 @@ const ticket = {
 
 /** Build an adapter whose HTTP layer is a queue of canned responses. */
 function adapterWith(responses, options = {}) {
+  // v1.26.6: the reminder ledger is durable. Without an isolated state dir every adapter in
+  // this file would share the real ~/.dsh/marvis/context-reminders.json and one test's
+  // reminder would silence the next test's — measured as C-ADP57 failing right after another
+  // file had reminded the same session. Each test gets its own throwaway directory.
+  const stateDir = options.stateDir ?? mkdtempSync(join(tmpdir(), 'marvis-adp-'))
   const calls = []
   const fetchImpl = async (url, init) => {
     calls.push({ url, body: JSON.parse(init.body) })
@@ -54,6 +60,8 @@ function adapterWith(responses, options = {}) {
   const adapter = new CloudAdapter({
     credentials: () => credentials,
     fetchImpl,
+    home: stateDir,
+    config: { stateDir, ...(options.config ?? {}) },
     // Never touch the real beacon addon in tests.
     mint: () => ticket,
     // Never touch the real renewal endpoint in tests.
@@ -418,6 +426,9 @@ test('C-ADP30 a transport error finishes with TRANSPORT and marks the provider c
   assert.equal(finish.reason.kind, 'error')
   assert.equal(finish.reason.failure.code, CODES.TRANSPORT)
   assert.equal(finish.reason.failure.providerCode, CODES.TRANSPORT)
+  // v1.24.43: the cloud path is plain HTTPS, not a local gateway/WebSocket.
+  assert.doesNotMatch(String(finish.reason.failure.message), /CDP|9222|10123|WebSocket|gateway/i)
+  assert.match(String(finish.reason.failure.message), /cloud endpoint|云端/i)
 })
 
 test('C-ADP31 the aborted finish never carries a providerCode', async () => {
@@ -582,6 +593,46 @@ test('C-ADP43 a JSON body from a proxy still takes the whole-answer path', async
   assert.equal(chunks[1].text, 'ok')
 })
 
+test('C-ADP43b a socket that closes without finish_reason is a retriable transport failure', async () => {
+  // The endpoint never sends [DONE] (CLOUD-FACTS §4.1): a socket cut after a few text frames
+  // used to be reported as `stop`, hiding a truncated answer from the user. The partial block
+  // must still be closed, and the failure must be retryable (no account switch — text was seen).
+  const { adapter } = adapterWith([
+    sseResponse([textFrame('partial'), textFrame(' answer')]),
+  ])
+  const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
+  assert.deepEqual(chunks.slice(0, 3).map((c) => c.type), ['block-start', 'text-delta', 'text-delta'])
+  assert.equal(chunks[3].type, 'block-end')
+  assert.equal(chunks[3].block.text, 'partial answer')
+  const last = chunks.at(-1)
+  assert.equal(last.type, 'finish')
+  assert.equal(last.reason.kind, 'error')
+  assert.equal(last.reason.failure.code, CODES.TRANSPORT)
+  assert.match(String(last.reason.failure.message), /finish_reason/)
+})
+
+test('C-ADP43c a 429 with Retry-After reaches the failure and the shared gate', async () => {
+  // The server's wait must be reported to the machine-wide gate (so concurrent turns back off)
+  // and copied into the DSH failure so the retry gate can show/use it.
+  const reported = []
+  const failure = new Response(JSON.stringify({ code: 429, msg: 'too many' }), {
+    status: 429,
+    headers: { 'content-type': 'application/json', 'retry-after': '5' },
+  })
+  const { adapter } = adapterWith([sseResponse([textFrame('a'), finishFrame('stop')]), failure], {
+    paceRateLimit: (ms) => reported.push(ms),
+  })
+  const request = { model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }
+  // First turn consumes the canned success; the second receives the 429.
+  await drain(adapter.stream(request))
+  const chunks = await drain(adapter.stream(request))
+  const last = chunks.at(-1)
+  assert.equal(last.reason.kind, 'error')
+  assert.equal(last.reason.failure.code, 'RATE_LIMIT') // DSH's retry vocabulary (dshCodeFor)
+  assert.equal(last.reason.failure.providerRetryAfterMs, 5000)
+  assert.deepEqual(reported, [5000])
+})
+
 // ---- v0.7.1: the cloud path honours the same budget gate and the usage ledger -----------
 // Before v0.7.1 `marvis-cloud` opened an HTTP call with no budget check and never wrote to
 // `usage.json`: `stats`/`daily` under-reported and the daily budget could be exceeded simply
@@ -590,7 +641,7 @@ test('C-ADP43 a JSON body from a proxy still takes the whole-answer path', async
 test('C-ADP44 an exhausted daily budget blocks the cloud call before any HTTP request', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'marvis-cloud-budget-'))
   try {
-    const today = new Date().toISOString().slice(0, 10)
+    const today = todayKey()
     writeFileSync(join(dir, 'usage.json'), JSON.stringify({ version: 1, days: {}, budget: { date: today, usedTokens: 500 } }))
     const { adapter, calls } = adapterWith(
       [chatResponse({ choices: [{ message: { content: 'unreachable' }, finish_reason: 'stop' }] })],
@@ -620,10 +671,14 @@ test('C-ADP45 a successful cloud turn is written to the shared usage ledger', as
     const chunks = await drain(adapter.stream({ model: 'main-auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }] }))
     assert.equal(chunks.at(-1).reason.kind, 'stop')
     const state = JSON.parse(readFileSync(join(dir, 'usage.json'), 'utf8'))
-    const today = new Date().toISOString().slice(0, 10)
-    assert.equal(state.days[today].input, 18, 'input = prompt_tokens - cached_tokens')
-    assert.equal(state.days[today].cached, 256)
-    assert.equal(state.days[today].output, 42)
+    // v1.24.29 split the calendars: `days` keeps UTC history, `localDays` is the local day
+    // the budget reads. The old assertion read days[localToday], which only coincides with
+    // the UTC key from 08:00 CST onwards — it failed every run before eight in the morning.
+    const utcToday = new Date().toISOString().slice(0, 10)
+    assert.equal(state.days[utcToday].input, 18, 'input = prompt_tokens - cached_tokens')
+    assert.equal(state.days[utcToday].cached, 256)
+    assert.equal(state.days[utcToday].output, 42)
+    assert.equal(state.localDays[todayKey()].input, 18, 'the local calendar carries the same turn')
     // v1.17: cache reads are ledger-only, so the gate counted 18 + 42.
     assert.equal(state.budget.usedTokens, 18 + 42)
   } finally {
@@ -948,21 +1003,26 @@ test('C-ADP57 a near-window request carries one reminder, and only one per sessi
     chatResponse({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] }),
     chatResponse({ choices: [{ message: { content: 'again' }, finish_reason: 'stop' }] }),
   ], { config: { contextWarnRatio: 0.85 } })
-  // 1.35M Chinese chars ≈ 890k estimated + 32k reserved: above 85% of 1M, still under 100%.
+  // Repeated ideographs measure ~1.001 tok/char on the live endpoint (re-measured 2026-12-07),
+  // so 890k chars is ~891k estimated + 32k reserved: above 85% of the 1M window, still under
+  // 100%. The old fixture used 1.35M chars on a 0.64 tok/char assumption; under the corrected
+  // density that is a genuine overflow and would (correctly) be folded rather than warned about.
   const request = {
     model: 'deepseek-v4-pro-external',
     sessionId: 'warn-one-per-session',
-    messages: [{ role: 'user', content: [{ type: 'text', text: '中'.repeat(1_350_000) }] }],
+    messages: [{ role: 'user', content: [{ type: 'text', text: '中'.repeat(890_000) }] }],
   }
 
   const first = await drain(adapter.stream(request))
   assert.equal(first.at(-1).reason.kind, 'stop')
   const firstUser = calls[0].body.messages.find((m) => m.role === 'user')
   assert.match(String(firstUser.content), /\[上下文提醒\]/)
-  assert.match(String(firstUser.content), /\/acp/)
-  assert.match(String(firstUser.content), /acp_status/)
-  assert.match(String(firstUser.content), /compress/)
-  assert.match(String(firstUser.content), /每压一段/)
+  // v1.26.5: the reminder no longer sends the user to compress by hand. The plugin folds
+  // automatically, so those instructions (`/acp`, `compress`, `每压一段`) were removed on
+  // purpose — asserting them would pin the out-of-date behaviour back in.
+  assert.doesNotMatch(String(firstUser.content), /\/acp/)
+  assert.doesNotMatch(String(firstUser.content), /每压一段/)
+  assert.match(String(firstUser.content), /自动把最旧的历史折叠成摘要再重发/)
 
   const second = await drain(adapter.stream(request))
   assert.equal(second.at(-1).reason.kind, 'stop')
@@ -978,9 +1038,48 @@ test('C-ADP58 contextWarnRatio 0 disables the near-window reminder', async () =>
   const chunks = await drain(adapter.stream({
     model: 'deepseek-v4-pro-external',
     sessionId: 'warn-off',
-    messages: [{ role: 'user', content: [{ type: 'text', text: '中'.repeat(1_350_000) }] }],
+    messages: [{ role: 'user', content: [{ type: 'text', text: '中'.repeat(890_000) }] }],
   }))
   assert.equal(chunks.at(-1).reason.kind, 'stop')
   const firstUser = calls[0].body.messages.find((m) => m.role === 'user')
   assert.doesNotMatch(String(firstUser.content), /\[上下文提醒\]/)
+})
+
+// ---- v1.24.42: the reminder must fire even when the host omits sessionId -----
+
+test('C-ADP59 a near-window request without sessionId still warns once (conversation fingerprint)', async () => {
+  resetRiskGuard()
+  const { adapter, calls } = adapterWith([
+    chatResponse({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] }),
+    chatResponse({ choices: [{ message: { content: 'again' }, finish_reason: 'stop' }] }),
+  ], { config: { contextWarnRatio: 0.85 } })
+  const request = {
+    model: 'deepseek-v4-pro-external',
+    // no sessionId — DSH cloud loader does not reliably forward one
+    messages: [{ role: 'user', content: [{ type: 'text', text: '中'.repeat(890_000) }] }],
+  }
+  const first = await drain(adapter.stream(request))
+  assert.equal(first.at(-1).reason.kind, 'stop')
+  const firstUser = calls[0].body.messages.find((m) => m.role === 'user')
+  assert.match(String(firstUser.content), /\[上下文提醒\]/, 'first turn of a fingerprinted conversation must warn')
+
+  const second = await drain(adapter.stream(request))
+  assert.equal(second.at(-1).reason.kind, 'stop')
+  const secondUser = calls[1].body.messages.find((m) => m.role === 'user')
+  assert.doesNotMatch(String(secondUser.content), /\[上下文提醒\]/, 'same conversation must not warn twice')
+})
+
+test('C-ADP60 a different fingerprinted conversation warns independently', async () => {
+  resetRiskGuard()
+  const { adapter, calls } = adapterWith([
+    chatResponse({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] }),
+    chatResponse({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] }),
+  ], { config: { contextWarnRatio: 0.85 } })
+  const big = '中'.repeat(890_000)
+  await drain(adapter.stream({ model: 'deepseek-v4-pro-external', messages: [{ role: 'user', content: [{ type: 'text', text: big }] }] }))
+  await drain(adapter.stream({ model: 'deepseek-v4-pro-external', messages: [{ role: 'user', content: [{ type: 'text', text: `不同会话开头${big}` }] }] }))
+  const firstUser = calls[0].body.messages.find((m) => m.role === 'user')
+  const secondUser = calls[1].body.messages.find((m) => m.role === 'user')
+  assert.match(String(firstUser.content), /\[上下文提醒\]/)
+  assert.match(String(secondUser.content), /\[上下文提醒\]/, 'a distinct first message must be a distinct conversation')
 })

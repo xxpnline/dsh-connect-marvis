@@ -218,6 +218,27 @@ test('C-CLI14 429 is retryable RATE_LIMITED', () => {
   assert.equal(err.retryable, true)
 })
 
+test('C-CLI14b a 429 carries a usable Retry-After deadline', () => {
+  // The delay must survive into MarvisError.retryAfterMs so the adapter can hold the shared
+  // gate and DSH's retry gate can show/use the server's wait instead of guessing.
+  const seconds = classifyCloudError(429, null, new Headers({ 'retry-after': '7' }))
+  assert.equal(seconds.retryAfterMs, 7000)
+  assert.match(String(seconds.detail), /7000ms/)
+  const bodyMs = classifyCloudError(429, { code: 429, msg: 'slow down', retryAfterMs: 2500 })
+  assert.equal(bodyMs.retryAfterMs, 2500)
+  assert.match(String(bodyMs.detail), /2500ms/)
+  // A nonsense value must not become an authoritative zero wait.
+  assert.equal(classifyCloudError(429, null, new Headers({ 'retry-after': 'nonsense' })).retryAfterMs, undefined)
+})
+
+test('C-CLI14c a rate-limit error frame inside a 200 stream is RATE_LIMITED', () => {
+  // CLOUD-FACTS §4.1: the endpoint can put a failure inside an SSE frame while the HTTP status
+  // stays 200. Classifying by body code keeps a mid-stream 429 out of GATEWAY_ERROR.
+  assert.equal(classifyCloudError(200, { code: 429, msg: 'too many' }).code, CODES.RATE_LIMITED)
+  assert.equal(classifyCloudError(200, { code: 4100002, msg: '限流', retryAfter: '3' }).code, CODES.RATE_LIMITED)
+  assert.equal(classifyCloudError(200, { code: 4100002, msg: '限流', retryAfter: '3' }).retryAfterMs, 3000)
+})
+
 test('C-CLI15 5xx is retryable GATEWAY_ERROR', () => {
   for (const status of [500, 502, 503]) {
     const err = classifyCloudError(status, null)
@@ -666,11 +687,21 @@ test('C-CLI40 estimateCloudTokens prices ASCII and Chinese at the measured densi
   const ascii = estimateCloudTokens([{ role: 'user', content: 'a'.repeat(3550) }])
   assert.ok(ascii >= 1000 && ascii <= 1060, String(ascii))
 
-  // Natural Chinese prose measured ~0.64 tokens/char (30k mixed -> 15921), not the 250 that
-  // `length / 4` predicts. A single repeated ideograph is the 1.0 outlier; prose is the target.
-  const cjk = estimateCloudTokens([{ role: 'user', content: '汉'.repeat(1000) }])
-  assert.ok(cjk >= 640 && cjk <= 690, String(cjk))
-  assert.ok(cjk > 500, 'the old length/4 meter would have said 250')
+  // RE-MEASURED 2026-12-07 against the live endpoint. This test used to claim repeated
+  // ideographs were a "1.0 outlier" and prose the target, then assert 0.64 for a string of
+  // repeated 汉 — the confusion that shipped an under-counting constant. The endpoint puts
+  // repeated ideographs at ~1.001 tok/char and natural prose at ~0.573; the estimator now uses
+  // the DENSER value for every non-ASCII character, because under-counting a safety gate is
+  // the one error that kills a session.
+  const ideographs = estimateCloudTokens([{ role: 'user', content: '汉'.repeat(1000) }])
+  assert.ok(ideographs >= 1000 && ideographs <= 1080, String(ideographs))
+  assert.ok(ideographs > 950, 'the old 0.64 constant under-counted this by 36%')
+  // Natural prose is cheaper than repeated characters, and the estimator stays ABOVE it
+  // (conservative), never below.
+  const proseText = '这是一段自然的中文散文，用于测试分词密度。'
+  const prose = estimateCloudTokens([{ role: 'user', content: proseText.repeat(100) }])
+  const proseChars = [...proseText.repeat(100)].length
+  assert.ok(prose >= proseChars * 0.95, 'prose estimate must not under-count: ' + prose + ' for ' + proseChars + ' chars')
 })
 
 test('C-CLI41 estimateCloudTokens charges tool schemas and images', () => {

@@ -136,6 +136,12 @@ export async function runAction(o: ActionContext, action: string, req: ReqLike, 
   }
 }
 
+/** The namespace prefix; `web-routes.ts` re-exports it for its consumers. */
+export const WEB_ROUTE_PREFIX = '/marvis'
+
+// v1.25.0: the route table lives here, next to ACTION_PATHS and the dispatch it mirrors —
+// one module owns the whole action contract (path → id → handler), and web-routes.ts stays
+// under the 500-line structure cap it had already crossed at v1.24.36.
 /** Exported for the route table: one exact path, one action id. */
 export const ACTION_PATHS = Object.freeze({
   accountUse: '/marvis/account-use',
@@ -148,12 +154,98 @@ export const ACTION_PATHS = Object.freeze({
   accountsRedetect: '/marvis/accounts-redetect',
   poolPolicy: '/marvis/pool-policy',
   contextWarn: '/marvis/context-warn',
+  contextRescue: '/marvis/context-rescue',
   cloudImport: '/marvis/cloud-import',
   cloudSelect: '/marvis/cloud-select',
   cloudRemove: '/marvis/cloud-remove',
   cloudRename: '/marvis/cloud-rename',
   cloudLogin: '/marvis/cloud-login',
 })
+
+export interface RouteSpec {
+  id: string
+  path: string
+  kind: 'exact' | 'prefix'
+  methods: readonly string[]
+}
+
+/**
+ * THE route table. Order is load-bearing: `createWebRoutes` emits exactly this order and
+ * T44 asserts it, so appending is the only safe edit. `ACTION_INDEX` in the test file and
+ * any `routes[index]` use in scripts depend on it (never insert in the middle).
+ *
+ * `methods` is the contract the wrapper enforces (405) and the one the meta route publishes.
+ */
+export const ROUTE_PATHS = Object.freeze([
+  Object.freeze({ id: 'summary', path: `${WEB_ROUTE_PREFIX}/summary`, kind: 'exact', methods: Object.freeze(['GET']) }),
+  Object.freeze({ id: 'snapshots', path: `${WEB_ROUTE_PREFIX}/snapshots`, kind: 'exact', methods: Object.freeze(['GET']) }),
+  Object.freeze({ id: 'usage-days', path: `${WEB_ROUTE_PREFIX}/usage-days`, kind: 'exact', methods: Object.freeze(['GET']) }),
+  Object.freeze({ id: 'models', path: `${WEB_ROUTE_PREFIX}/models`, kind: 'exact', methods: Object.freeze(['GET']) }),
+  Object.freeze({ id: 'capabilities', path: `${WEB_ROUTE_PREFIX}/capabilities`, kind: 'exact', methods: Object.freeze(['GET']) }),
+  Object.freeze({ id: 'diagnostics', path: `${WEB_ROUTE_PREFIX}/diagnostics`, kind: 'exact', methods: Object.freeze(['GET']) }),
+  Object.freeze({ id: 'account-use', path: ACTION_PATHS.accountUse, kind: 'exact', methods: Object.freeze(['POST']) }),
+  Object.freeze({ id: 'account-remove', path: ACTION_PATHS.accountRemove, kind: 'exact', methods: Object.freeze(['POST']) }),
+  Object.freeze({ id: 'account-test', path: ACTION_PATHS.accountTest, kind: 'exact', methods: Object.freeze(['POST']) }),
+  Object.freeze({ id: 'account-refresh', path: ACTION_PATHS.accountRefresh, kind: 'exact', methods: Object.freeze(['POST']) }),
+  Object.freeze({ id: 'accounts-test-batch', path: ACTION_PATHS.accountsTestBatch, kind: 'exact', methods: Object.freeze(['POST']) }),
+  Object.freeze({ id: 'accounts-export', path: ACTION_PATHS.accountsExport, kind: 'exact', methods: Object.freeze(['POST']) }),
+  Object.freeze({ id: 'accounts-import', path: ACTION_PATHS.accountsImport, kind: 'exact', methods: Object.freeze(['POST']) }),
+  Object.freeze({ id: 'accounts-redetect', path: ACTION_PATHS.accountsRedetect, kind: 'exact', methods: Object.freeze(['POST']) }),
+  Object.freeze({ id: 'activity', path: `${WEB_ROUTE_PREFIX}/activity`, kind: 'exact', methods: Object.freeze(['GET']) }),
+  Object.freeze({ id: 'pool', path: `${WEB_ROUTE_PREFIX}/pool`, kind: 'exact', methods: Object.freeze(['GET']) }),
+  Object.freeze({ id: 'pool-policy', path: ACTION_PATHS.poolPolicy, kind: 'exact', methods: Object.freeze(['POST']) }),
+  // Appended last on purpose: it keeps every action index above stable.
+  Object.freeze({ id: 'routes', path: `${WEB_ROUTE_PREFIX}/routes`, kind: 'exact', methods: Object.freeze(['GET']) }),
+  // v0.8 cloud account vault. Append-only, same reason as `routes` above.
+  Object.freeze({ id: 'cloud-accounts', path: `${WEB_ROUTE_PREFIX}/cloud-accounts`, kind: 'exact', methods: Object.freeze(['GET']) }),
+  Object.freeze({ id: 'cloud-authorize', path: `${WEB_ROUTE_PREFIX}/cloud-authorize`, kind: 'exact', methods: Object.freeze(['GET']) }),
+  Object.freeze({ id: 'cloud-import', path: `${WEB_ROUTE_PREFIX}/cloud-import`, kind: 'exact', methods: Object.freeze(['POST']) }),
+  Object.freeze({ id: 'cloud-select', path: `${WEB_ROUTE_PREFIX}/cloud-select`, kind: 'exact', methods: Object.freeze(['POST']) }),
+  Object.freeze({ id: 'cloud-remove', path: `${WEB_ROUTE_PREFIX}/cloud-remove`, kind: 'exact', methods: Object.freeze(['POST']) }),
+  Object.freeze({ id: 'cloud-rename', path: `${WEB_ROUTE_PREFIX}/cloud-rename`, kind: 'exact', methods: Object.freeze(['POST']) }),
+  Object.freeze({ id: 'cloud-login', path: `${WEB_ROUTE_PREFIX}/cloud-login`, kind: 'exact', methods: Object.freeze(['POST']) }),
+  // v0.9: probe (and top up) the lease of every vaulted login. POST so it can carry a single
+  // `openid`; without a body it walks the whole vault.
+  Object.freeze({ id: 'cloud-check', path: `${WEB_ROUTE_PREFIX}/cloud-check`, kind: 'exact', methods: Object.freeze(['POST']) }),
+  // v1.1: the console opens a QR round itself — a headless browser paints the vendor's code and
+  // the callback is read back from the address bar, so nobody has to paste a URL.
+  Object.freeze({ id: 'cloud-qr-start', path: `${WEB_ROUTE_PREFIX}/cloud-qr-start`, kind: 'exact', methods: Object.freeze(['POST']) }),
+  Object.freeze({ id: 'cloud-qr-poll', path: `${WEB_ROUTE_PREFIX}/cloud-qr-poll`, kind: 'exact', methods: Object.freeze(['POST']) }),
+  Object.freeze({ id: 'cloud-qr-cancel', path: `${WEB_ROUTE_PREFIX}/cloud-qr-cancel`, kind: 'exact', methods: Object.freeze(['POST']) }),
+  // v1.15: per-account credit readings. A read, not an action: it changes nothing on the
+  // server, and the panel polls it next to `/cloud-accounts`.
+  Object.freeze({ id: 'cloud-wallets', path: `${WEB_ROUTE_PREFIX}/cloud-wallets`, kind: 'exact', methods: Object.freeze(['GET']) }),
+  Object.freeze({ id: 'cloud-pool', path: `${WEB_ROUTE_PREFIX}/cloud-pool`, kind: 'exact', methods: Object.freeze(['GET']) }),
+  // v1.24.36: the settings console writes the near-window reminder through DSH's settings
+  // service. Appended last so every pre-existing route index stays stable.
+  Object.freeze({ id: 'context-warn', path: ACTION_PATHS.contextWarn, kind: 'exact', methods: Object.freeze(['POST']) }),
+  // v1.25.0: overflow-rescue toggle. Appended last so every pre-existing index stays stable.
+  Object.freeze({ id: 'context-rescue', path: ACTION_PATHS.contextRescue, kind: 'exact', methods: Object.freeze(['POST']) }),
+])
+
+export const ACTION_IDS = new Set([
+  'account-use',
+  'account-remove',
+  'account-test',
+  'account-refresh',
+  'accounts-test-batch',
+  'accounts-export',
+  'accounts-import',
+  'accounts-redetect',
+  'pool-policy',
+  'cloud-import',
+  'cloud-select',
+  'cloud-remove',
+  'cloud-rename',
+  'cloud-login',
+  'cloud-check',
+  'cloud-qr-start',
+  'cloud-qr-poll',
+  'cloud-qr-cancel',
+  'context-warn',
+  'context-rescue',
+])
+
 
 export { maskAccount }
 export { policyPath, readPolicy } from './pool.js'

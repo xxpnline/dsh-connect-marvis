@@ -48,6 +48,13 @@ export interface MarvisConfig {
    * sent as a chat message. The reminder has to arrive while there is still room to act.
    */
   contextWarnRatio: number
+  /**
+   * Fold history through the host's compaction service on a CONFIRMED context overflow
+   * (v1.25.0, structural port of workbuddy's context-rescue). Default ON: on profiles where
+   * the automatic compaction bundle is disabled, this is the only thing that keeps a long
+   * session alive. Never trims on an estimate; inert when the host services are absent.
+   */
+  contextRescue: boolean
   customModels: CustomModel[]
   limiterEnabled: boolean
   maxConcurrent: number
@@ -103,6 +110,7 @@ export const DEFAULTS = Object.freeze({
   quotaTtlMs: 60000,
   maxRetries: 1,
   contextWarnRatio: 0.85,
+  contextRescue: true,
   customModels: [] as CustomModel[],
   limiterEnabled: true,
   maxConcurrent: 1,
@@ -203,6 +211,7 @@ export function normalizeConfig(input: RawConfig = {}): MarvisConfig {
     quotaTtlMs: toInt(quota.ttlMs ?? raw.quotaTtlMs, DEFAULTS.quotaTtlMs),
     maxRetries: Number.isFinite(Number(raw.maxRetries)) ? Math.max(0, Math.min(5, Number(raw.maxRetries))) : DEFAULTS.maxRetries,
     contextWarnRatio: normalizeRatio(raw.contextWarnRatio, DEFAULTS.contextWarnRatio),
+    contextRescue: raw.contextRescue !== false,
     customModels: Array.isArray(raw.customModels)
       ? raw.customModels
           .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object' && typeof (m as Record<string, unknown>).id === 'string' && String((m as Record<string, unknown>).id).trim()))
@@ -301,6 +310,7 @@ export const VOLATILE_FIELDS = Object.freeze([
   'budgetEnabled',
   'budgetDailyTokens',
   'contextWarnRatio',
+  'contextRescue',
 ] as const)
 
 /** Descriptions double as the settings card's help text, so they say what changes when. */
@@ -334,6 +344,11 @@ const FIELD_META: Record<string, { type: 'boolean' | 'number'; default: boolean 
     type: 'number',
     default: DEFAULTS.contextWarnRatio,
     description: 'When a request is estimated to use this fraction of the model window, inject one reminder asking the user to compress the conversation (0 = off; default 0.85). Once the window is exceeded the model cannot run, so the reminder must arrive before that.',
+  },
+  contextRescue: {
+    type: 'boolean',
+    default: DEFAULTS.contextRescue,
+    description: 'On a confirmed context overflow, fold the oldest history through the host compaction service (chunks of at most 35% of the window, down to 60%, at most 8 folds) and resend. Needs the host tokenMeter/compaction/agents services; inert without them. Never trims history on an estimate.',
   },
 }
 
@@ -372,6 +387,7 @@ const DICT_TYPES: Record<string, string> = {
   autoSwitch: 'boolean',
   maxSwitchesPerCall: 'integer 0..5',
   contextWarnRatio: 'number',
+  contextRescue: 'boolean',
   usageRefreshMs: 'number',
   quotaLowPct: 'number',
 }
