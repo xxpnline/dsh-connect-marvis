@@ -15,24 +15,7 @@
  * is last and its `reason` is an object.
  */
 
-import { CODES, MarvisError, cloudMessageFor, contextFoldSkippedNote, contextOverflowDetail, contextFoldedNote, contextRescueFailedNote, contextWarningDetail, toFailure } from './errors.js'
-import type { ContextRescue, RescueAgent } from './context-rescue.js'
-import { RESCUE_MAX_ROUNDS } from './context-rescue.js'
-import {
-  FOLD_CHUNK_FRACTION,
-  FOLD_MAX_ROUNDS,
-  FOLD_TARGET_FRACTION,
-  FOLD_TAIL_FRACTION,
-  applyFold,
-  planFold,
-  summarizeInstruction,
-  summaryMessage,
-  takeFoldChunk,
-  oversizedIndexes,
-  isSafeCut,
-  isToolBalanced,
-} from './local-fold.js'
-import { createReminderStore } from './reminder-store.js'
+import { CODES, MarvisError, cloudMessageFor, contextOverflowDetail, toFailure } from './errors.js'
 import { imageTargetFor, DEFAULT_MAX_REQUEST_BYTES, DEFAULT_MAX_REQUEST_PIXELS } from './cloud-images.js'
 import { CloudClient, CLOUD_MAX_OUTPUT_TOKENS, estimateCloudTokens, readSse, toCloudUsage, TOKENS_PER_IMAGE } from './cloud-client.js'
 import { clearRiskGuard, noteRiskBlock, riskRemainingMs } from './cloud-guard.js'
@@ -58,33 +41,6 @@ const CLOUD_IDLE_TIMEOUT_MS = 60_000
 function positiveOr(value: unknown, fallback: number): number {
   const n = Number(value)
   return Number.isFinite(n) && n > 0 ? n : fallback
-}
-
-/**
- * Stable conversation fingerprint for the near-window reminder (v1.24.42, playbook §6.2).
- *
- * Uses the first `user`/`system` message's text, capped at 200 chars — the same shape the other
- * long-context providers use when the host cannot be relied on to pass a `sessionId`. Returns
- * `null` when there is no text to key on; in that case the reminder is skipped rather than fired
- * on every turn. Callers should prefer `options.sessionId` when present.
- */
-function conversationFingerprint(messages: readonly CloudMessage[]): string | null {
-  for (const message of messages) {
-    if (message.role !== 'user' && message.role !== 'system') continue
-    const content = message.content
-    let text = ''
-    if (typeof content === 'string') text = content
-    else if (Array.isArray(content)) {
-      for (const part of content) {
-        if (part && (part as { type?: string }).type === 'text' && typeof (part as { text?: unknown }).text === 'string') {
-          text += (part as { text: string }).text
-        }
-      }
-    }
-    if (text.length === 0) continue
-    return `${message.role}:${text.slice(0, 200)}`
-  }
-  return null
 }
 
 // ---- chunk shapes (self-contained so DTS can name them) ---------------------
@@ -196,32 +152,6 @@ interface ToolSchemaLike {
   parameters?: unknown
 }
 
-/** What one fold attempt concluded (v1.26.0). */
-type FoldOutcome =
-  | { kind: 'folded'; messages: MessageLike[]; folded: number; report: { rounds: number; messages: number; before: number; after: number } }
-  | { kind: 'skipped'; reason: 'disabled' | 'no-session' | 'no-history' | 'nested' | 'summary-failed' }
-
-/**
- * How many leading messages of a foldable prefix must be kept verbatim.
- *
- * A message (or tool-call/result pair) that alone exceeds the chunk budget can never be
- * summarized. Re-planning it produces the same split every round, so the caller must step past
- * it and fold what follows. This returns the smallest prefix whose removal leaves something
- * foldable, or 0 when even that does not help.
- */
-export function firstSkippablePrefix(
-  old: readonly MessageLike[],
-  chunkBudget: number,
-  estimate: (slice: readonly MessageLike[]) => number,
-): number {
-  for (let keep = 1; keep < old.length; keep += 1) {
-    if (!isSafeCut(old, keep)) continue
-    const rest = old.slice(keep)
-    if (rest.length === 0) return 0
-    if (estimate(rest) > chunkBudget) return keep
-  }
-  return 0
-}
 interface GenerateOptionsLike {
   provider?: string
   model?: string
@@ -346,18 +276,6 @@ export interface CloudAdapterOptions {
    * error the user actually sees.
    */
   paceRateLimit?: (retryAfterMs: number) => void
-  /**
-   * Resolve the host-side context-overflow rescue (v1.25.0). Omitted — or resolving to
-   * `undefined` — leaves the adapter exactly as it was: an overflow is reported and the
-   * host's own recovery (when registered) decides. Read per attempt: plugin load order
-   * decides when the host services exist.
-   */
-  resolveContextRescue?: () => ContextRescue | undefined
-  /**
-   * Resolve the live agent for a session, so a successful fold can re-derive the request
-   * messages from the smaller surface. Absent in a bare unit test.
-   */
-  resolveAgent?: (sessionId: string) => RescueAgent | undefined
 }
 
 const LOCALE_NAME = { 'zh-CN': 'Marvis 云端（免客户端）', en: 'Marvis Cloud (client-free)' }
@@ -408,40 +326,6 @@ export class CloudAdapter {
   /** DSH's "show reasoning" preference; absent means the DSH default (false). */
   readonly #showReasoning: boolean
   readonly #maxRetries: number
-  /**
-   * Near-window reminder (v1.24.35).
-   *
-   * 0 disables it. The production default is 0.85 (config.ts). A reminder after the window is
-   * exceeded would be useless — the model cannot run — so this fires while the request still fits.
-   */
-  readonly #contextWarnRatio: number
-  /** Host-side overflow rescue (v1.25.0); undefined keeps the pre-rescue behaviour. */
-  readonly #resolveContextRescue: (() => ContextRescue | undefined) | undefined
-  /** Live agent lookup for post-fold message re-derivation. */
-  readonly #resolveAgent: ((sessionId: string) => RescueAgent | undefined) | undefined
-  /** Whether the rescue may run at all; read live so a settings write applies next request. */
-  readonly #rescueEnabled: () => boolean
-  /**
-   * One reminder per conversation, not per request.
-   *
-   * v1.24.42: keyed by `options.sessionId` when the host supplies one, otherwise by a stable
-   * fingerprint of the conversation's first user/system turn (playbook §6.2). The cloud adapter
-   * does not control whether DSH forwards `sessionId`; when it does not, a hard-only `sessionId`
-   * gate made the near-window reminder silently never fire — a growing conversation hit the
-   * context wall with no warning at all. A fingerprint degrades gracefully (a regenerated first
-   * message may remind twice) which is strictly better than never reminding.
-   */
-  readonly #warnedSessions = new Set<string>()
-  /**
-   * Durable "already reminded" ledger (v1.26.6). The in-memory Set above is correct within one
-   * process and forgets everything on restart, so a long conversation was nudged again after
-   * every DSH restart. This one survives, and stores only a hash of the conversation key.
-   */
-  readonly #reminderStore = createReminderStore(() => ({
-    home: this.#home,
-    env: process.env,
-    config: this.#config as { stateDir?: string } | undefined,
-  }))
   /**
    * v1.20: the cloud route ran without any timeout — a stalled socket held a turn open until
    * the user killed it. The same two numbers the gateway path honours (config.ts) now apply
@@ -513,15 +397,6 @@ export class CloudAdapter {
     this.#showReasoning = reasoning === true
     const retries = Number(options.maxRetries ?? options.config?.maxRetries)
     this.#maxRetries = Number.isFinite(retries) && retries >= 0 ? Math.min(5, Math.floor(retries)) : 1
-    // Absent config means a bare unit test: keep the reminder off rather than inject notes into
-    // request bodies that were not written for it. Production always passes normalised config.
-    const warnRatio = Number(options.config?.contextWarnRatio ?? 0)
-    this.#contextWarnRatio = Number.isFinite(warnRatio) ? Math.max(0, Math.min(0.99, warnRatio)) : 0
-    this.#resolveContextRescue = options.resolveContextRescue
-    this.#resolveAgent = options.resolveAgent
-    // Explicit `false` (config or a test double) is the only thing that turns it off; an
-    // absent config keeps the production default ON. Read per call, never snapshotted.
-    this.#rescueEnabled = () => options.config?.contextRescue !== false
     this.#requestTimeoutMs = positiveOr(options.config?.requestTimeoutMs, CLOUD_REQUEST_TIMEOUT_MS)
     this.#idleTimeoutMs = positiveOr(options.config?.idleTimeoutMs, CLOUD_IDLE_TIMEOUT_MS)
     this.#pace = options.pace
@@ -934,298 +809,6 @@ export class CloudAdapter {
   }
 
   /**
-   * Fold history for one CONFIRMED overflow, host rescue first, adapter-local fold second.
-   *
-   * v1.25.0 tried the host `compaction` service. That is correct where the service is on the
-   * host plane, and inert where it is not: `dsh-web-app` disables the host-plane compaction
-   * rows and re-mounts them inside each Agent preset's `isolate: { compaction: true }` scope,
-   * and Cordis resolves a service through the READING context's isolation label — so a plugin
-   * on the host plane gets `undefined` from `ctx.get('compaction')`, while `tokenMeter` and
-   * `agents` (which stay host-plane) still resolve. Measured 2026-12-07: eight real sessions
-   * hit CONTEXT_WINDOW_EXCEEDED with zero `compaction/start` events.
-   *
-   * So when the host rescue cannot run, v1.26.0 summarizes the oldest history ITSELF: one
-   * bounded summarization request per chunk, through this same adapter, with
-   * `purpose: 'fold-summary'` so the summarization request can never start a nested fold.
-   * The result is the same substitution the host compaction transaction performs — one
-   * summary message standing in for the oldest span — except it lives in this request only
-   * and the durable history is left untouched.
-   *
-   * @returns the folded message list, or null when nothing could be folded.
-   */
-  async #foldHistory(
-    options: GenerateOptionsLike,
-    model: CloudModel,
-    window: number,
-    pressureTokens: number,
-    signal?: AbortSignal,
-  ): Promise<FoldOutcome> {
-    if (!this.#rescueEnabled()) return { kind: 'skipped', reason: 'disabled' }
-    if (options.purpose === 'compaction' || options.purpose === 'fold-summary') return { kind: 'skipped', reason: 'nested' }
-
-    // Stage 1: the host's own transaction, when this profile exposes it.
-    const sessionId = options.sessionId
-    if (typeof sessionId === 'string' && sessionId !== '') {
-      const rescue = this.#resolveContextRescue?.()
-      if (rescue) {
-        try {
-          if (await rescue.rescue(sessionId, window, pressureTokens)) {
-            const rederived = this.#rederiveRequest(options)
-            if (rederived) return { kind: 'folded', messages: rederived.messages, folded: 1, report: { rounds: 1, messages: 0, before: pressureTokens, after: pressureTokens } }
-          }
-        } catch (error: unknown) {
-          // An inert or failing host rescue must not block the local fold — but a CANCELLED
-          // turn must not silently continue folding either.
-          if (error instanceof MarvisError && error.code === CODES.ABORTED) throw error
-        }
-      }
-    }
-
-    // Stage 2: fold here, where the whole history already is.
-    const local = await this.#foldLocally(options, model, window, signal)
-    if (local !== null && 'messages' in local) {
-      return { kind: 'folded', messages: local.messages, folded: local.folded, report: local.report }
-    }
-    // A summary that was attempted and failed is a different answer from "this history has
-    // nothing foldable"; the refusal text has to tell them apart (v1.26.4).
-    if (local !== null && 'failure' in local) return { kind: 'skipped', reason: 'summary-failed' }
-    return { kind: 'skipped', reason: 'no-history' }
-  }
-
-  /**
-   * Summarize the oldest history until the request fits, chunk by chunk.
-   *
-   * Every bound is deliberate and mirrors the measured host design: the tail keeps roughly the
-   * most recent third, each chunk covers at most 35% of the window, the loop stops at 60% of
-   * the window or after {@link FOLD_MAX_ROUNDS} summaries, and a summary that fails is skipped
-   * rather than aborting the whole rescue.
-   */
-  /**
-   * How much of the foldable prefix must be kept verbatim because summarizing it makes no
-   * progress — the first index where folding the REST would actually shrink the request.
-   *
-   * @returns a positive count of messages to keep, or 0 when no such split exists.
-   */
-  #firstSkippablePrefixLength(plan: { old: readonly MessageLike[]; tail: readonly MessageLike[] }, chunkBudget: number, estimate: (slice: readonly MessageLike[]) => number): number {
-    return firstSkippablePrefix(plan.old, chunkBudget, estimate)
-  }
-
-  async #foldLocally(
-    options: GenerateOptionsLike,
-    model: CloudModel,
-    window: number,
-    signal?: AbortSignal,
-  ): Promise<{ messages: MessageLike[]; folded: number; report: { rounds: number; messages: number; before: number; after: number } } | { failure: 'summary-failed' } | null> {
-    let messages = Array.isArray(options.messages) ? [...options.messages] : []
-    if (messages.length < 2) return null
-
-    const target = Math.floor(window * FOLD_TARGET_FRACTION)
-    const tailBudget = Math.floor(window * FOLD_TAIL_FRACTION)
-    // The summarization request must leave room for its own instruction and answer.
-    // v1.27.7: raised from 2048. A chunk is ~35% of the window (~350k tokens on a 1M model), so
-    // a 2k-token summary compresses 171:1 — measured, and far too coarse to keep the decisions,
-    // file names and open errors a session needs to continue. The trade-off was measured before
-    // changing it: going to 8k tokens improves the ratio to 43:1 while needing the SAME number
-    // of fold rounds (20 -> 21 on a 4,000-turn history), because a bigger summary is still tiny
-    // next to the chunk it replaces. The extra cost is output tokens only (~170k for a 7.5M-token
-    // history), paid once per fold, against losing the session.
-    const summaryCeiling = Math.min(8192, Math.max(1024, Math.floor(target * 0.02)))
-    // v1.26.4: the chunk budget is bounded by what ONE SUMMARY REQUEST can actually carry.
-    //
-    // A chunk of 35% of the window is fine when history is made of many small messages, but a
-    // single large tool result can make the chunk alone exceed the window. The summary request
-    // then fails its own pre-flight and the fold silently gives up — measured: a 700k-character
-    // tool result produced a 1.03M-token chunk, the summary was refused, and the user got the
-    // "no foldable range" refusal with zero requests attempted.
-    //
-    // The instruction itself costs tokens, so reserve for it plus the answer's ceiling.
-    const instructionCost = estimateCloudTokens([{ role: 'user', content: [{ type: 'text', text: summarizeInstruction(this.#locale) }] }])
-    const chunkBudget = Math.max(
-      summaryCeiling * 4,
-      Math.floor(Math.min(window * FOLD_CHUNK_FRACTION, window - summaryCeiling - instructionCost - 1024)),
-    )
-    const estimate = (slice: readonly MessageLike[]): number =>
-      estimateCloudTokens(this.#buildMessages({ ...options, messages: [...slice] }).messages)
-
-    const originalEstimate = estimate(messages)
-    let foldedMessages = 0
-    let folded = 0
-    for (let round = 0; round < FOLD_MAX_ROUNDS; round += 1) {
-      // A fold can run for minutes on a huge history, and each round is a real request. Stop as
-      // soon as the caller has cancelled instead of finishing the remaining rounds.
-      if (signal?.aborted === true) throw new MarvisError(CODES.ABORTED)
-      const total = estimate(messages)
-      if (total <= target) break
-      const plan = planFold(messages, tailBudget, target, estimate)
-      if (!plan) break
-      // A message that ALONE busts the chunk budget can never be summarized: no arrangement of
-      // summaries replaces it. Walk past it and fold the rest, so one huge tool result does not
-      // condemn an otherwise foldable session. Measured: a 700k-character tool result made the
-      // chunk 1.03M tokens, the summary request was refused, and the session died with
-      // "no foldable range" while it was one skipped message away from being rescued.
-      const chunk = takeFoldChunk(plan.old, chunkBudget, estimate)
-      if (!chunk) break
-      // STAGNATION GUARD (v1.26.4). An oversized message at the head of the foldable prefix
-      // cannot be summarized, and `takeFoldChunk` legitimately returns a tiny chunk before it.
-      // Summarizing that tiny chunk leaves the huge message in exactly the same place, so the
-      // next round replans the identical split — measured: 64 summary requests, each folding
-      // 2 messages, with the request total never moving off 1.03M.
-      //
-      // The fix is to stop trying to summarize that message and instead KEEP it verbatim,
-      // folding only what comes after it. A message bigger than one summary request is
-      // structural; the fold's job is to shrink everything else around it.
-      // PROGRESS GUARD, not a size guess. Whether a chunk is "too small to matter" depends on
-      // the estimator, the window and the message granularity, so the loop measures what it
-      // actually achieved: if folding this chunk would not move the total meaningfully, the
-      // head of the prefix is unsummarizable and the fold must keep it verbatim instead of
-      // re-planning the identical split forever (measured: 64 identical summary requests).
-      const before = estimate(messages)
-      const projected = applyFold('', [...plan.old.slice(chunk.length), ...plan.tail])
-      const after = estimate(projected)
-      if (before - after < Math.max(1024, Math.floor(before * 0.02))) {
-        const skip = firstSkippablePrefix(plan.old, chunkBudget, estimate)
-        if (skip <= 0) break
-        messages = [...plan.old.slice(0, skip), ...plan.tail]
-        continue
-      }
-      const summary = await this.#summarizeChunk({ ...options, messages: chunk }, model, summaryCeiling, signal)
-      if (!summary) {
-        // Distinguish "the fold could not run" from "the fold ran and the summary failed".
-        // The generic refusal text sent the reader looking for a history problem that was not
-        // there; this reason lets the refusal say what actually happened.
-        // v1.26.8: returned, not stored — the adapter is shared by every conversation.
-        return { failure: 'summary-failed' }
-      }
-      // Anything the chunk budget did not cover STAYS, verbatim, between the summary and the
-      // tail. Dropping it would delete history that was never summarized.
-      const next = applyFold(summary, [...plan.old.slice(chunk.length), ...plan.tail], `${chunk.length} 条`) as MessageLike[]
-      // A REUSED tool call id cannot be summarized safely (see pinnedIndexes): if folding this
-      // chunk would orphan a later reply, keep the chunk verbatim and fold what follows instead.
-      // Measured: 158 such ids in one session; abandoning the whole fold there costs the user
-      // the entire turn, while skipping the group costs only that group's detail.
-      if (!isToolBalanced(next)) {
-        // This chunk cannot be summarized without orphaning a later reply (a reused tool call
-        // id — see pinnedIndexes). Stop folding rather than emit a request the gateway will
-        // refuse: whatever was folded so far still shrinks the request, and the caller reports
-        // the real reason instead of a mysterious 11111.
-        break
-      }
-      messages = next
-      foldedMessages += chunk.length
-      folded += 1
-    }
-    if (folded === 0) return null
-    // v1.26.8: returned, not stored on the instance. The adapter is a SINGLETON serving every
-    // conversation in the process, so a field here is shared mutable state: two turns folding
-    // at once could read each other's report (or clear it before its owner sent). The value now
-    // travels with the call that produced it.
-    return {
-      messages,
-      folded,
-      report: {
-        rounds: folded,
-        messages: foldedMessages,
-        before: originalEstimate,
-        after: estimate(messages),
-      },
-    }
-  }
-
-  /**
-   * Ask the model to condense one chunk of history.
-   *
-   * Runs through this same adapter with `purpose: 'fold-summary'`, which is what stops the
-   * summarization request from starting a nested fold. The response is collected as text only:
-   * tool calls in a summary answer are not folded into the summary, because a summary is prose
-   * by construction and a replayed call would be a fabricated one.
-   *
-   * @returns the summary text, or null when the request failed or produced nothing usable.
-   */
-  async #summarizeChunk(
-    chunkOptions: GenerateOptionsLike,
-    model: CloudModel,
-    maxTokens: number,
-    signal?: AbortSignal,
-  ): Promise<string | null> {
-    const instruction: MessageLike = {
-      role: 'user',
-      content: [{ type: 'text', text: summarizeInstruction(this.#locale) }],
-    }
-    const parts: string[] = []
-    try {
-      // A summary is TEXT. The chunk may carry hundreds of image blocks, and resolving them all
-      // for a request whose answer is prose wasted 486 store reads on a 237-image session
-      // (measured) — and inflated the summary request towards the window. Strip the pictures
-      // and keep their place with a marker so the summarizer still knows one was there.
-      const textOnly = (chunkOptions.messages ?? []).map((message) => {
-        const blocks = Array.isArray(message.content) ? (message.content as ContentBlockLike[]) : null
-        if (blocks === null || !blocks.some((block) => block?.type === 'image')) return message
-        const kept = blocks.map((block) => (block?.type === 'image'
-          ? { type: 'text', text: '[图片：摘要不包含图像内容]' }
-          : block))
-        return { ...message, content: kept }
-      })
-      const stream = this.stream({
-        ...chunkOptions,
-        messages: [...textOnly, instruction],
-        // No tools: a tool schema would let the model answer the instruction with a call
-        // instead of prose.
-        tools: undefined,
-        maxTokens,
-        purpose: 'fold-summary',
-        ...(signal === undefined ? {} : { signal }),
-      } as GenerateOptionsLike)
-      for await (const event of stream) {
-        if (event.type === 'text-delta') parts.push(event.text)
-        else if (event.type === 'finish') {
-          // An abort arrives as a FINISH EVENT, not as a throw: the nested stream classifies a
-          // cancelled call as `{kind:'aborted'}` and a failed one as `{kind:'error'}`.
-          // Returning null for both would turn a cancelled summarization into "the summary could
-          // not be produced", which the caller then reports as a fold failure. Re-throw the
-          // cancellation instead so it keeps its own meaning.
-          if (event.reason.kind === 'aborted') throw new MarvisError(CODES.ABORTED)
-          if (event.reason.kind === 'error') return null
-        }
-      }
-    } catch {
-      // A CANCELLED summarization is not a failed one. Swallowing the abort here made the
-      // cancel indistinguishable from "the summary could not be produced", and the turn then
-      // carried on with the original oversized request (measured: abort during a fold still
-      // finished with reason 'stop'). Re-throw so the caller sees the real cause.
-      if (signal?.aborted === true) throw new MarvisError(CODES.ABORTED)
-      return null
-    }
-    if (signal?.aborted === true) throw new MarvisError(CODES.ABORTED)
-    const text = parts.join('').trim()
-    return text.length > 0 ? text : null
-  }
-
-  /**
-   * Re-derive the request messages from the folded surface.
-   *
-   * `session.deriveMessages()` is the same derivation the agent loop itself uses to build a
-   * request, so the rebuilt list is exactly what the host would send on its own retry —
-   * compact-checkpoint summaries included, offloaded images projected. System prompt, tools,
-   * model and sampling options are carried over unchanged from the original request.
-   * Returns null when any piece is missing; the caller then reports the original overflow.
-   */
-  #rederiveRequest(options: GenerateOptionsLike): { messages: MessageLike[] } | null {
-    const sessionId = options.sessionId
-    if (typeof sessionId !== 'string' || sessionId === '') return null
-    const agent = this.#resolveAgent?.(sessionId)
-    const session = agent?.session
-    const derive = session?.deriveMessages
-    if (typeof derive !== 'function') return null
-    try {
-      const messages = derive.call(session)
-      if (!Array.isArray(messages) || messages.length === 0) return null
-      return { messages: messages as MessageLike[] }
-    } catch {
-      return null
-    }
-  }
-
-  /**
    * Classify a failure that happened while the body was being read.
    *
    * `#transportError` only wraps the fetch itself; everything after it (SSE parsing, the idle
@@ -1542,21 +1125,8 @@ export class CloudAdapter {
       return
     }
 
-    // v1.25.0 rescue loop: prepare → pre-flight → send, re-entered after a successful fold.
-    // WorkBuddy's context-rescue folds and lets the HOST retry; on this profile the host's
-    // overflow recovery is disabled (billion-context `compaction-basic.auto: false`), so the
-    // retry must happen here, inside the same call, against the re-derived smaller surface.
-    let response: Response
-    let rescueAttempted = false
-    let foldSkipReason: 'disabled' | 'no-session' | 'no-history' | 'nested' | 'summary-failed' | null = null
-    // v1.26.8: per-call, not instance state — see the note on #foldLocally.
-    let foldReport: { rounds: number; messages: number; before: number; after: number } | null = null
-    // The request as it arrived, kept so a fold that fails the tool-balance guard can be undone.
-    const originalMessagesBeforeFold = options.messages
-    // One byte cache for the whole call (v1.26.9): every fold round re-plans the message list,
-    // and each plan used to re-resolve every attachment from the host store.
+    // One byte cache for the whole call: re-resolves every attachment once per call.
     const imageCache = new Map<string, { data: string; mediaType: string } | null>()
-    rescueLoop: for (let attempt = 0; ; attempt += 1) {
       const images = await this.#resolveImages(options, options.signal, imageCache)
       const built = this.#buildMessages(options, images)
       const messages = built.messages
@@ -1585,92 +1155,17 @@ export class CloudAdapter {
       // again in ~500ms. A local, honest refusal is the only correct outcome — the request is
       // deterministic and no account or retry can change it.
       //
-      // v1.25.0: an overflow now has a way out BEFORE the refusal — #foldHistory drives the
-      // host's own compaction service (which stays mounted even when its AUTO trigger is
-      // disabled by billion-context). Only when no fold is possible does the refusal stand,
-      // and then the user still has `compress` or a larger-window model.
       const promptTokens = estimateCloudTokens(messages, tools)
       if (promptTokens + maxTokens > model.contextWindow) {
-        // v1.25.0: a confirmed local overflow is the rescue's FIRST trigger. Fold the oldest
-        // history through the host's compaction service and re-derive the request from the
-        // smaller surface; only when no fold is possible does the honest local refusal stand.
-        // This never trims on an estimate below the window — the guard above is the same
-        // deterministic refusal v1.24.33 measured, now with a way out before it fires.
-        const attemptFold = attempt < RESCUE_MAX_ROUNDS
-          ? await this.#foldHistory(options, model, model.contextWindow, promptTokens, options.signal)
-          : { kind: 'skipped' as const, reason: 'no-history' as const }
-        if (attemptFold.kind === 'folded') {
-          rescueAttempted = true
-          foldReport = attemptFold.report
-          options = { ...options, messages: attemptFold.messages }
-          continue rescueLoop
-        }
-        foldSkipReason = attemptFold.reason
         yield* finishError(new MarvisError(CODES.CONTEXT_WINDOW_EXCEEDED, {
           detail: contextOverflowDetail({
             estimated: promptTokens,
             reserved: maxTokens,
             window: model.contextWindow,
             model: model.id,
-          }) + (rescueAttempted
-          ? ` ${contextRescueFailedNote()}。`
-          : foldSkipReason ? ` ${contextFoldSkippedNote(foldSkipReason)}。` : ''),
+          }),
         }))
         return
-      }
-
-      // v1.26.5: if a fold just changed the history, say so in the request that goes out.
-      // Injected here (not in the fold loop) so it lands exactly once per request, after any
-      // number of fold rounds, and carries the REAL before/after numbers.
-      if (foldReport !== null) {
-        // FINAL GUARD (v1.27.0): a fold must never produce a request the gateway will refuse as
-        // an "orphan tool message". Real transcripts reuse tool call ids, so the cut rule alone
-        // cannot promise this — the assembled list is checked instead. On failure the fold is
-        // abandoned and the original (unfolded) request goes out, which is the honest outcome:
-        // the overflow refusal then explains itself instead of a mysterious 11111.
-        if (!isToolBalanced(messages as never)) {
-          // A fold that breaks tool pairing must be discarded, NOT retried: retrying re-enters
-          // the same fold from the same starting point and loops (measured: 8 identical summary
-          // requests, converging on nothing). planFold now guarantees a balanced tail, so this
-          // is a belt-and-braces check; if it ever fires, the honest refusal goes out instead.
-          return void (yield* finishError(new MarvisError(CODES.CONTEXT_WINDOW_EXCEEDED, {
-            detail: contextOverflowDetail({ estimated: promptTokens, reserved: maxTokens, window: model.contextWindow, model: model.id })
-              + ` ${contextRescueFailedNote()}。`,
-          })))
-        }
-        this.#foldSystemPrefix(messages, contextFoldedNote(foldReport))
-        foldReport = null
-      }
-
-      // v1.24.35: warn while the conversation can still run.
-      //
-      // The old failure text told the user to compress the conversation, but once the window is
-      // exceeded the model cannot produce a turn — that instruction can never be sent. The only
-      // useful moment is before the wall, so the reminder is injected into a request that still
-      // fits. `256` covers the note's own tokens; the 0.85 default leaves room to act.
-      // v1.24.42: prefer the host sessionId; when the host does not forward one, key on the
-      // conversation fingerprint so the reminder still fires exactly once (playbook §6.2).
-      const fingerprint = conversationFingerprint(messages)
-      const warnKey = options.sessionId || (fingerprint ? `fingerprint:${fingerprint}` : null)
-      if (this.#contextWarnRatio > 0
-        && warnKey
-        && !this.#warnedSessions.has(warnKey)
-        && !this.#reminderStore.has(warnKey)
-        && promptTokens >= this.#contextWarnRatio * model.contextWindow
-        && promptTokens + 256 + maxTokens <= model.contextWindow) {
-        this.#warnedSessions.add(warnKey)
-        this.#reminderStore.mark(warnKey)
-        // Bound the set: a long-lived process must not grow one entry per conversation forever.
-        if (this.#warnedSessions.size > 500) {
-          const oldest = this.#warnedSessions.values().next().value
-          if (oldest !== undefined) this.#warnedSessions.delete(oldest)
-        }
-        this.#foldSystemPrefix(messages, contextWarningDetail({
-          estimated: promptTokens,
-          window: model.contextWindow,
-          model: model.id,
-          ratio: this.#contextWarnRatio,
-        }))
       }
 
       // v1.24: machine-wide pacing before a byte goes out.
@@ -1707,6 +1202,7 @@ export class CloudAdapter {
       const requestTimeout = AbortSignal.timeout(this.#requestTimeoutMs)
       const requestSignal = options.signal ? AbortSignal.any([options.signal, requestTimeout]) : requestTimeout
 
+      let response: Response
       try {
         let switches = 0
         // Every account this call has already burned, including the vault's active one.
@@ -1798,33 +1294,9 @@ export class CloudAdapter {
           }
         }
       } catch (err) {
-        // v1.25.0: the endpoint's own window refusal (3000100/3000101) is the rescue's SECOND
-        // trigger — the estimate's residual error let this request through. Nothing has been
-        // yielded yet (the refusal arrived before any response body), so folding and re-sending
-        // cannot duplicate output the user already saw. The loop cap bounds the total retries.
-        if (err instanceof MarvisError && err.code === CODES.CONTEXT_WINDOW_EXCEEDED && attempt < RESCUE_MAX_ROUNDS) {
-          const attemptFold = await this.#foldHistory(options, model, model.contextWindow, promptTokens, options.signal)
-          if (attemptFold.kind === 'folded') {
-            rescueAttempted = true
-            foldReport = attemptFold.report
-            options = { ...options, messages: attemptFold.messages }
-            continue rescueLoop
-          }
-          foldSkipReason = attemptFold.reason
-          if (rescueAttempted) {
-            err = new MarvisError(CODES.CONTEXT_WINDOW_EXCEEDED, {
-              detail: `${err.detail} ${contextRescueFailedNote()}。`,
-              status: err.status,
-              raw: err.raw,
-            })
-          }
-        }
         yield* finishError(err)
         return
       }
-      break
-
-    }
 
     // The endpoint answered at all: whatever is in the body, the classifier is no longer
     // blocking this machine, so the next turn starts with a clean slate.

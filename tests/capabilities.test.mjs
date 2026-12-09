@@ -218,9 +218,6 @@ test('T08b the cloud-only install reports the cloud verdicts and none of the gat
     'cloud.usable',
     'cloud.vault',
     'models.count',
-    // v1.27.3: which folding path a context overflow will use. Published in cloud-only mode
-    // because that is exactly where the host compaction service may be unreachable.
-    'rescue.services',
     'state.dir',
   ])
   for (const item of payload.checks) {

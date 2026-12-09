@@ -89,16 +89,12 @@ const EXPECTED_IDS = [
   'cloud-wallets',
   // v1.16: the switch bench table, read by the account rows' "paused" badge.
   'cloud-pool',
-  // v1.24.36: the near-window reminder setting, written through DSH's settings service.
-  'context-warn',
-  // v1.25.0: the overflow auto-fold toggle, same settings-service path.
-  'context-rescue',
 ]
 
 const ACTION_IDS = [
   'account-use', 'account-remove', 'account-test', 'account-refresh',
   'accounts-test-batch', 'accounts-export', 'accounts-import', 'accounts-redetect',
-  'pool-policy', 'context-warn', 'context-rescue',
+  'pool-policy',
   'cloud-import', 'cloud-select', 'cloud-remove', 'cloud-rename', 'cloud-login', 'cloud-check',
   'cloud-qr-start', 'cloud-qr-poll', 'cloud-qr-cancel',
 ]
@@ -106,7 +102,7 @@ const ACTION_IDS = [
 test('O01 ROUTE_PATHS is 33 frozen specs with frozen path/method contract fields', () => {
   assert.equal(WEB_ROUTE_PREFIX, '/marvis')
   assert.equal(Object.isFrozen(ROUTE_PATHS), true)
-  assert.equal(ROUTE_PATHS.length, 33)
+  assert.equal(ROUTE_PATHS.length, 31)
   assert.deepEqual(ROUTE_PATHS.map((spec) => spec.id), EXPECTED_IDS)
   for (const spec of ROUTE_PATHS) {
     assert.equal(Object.isFrozen(spec), true, `spec ${spec.id} must be frozen`)
@@ -116,7 +112,7 @@ test('O01 ROUTE_PATHS is 33 frozen specs with frozen path/method contract fields
     assert.equal(spec.methods.length, 1, `spec ${spec.id} must declare a single method`)
     assert.deepEqual(spec.methods, ACTION_IDS.includes(spec.id) ? ['POST'] : ['GET'], `spec ${spec.id} method`)
   }
-  assert.equal(ROUTE_PATHS.filter((spec) => ACTION_IDS.includes(spec.id)).length, 20)
+  assert.equal(ROUTE_PATHS.filter((spec) => ACTION_IDS.includes(spec.id)).length, 18)
   assert.throws(() => { ROUTE_PATHS[0].id = 'changed' }, TypeError)
   assert.throws(() => { ROUTE_PATHS[0].methods.push('POST') }, TypeError)
   assert.throws(() => { ROUTE_PATHS.push({}) }, TypeError)
@@ -133,8 +129,6 @@ test('O02 action spec paths are exactly the ACTION_PATHS contract (no drift)', (
   assert.deepEqual(byId.get('accounts-import').path, ACTION_PATHS.accountsImport)
   assert.deepEqual(byId.get('accounts-redetect').path, ACTION_PATHS.accountsRedetect)
   assert.deepEqual(byId.get('pool-policy').path, ACTION_PATHS.poolPolicy)
-  assert.deepEqual(byId.get('context-warn').path, ACTION_PATHS.contextWarn)
-  assert.deepEqual(byId.get('context-rescue').path, ACTION_PATHS.contextRescue)
   assert.equal(new Set(ROUTE_PATHS.map((spec) => spec.path)).size, ROUTE_PATHS.length, 'every spec must own a distinct path')
   assert.equal(byId.get('routes').path, `${WEB_ROUTE_PREFIX}/routes`)
 })
@@ -277,9 +271,9 @@ test('O12 successful registration disposes every route in strict LIFO order', ()
   assert.equal(events.length, exact + 1)
   assert.deepEqual(events.slice(0, 4), [
     `dispose:${exact}:/marvis`,
-    `dispose:${exact - 1}:/marvis/context-rescue`,
-    `dispose:${exact - 2}:/marvis/context-warn`,
-    `dispose:${exact - 3}:/marvis/cloud-pool`,
+    `dispose:${exact - 1}:/marvis/cloud-pool`,
+    `dispose:${exact - 2}:/marvis/cloud-wallets`,
+    `dispose:${exact - 3}:/marvis/cloud-qr-cancel`,
   ])
   assert.equal(events.at(-1), 'dispose:0:/marvis/summary')
   dispose()

@@ -33,11 +33,6 @@ export const CLOUD_WALLETS_PATH = '/marvis/cloud-wallets'
 // degrades to "nobody is paused" instead of failing the account list.
 export const CLOUD_POOL_PATH = '/marvis/cloud-pool'
 export const ACTION_POOL = '/marvis/pool-policy'
-// v1.24.36: the near-window reminder is a provider setting, not a pool file. The console
-// writes it through the same loopback action path, and the settings service persists it.
-export const ACTION_CONTEXT_WARN = '/marvis/context-warn'
-// v1.25.0: the overflow-rescue toggle is the same kind of provider setting.
-export const ACTION_CONTEXT_RESCUE = '/marvis/context-rescue'
 export const REFRESH_MS = 5 * 60 * 1000
 export const PILL_SLOT = 'conversation.input.right'
 export const LABEL_SLOT = 'conversation.input.model.label'

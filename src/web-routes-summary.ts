@@ -211,10 +211,6 @@ export async function handleSummary(o: SummaryContext, url: URL, { days, now }: 
     // cloud-only mode, so a status line about the local gateway would describe a probe of
     // something the plugin never calls. Reported as data rather than inferred on the client.
     mode: cloudOnly(o.config, o.env) ? 'cloud' : 'gateway',
-    // v1.24.36: the settings console needs the effective value before its first save.
-    contextWarnRatio: o.config.contextWarnRatio,
-    // v1.25.0: the settings console needs the effective toggle before its first save.
-    contextRescue: o.config.contextRescue,
     account,
     limiter,
     selection: selectionView(url, o.config, o.locale, { home: o.home, env: o.env }),

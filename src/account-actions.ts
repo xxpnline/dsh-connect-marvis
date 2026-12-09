@@ -62,8 +62,6 @@ export interface ActionContext {
     checkHealth?: typeof checkHealth
     getWallet?: ProbeWallet
     detectAccount?: typeof detectMachineAccount
-    saveContextWarnRatio?: (value: number) => Promise<void>
-    saveContextRescue?: (value: boolean) => Promise<void>
   }
 }
 
@@ -319,10 +317,6 @@ export async function accountRefreshAction(env: ActionEnv): Promise<ActionPayloa
 /** One table for dispatch, so adding an action is one row plus the path entry. */
 export const ACTION_HANDLERS = Object.freeze({
   'pool-policy': poolPolicyAction,
-  // v1.24.36: persisted through DSH's settings service, not a pool file.
-  'context-warn': contextWarnAction,
-  // v1.25.0: the overflow-rescue toggle rides the same settings-service path.
-  'context-rescue': contextRescueAction,
   'account-use': accountUseAction,
   'account-remove': accountRemoveAction,
   'account-test': accountTestAction,
@@ -332,54 +326,3 @@ export const ACTION_HANDLERS = Object.freeze({
   'accounts-redetect': accountsRedetectAction,
   'account-refresh': accountRefreshAction,
 } as Record<string, (env: ActionEnv) => Promise<ActionPayload>>)
-
-/** 0 turns the near-window reminder off; anything above 0.99 can never fire in time. */
-export const CONTEXT_WARN_MIN = 0
-export const CONTEXT_WARN_MAX = 0.99
-
-/**
- * v1.24.36: persist the near-window reminder ratio through the host settings service.
- *
- * This rides the existing loopback action path (POST, JSON body, generic failure envelope)
- * rather than exposing a second HTTP surface. The settings write means the adapter's live
- * config sees the value on the next request; a private file would create two sources of truth.
- *
- * @param env - action body + the context built by the route module
- */
-export async function contextWarnAction({ action, o, body }: ActionEnv): Promise<ActionPayload> {
-  const raw = body.contextWarnRatio
-  // Do not let JS coercion accept `''`/`[]` as 0: only a real number or a non-empty numeric
-  // string is a save. Otherwise an empty form field silently disables the reminder.
-  const value = typeof raw === 'number'
-    ? raw
-    : typeof raw === 'string' && raw.trim() !== ''
-      ? Number(raw)
-      : Number.NaN
-  if (!Number.isFinite(value) || value < CONTEXT_WARN_MIN || value > CONTEXT_WARN_MAX) {
-    throw new MarvisError(CODES.CONFIG, {
-      detail: `contextWarnRatio must be a number in [${CONTEXT_WARN_MIN}, ${CONTEXT_WARN_MAX}]`,
-    })
-  }
-  const save = o.deps.saveContextWarnRatio
-  if (!save) throw new MarvisError(CODES.CONFIG, { detail: 'settings service is not available' })
-  await save(value)
-  return { ok: true, action, contextWarnRatio: value }
-}
-
-/**
- * v1.25.0: persist the overflow-rescue toggle through the host settings service.
- *
- * Only a real boolean (or the exact strings 'true'/'false' a form may send) is a save;
- * `Boolean('')`/`Boolean(0)` coercion would silently flip the switch on a malformed body.
- */
-export async function contextRescueAction({ action, o, body }: ActionEnv): Promise<ActionPayload> {
-  const raw = body.contextRescue
-  const value = typeof raw === 'boolean' ? raw : raw === 'true' ? true : raw === 'false' ? false : null
-  if (value === null) {
-    throw new MarvisError(CODES.CONFIG, { detail: 'contextRescue must be a boolean' })
-  }
-  const save = o.deps.saveContextRescue
-  if (!save) throw new MarvisError(CODES.CONFIG, { detail: 'settings service is not available' })
-  await save(value)
-  return { ok: true, action, contextRescue: value }
-}

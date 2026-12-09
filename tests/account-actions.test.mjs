@@ -20,7 +20,6 @@ import {
   failure,
   maskAccount,
   poolPolicyAction,
-  contextRescueAction,
 } from '../.v2-test/targets/account-actions.js'
 import { AccountStore } from '../.v2-test/targets/accounts.js'
 import { CODES, MarvisError } from '../.v2-test/targets/errors.js'
@@ -148,8 +147,6 @@ test('A07 the dispatch table covers every account-pool action id', async () => {
     'accounts-import',
     'accounts-redetect',
     'pool-policy',
-    'context-warn',
-    'context-rescue',
   ]
   const handlers = Object.keys(ACTION_HANDLERS).sort()
   assert.equal(JSON.stringify(handlers), JSON.stringify([...POOL_ACTIONS].sort()), 'dispatch has exactly the pool actions')
@@ -159,35 +156,4 @@ test('A07 the dispatch table covers every account-pool action id', async () => {
   for (const id of ['cloud-import', 'cloud-select', 'cloud-remove', 'cloud-rename', 'cloud-login']) {
     assert.equal(handlers.includes(id), false, `${id} is not a pool handler`)
   }
-})
-
-
-test('A08 contextRescueAction saves a real boolean through the settings writer', async () => {
-  const home = tempDir()
-  const store = await seeded(home)
-  const saved = []
-  const ctx = { ...contextAt(home), deps: { saveContextRescue: async (v) => { saved.push(v) } } }
-  const off = await contextRescueAction(envFor(ctx, store, { contextRescue: false }, 'context-rescue'))
-  assert.equal(off.ok, true)
-  assert.equal(off.contextRescue, false)
-  const on = await contextRescueAction(envFor(ctx, store, { contextRescue: 'true' }, 'context-rescue'))
-  assert.equal(on.contextRescue, true)
-  assert.deepEqual(saved, [false, true])
-})
-
-test('A09 contextRescueAction refuses coercion traps and a missing writer', async () => {
-  const home = tempDir()
-  const store = await seeded(home)
-  const ctx = { ...contextAt(home), deps: { saveContextRescue: async () => {} } }
-  for (const bad of [undefined, null, 0, 1, '', 'yes', []]) {
-    await assert.rejects(
-      contextRescueAction(envFor(ctx, store, { contextRescue: bad }, 'context-rescue')),
-      (err) => err.code === CODES.CONFIG,
-      JSON.stringify(bad),
-    )
-  }
-  await assert.rejects(
-    contextRescueAction(envFor(contextAt(home), store, { contextRescue: true }, 'context-rescue')),
-    (err) => err.code === CODES.CONFIG && /settings service/.test(err.detail),
-  )
 })

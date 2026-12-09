@@ -1,3 +1,5 @@
+> **历史文档 / 已废弃**：本计划对应的 `context-rescue` / 近窗提醒 / 超窗自动折叠已在本次改动（v1.28.0，基于 v1.27.7）全部移除；压缩改由宿主的 billion-context 承担。以下内容仅作设计沿革记录，不再反映当前实现。
+
 # Marvis × DSH 全面适配：超窗自救（学习 WorkBuddy）+ 图片链路（v1.25.0 方案）
 
 日期：2026-12-07 · 参考实现：`.study/wb`（dsh-connect-workbuddy 5.31.2）· 宿主契约取自运行中 app.asar 提取件（`.study/host-api/`）

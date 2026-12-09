@@ -153,8 +153,6 @@ export const ACTION_PATHS = Object.freeze({
   accountsImport: '/marvis/accounts-import',
   accountsRedetect: '/marvis/accounts-redetect',
   poolPolicy: '/marvis/pool-policy',
-  contextWarn: '/marvis/context-warn',
-  contextRescue: '/marvis/context-rescue',
   cloudImport: '/marvis/cloud-import',
   cloudSelect: '/marvis/cloud-select',
   cloudRemove: '/marvis/cloud-remove',
@@ -216,11 +214,6 @@ export const ROUTE_PATHS = Object.freeze([
   // server, and the panel polls it next to `/cloud-accounts`.
   Object.freeze({ id: 'cloud-wallets', path: `${WEB_ROUTE_PREFIX}/cloud-wallets`, kind: 'exact', methods: Object.freeze(['GET']) }),
   Object.freeze({ id: 'cloud-pool', path: `${WEB_ROUTE_PREFIX}/cloud-pool`, kind: 'exact', methods: Object.freeze(['GET']) }),
-  // v1.24.36: the settings console writes the near-window reminder through DSH's settings
-  // service. Appended last so every pre-existing route index stays stable.
-  Object.freeze({ id: 'context-warn', path: ACTION_PATHS.contextWarn, kind: 'exact', methods: Object.freeze(['POST']) }),
-  // v1.25.0: overflow-rescue toggle. Appended last so every pre-existing index stays stable.
-  Object.freeze({ id: 'context-rescue', path: ACTION_PATHS.contextRescue, kind: 'exact', methods: Object.freeze(['POST']) }),
 ])
 
 export const ACTION_IDS = new Set([
@@ -242,8 +235,6 @@ export const ACTION_IDS = new Set([
   'cloud-qr-start',
   'cloud-qr-poll',
   'cloud-qr-cancel',
-  'context-warn',
-  'context-rescue',
 ])
 
 

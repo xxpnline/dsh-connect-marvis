@@ -44,10 +44,6 @@ const ticket = {
 
 /** Build an adapter whose HTTP layer is a queue of canned responses. */
 function adapterWith(responses, options = {}) {
-  // v1.26.6: the reminder ledger is durable. Without an isolated state dir every adapter in
-  // this file would share the real ~/.dsh/marvis/context-reminders.json and one test's
-  // reminder would silence the next test's — measured as C-ADP57 failing right after another
-  // file had reminded the same session. Each test gets its own throwaway directory.
   const stateDir = options.stateDir ?? mkdtempSync(join(tmpdir(), 'marvis-adp-'))
   const calls = []
   const fetchImpl = async (url, init) => {
@@ -995,91 +991,3 @@ test('C-ADP56 a prompt that fits the window still reaches the endpoint', async (
   assert.equal(calls.length, 1)
 })
 
-// ---- v1.24.35: warn before the wall, once per conversation -----------------
-
-test('C-ADP57 a near-window request carries one reminder, and only one per session', async () => {
-  resetRiskGuard()
-  const { adapter, calls } = adapterWith([
-    chatResponse({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] }),
-    chatResponse({ choices: [{ message: { content: 'again' }, finish_reason: 'stop' }] }),
-  ], { config: { contextWarnRatio: 0.85 } })
-  // Repeated ideographs measure ~1.001 tok/char on the live endpoint (re-measured 2026-12-07),
-  // so 890k chars is ~891k estimated + 32k reserved: above 85% of the 1M window, still under
-  // 100%. The old fixture used 1.35M chars on a 0.64 tok/char assumption; under the corrected
-  // density that is a genuine overflow and would (correctly) be folded rather than warned about.
-  const request = {
-    model: 'deepseek-v4-pro-external',
-    sessionId: 'warn-one-per-session',
-    messages: [{ role: 'user', content: [{ type: 'text', text: '中'.repeat(890_000) }] }],
-  }
-
-  const first = await drain(adapter.stream(request))
-  assert.equal(first.at(-1).reason.kind, 'stop')
-  const firstUser = calls[0].body.messages.find((m) => m.role === 'user')
-  assert.match(String(firstUser.content), /\[上下文提醒\]/)
-  // v1.26.5: the reminder no longer sends the user to compress by hand. The plugin folds
-  // automatically, so those instructions (`/acp`, `compress`, `每压一段`) were removed on
-  // purpose — asserting them would pin the out-of-date behaviour back in.
-  assert.doesNotMatch(String(firstUser.content), /\/acp/)
-  assert.doesNotMatch(String(firstUser.content), /每压一段/)
-  assert.match(String(firstUser.content), /自动把最旧的历史折叠成摘要再重发/)
-
-  const second = await drain(adapter.stream(request))
-  assert.equal(second.at(-1).reason.kind, 'stop')
-  const secondUser = calls[1].body.messages.find((m) => m.role === 'user')
-  assert.doesNotMatch(String(secondUser.content), /\[上下文提醒\]/, 'the same session must not be reminded twice')
-})
-
-test('C-ADP58 contextWarnRatio 0 disables the near-window reminder', async () => {
-  resetRiskGuard()
-  const { adapter, calls } = adapterWith([
-    chatResponse({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] }),
-  ], { config: { contextWarnRatio: 0 } })
-  const chunks = await drain(adapter.stream({
-    model: 'deepseek-v4-pro-external',
-    sessionId: 'warn-off',
-    messages: [{ role: 'user', content: [{ type: 'text', text: '中'.repeat(890_000) }] }],
-  }))
-  assert.equal(chunks.at(-1).reason.kind, 'stop')
-  const firstUser = calls[0].body.messages.find((m) => m.role === 'user')
-  assert.doesNotMatch(String(firstUser.content), /\[上下文提醒\]/)
-})
-
-// ---- v1.24.42: the reminder must fire even when the host omits sessionId -----
-
-test('C-ADP59 a near-window request without sessionId still warns once (conversation fingerprint)', async () => {
-  resetRiskGuard()
-  const { adapter, calls } = adapterWith([
-    chatResponse({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] }),
-    chatResponse({ choices: [{ message: { content: 'again' }, finish_reason: 'stop' }] }),
-  ], { config: { contextWarnRatio: 0.85 } })
-  const request = {
-    model: 'deepseek-v4-pro-external',
-    // no sessionId — DSH cloud loader does not reliably forward one
-    messages: [{ role: 'user', content: [{ type: 'text', text: '中'.repeat(890_000) }] }],
-  }
-  const first = await drain(adapter.stream(request))
-  assert.equal(first.at(-1).reason.kind, 'stop')
-  const firstUser = calls[0].body.messages.find((m) => m.role === 'user')
-  assert.match(String(firstUser.content), /\[上下文提醒\]/, 'first turn of a fingerprinted conversation must warn')
-
-  const second = await drain(adapter.stream(request))
-  assert.equal(second.at(-1).reason.kind, 'stop')
-  const secondUser = calls[1].body.messages.find((m) => m.role === 'user')
-  assert.doesNotMatch(String(secondUser.content), /\[上下文提醒\]/, 'same conversation must not warn twice')
-})
-
-test('C-ADP60 a different fingerprinted conversation warns independently', async () => {
-  resetRiskGuard()
-  const { adapter, calls } = adapterWith([
-    chatResponse({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] }),
-    chatResponse({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }] }),
-  ], { config: { contextWarnRatio: 0.85 } })
-  const big = '中'.repeat(890_000)
-  await drain(adapter.stream({ model: 'deepseek-v4-pro-external', messages: [{ role: 'user', content: [{ type: 'text', text: big }] }] }))
-  await drain(adapter.stream({ model: 'deepseek-v4-pro-external', messages: [{ role: 'user', content: [{ type: 'text', text: `不同会话开头${big}` }] }] }))
-  const firstUser = calls[0].body.messages.find((m) => m.role === 'user')
-  const secondUser = calls[1].body.messages.find((m) => m.role === 'user')
-  assert.match(String(firstUser.content), /\[上下文提醒\]/)
-  assert.match(String(secondUser.content), /\[上下文提醒\]/, 'a distinct first message must be a distinct conversation')
-})

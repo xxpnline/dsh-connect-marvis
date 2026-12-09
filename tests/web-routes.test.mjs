@@ -85,7 +85,7 @@ test('T01 exact routes exported under /marvis (13 reads + 20 actions)', async ()
   assert.deepEqual(Object.keys(mod).sort(), ['ROUTE_PATHS', 'WEB_ROUTE_PREFIX', 'createWebRoutes', 'registerWebRoutes', 'resetSummaryInflight'])
   assert.equal(WEB_ROUTE_PREFIX, '/marvis')
   const routes = createWebRoutes({ config: makeConfig(tempDir()), deps: makeDeps() })
-  assert.equal(routes.length, 34)
+  assert.equal(routes.length, 32)
   assert.deepEqual(routes.map((route) => [route.kind, route.path]), [
     ['exact', '/marvis/summary'],
     ['exact', '/marvis/snapshots'],
@@ -118,8 +118,6 @@ test('T01 exact routes exported under /marvis (13 reads + 20 actions)', async ()
     ['exact', '/marvis/cloud-qr-cancel'],
     ['exact', '/marvis/cloud-wallets'],
     ['exact', '/marvis/cloud-pool'],
-    ['exact', '/marvis/context-warn'],
-    ['exact', '/marvis/context-rescue'],
     ['prefix', '/marvis'],
   ])
 })
@@ -135,7 +133,6 @@ test('T02 summary happy path (ready, live wallet, limiter, accounts)', async () 
   assert.equal(json.connection.state, 'ready')
   assert.equal(json.connection.agentReady, true)
   assert.equal(json.wallet.source, 'live')
-  assert.equal(json.contextWarnRatio, 0.85)
   assert.equal(json.wallet.avail, 900)
   assert.equal(json.wallet.stale, false)
   assert.equal(json.budget.enabled, true)
@@ -381,13 +378,13 @@ test('T13 duplicate registration throws, first disposer removes all routes', asy
   }
   const options = { config: makeConfig(tempDir()), deps: makeDeps() }
   const dispose = registerWebRoutes({ webServer: server }, options)
-  assert.equal(server.routes.size, 34)
+  assert.equal(server.routes.size, 32)
   assert.throws(() => registerWebRoutes({ webServer: server }, options), /duplicate route/)
-  assert.equal(server.routes.size, 34)
+  assert.equal(server.routes.size, 32)
   dispose()
   assert.equal(server.routes.size, 0)
   const second = registerWebRoutes({ webServer: server }, options)
-  assert.equal(server.routes.size, 34)
+  assert.equal(server.routes.size, 32)
   second()
 })
 
@@ -992,142 +989,3 @@ test('T56 GET /marvis/pool on an empty store is a valid answer, not an error', a
   assert.equal(res.json.activeId, null)
 })
 
-test('T57 POST /marvis/context-warn validates the ratio and forwards it to the settings writer', async () => {
-  const dir = tempDir()
-  const saved = []
-  const routes = createWebRoutes({
-    home: dir,
-    config: makeConfig(dir),
-    deps: makeDeps({ saveContextWarnRatio: async (value) => { saved.push(value) } }),
-  })
-  const index = routes.findIndex((r) => r.path === '/marvis/context-warn')
-  const good = await post(routes, index, '/marvis/context-warn', { contextWarnRatio: 0.9 })
-  assert.equal(good.status, 200)
-  assert.equal(good.json.ok, true)
-  assert.equal(good.json.contextWarnRatio, 0.9)
-  assert.deepEqual(saved, [0.9])
-
-  const off = await post(routes, index, '/marvis/context-warn', { contextWarnRatio: '0' })
-  assert.equal(off.status, 200)
-  assert.equal(off.json.contextWarnRatio, 0)
-  assert.deepEqual(saved, [0.9, 0])
-
-  for (const body of [
-    { contextWarnRatio: 1 },
-    { contextWarnRatio: -0.1 },
-    { contextWarnRatio: 'abc' },
-    { contextWarnRatio: true },
-    { contextWarnRatio: '' },
-    { contextWarnRatio: '  ' },
-    { contextWarnRatio: [] },
-    { contextWarnRatio: null },
-    {},
-  ]) {
-    const bad = await post(routes, index, '/marvis/context-warn', body)
-    assert.equal(bad.status, 400, JSON.stringify(body))
-    assert.equal(bad.json.error.code, 'MARVIS_CONFIG')
-  }
-  assert.deepEqual(saved, [0.9, 0], 'invalid values must not reach the settings service')
-})
-
-test('T58 POST /marvis/context-warn reports a missing settings writer instead of pretending to save', async () => {
-  const dir = tempDir()
-  const routes = createWebRoutes({ home: dir, config: makeConfig(dir), deps: makeDeps() })
-  const index = routes.findIndex((r) => r.path === '/marvis/context-warn')
-  const res = await post(routes, index, '/marvis/context-warn', { contextWarnRatio: 0.8 })
-  assert.equal(res.status, 400)
-  assert.equal(res.json.error.code, 'MARVIS_CONFIG')
-})
-
-test('T58b POST /marvis/context-rescue validates the boolean and forwards it to the settings writer', async () => {
-  const dir = tempDir()
-  const saved = []
-  const routes = createWebRoutes({
-    home: dir,
-    config: makeConfig(dir),
-    deps: makeDeps({ saveContextRescue: async (value) => { saved.push(value) } }),
-  })
-  const index = routes.findIndex((r) => r.path === '/marvis/context-rescue')
-  const off = await post(routes, index, '/marvis/context-rescue', { contextRescue: false })
-  assert.equal(off.status, 200)
-  assert.equal(off.json.ok, true)
-  assert.equal(off.json.contextRescue, false)
-  const on = await post(routes, index, '/marvis/context-rescue', { contextRescue: 'true' })
-  assert.equal(on.status, 200)
-  assert.equal(on.json.contextRescue, true)
-  assert.deepEqual(saved, [false, true])
-  for (const body of [{ contextRescue: 0 }, { contextRescue: '' }, { contextRescue: null }, {}]) {
-    const bad = await post(routes, index, '/marvis/context-rescue', body)
-    assert.equal(bad.status, 400, JSON.stringify(body))
-    assert.equal(bad.json.error.code, 'MARVIS_CONFIG')
-  }
-  assert.deepEqual(saved, [false, true], 'invalid values must not reach the settings service')
-  // Missing writer: honest failure, not a pretend save.
-  const bare = createWebRoutes({ home: dir, config: makeConfig(dir), deps: makeDeps() })
-  const bareIndex = bare.findIndex((r) => r.path === '/marvis/context-rescue')
-  const missing = await post(bare, bareIndex, '/marvis/context-rescue', { contextRescue: true })
-  assert.equal(missing.status, 400)
-})
-
-test('T58c /summary reports the effective contextRescue toggle', async () => {
-  const dir = tempDir()
-  const routes = createWebRoutes({ home: dir, config: makeConfig(dir), deps: makeDeps() })
-  const { json } = await call(routes, 0, '/marvis/summary')
-  assert.equal(json.contextRescue, true, 'default ON')
-  const offRoutes = createWebRoutes({ home: dir, config: { ...makeConfig(dir), contextRescue: false }, deps: makeDeps() })
-  const off = await call(offRoutes, 0, '/marvis/summary')
-  assert.equal(off.json.contextRescue, false)
-})
-
-test('T59 /summary reports the live contextWarnRatio, not the activation snapshot', async () => {
-  const dir = tempDir()
-  let current = 0.85
-  const live = { ...makeConfig(dir) }
-  delete live.contextWarnRatio
-  Object.defineProperty(live, 'contextWarnRatio', { enumerable: true, get: () => current })
-  const routes = createWebRoutes({ home: dir, config: live, deps: makeDeps() })
-  const first = await call(routes, 0, '/marvis/summary')
-  assert.equal(first.json.contextWarnRatio, 0.85)
-  current = 0.7
-  const second = await call(routes, 0, '/marvis/summary')
-  assert.equal(second.json.contextWarnRatio, 0.7, 'a settings write must be visible without a plugin reload')
-})
-
-// ---- v1.27.3: the auto-fold capability must be VISIBLE in diagnostics ----------------
-// v1.25.0's rescue silently did nothing for two versions: the host `compaction` service lives
-// inside the Agent preset's isolation scope on dsh-web-app profiles, the plugin could not
-// resolve it, and every refusal said "no foldable range" — pointing at the history instead of
-// the composition. This check makes that state readable from the console.
-
-function rescueCheckWith(services) {
-  const dir = tempDir()
-  const routes = createWebRoutes({
-    home: dir,
-    config: makeConfig(dir),
-    deps: makeDeps(services === undefined ? {} : { rescueServices: () => services }),
-  })
-  return routes
-}
-
-test('T-RS1 diagnostics names the auto-fold services and their availability', async () => {
-  const dir = tempDir()
-  const route = (services) => createWebRoutes({
-    home: dir,
-    config: makeConfig(dir),
-    deps: makeDeps({ rescueServices: () => services }),
-  })
-  const index = route({ meter: true, compaction: true, agents: true }).findIndex((r) => r.path === '/marvis/diagnostics')
-  const full = await call(route({ meter: true, compaction: true, agents: true }), index, '/marvis/diagnostics')
-  const fullCheck = full.json.checks.find((c) => c.id === 'rescue.services')
-  assert.ok(fullCheck, 'the auto-fold check must be published')
-  assert.equal(fullCheck.level, 'ok')
-  assert.match(fullCheck.detail, /宿主压缩服务可用/)
-
-  // The dsh-web-app case: compaction is out of reach from the host plane. Not a fault, and the
-  // text has to say the local fold covers it — otherwise it reads like a broken install.
-  const partial = await call(route({ meter: true, compaction: false, agents: true }), index, '/marvis/diagnostics')
-  const partialCheck = partial.json.checks.find((c) => c.id === 'rescue.services')
-  assert.equal(partialCheck.level, 'ok', 'a preset-scoped compaction is normal on dsh-web-app')
-  assert.match(partialCheck.detail, /2\/3/)
-  assert.match(partialCheck.detail, /本地折叠/, 'the user must be told the fallback works')
-})

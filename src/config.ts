@@ -40,21 +40,6 @@ export interface MarvisConfig {
   quotaMinAvail: number
   quotaTtlMs: number
   maxRetries: number
-  /**
-   * Fraction of the cloud model's window at which one proactive reminder is injected.
-   *
-   * 0 disables it. The default (0.85) is deliberately ON: once a request has already exceeded
-   * the window the model cannot run at all, so "compress this conversation" can no longer be
-   * sent as a chat message. The reminder has to arrive while there is still room to act.
-   */
-  contextWarnRatio: number
-  /**
-   * Fold history through the host's compaction service on a CONFIRMED context overflow
-   * (v1.25.0, structural port of workbuddy's context-rescue). Default ON: on profiles where
-   * the automatic compaction bundle is disabled, this is the only thing that keeps a long
-   * session alive. Never trims on an estimate; inert when the host services are absent.
-   */
-  contextRescue: boolean
   customModels: CustomModel[]
   limiterEnabled: boolean
   maxConcurrent: number
@@ -109,8 +94,6 @@ export const DEFAULTS = Object.freeze({
   quotaMinAvail: 1000,
   quotaTtlMs: 60000,
   maxRetries: 1,
-  contextWarnRatio: 0.85,
-  contextRescue: true,
   customModels: [] as CustomModel[],
   limiterEnabled: true,
   maxConcurrent: 1,
@@ -170,21 +153,6 @@ function normalizeSteps(value: unknown, fallback: number[]): number[] {
   return steps.length ? steps : [...fallback]
 }
 
-/**
- * A ratio field must not let JavaScript coercion decide the default: `Number(null)`,
- * `Number('')`, `Number([])` are all 0 and `Number(true)` is 1, which would silently turn
- * the near-window reminder off (or pin it at 0.99) when a config value is absent or malformed.
- * Accept a finite number, or a non-empty numeric string (settings forms may send one).
- */
-function normalizeRatio(value: unknown, fallback: number): number {
-  const n = typeof value === 'number'
-    ? value
-    : typeof value === 'string' && value.trim() !== ''
-      ? Number(value)
-      : Number.NaN
-  return Number.isFinite(n) ? Math.max(0, Math.min(0.99, n)) : fallback
-}
-
 /** Merge user config over defaults. Never throws: a half-written config must not break plugin loading. */
 export function normalizeConfig(input: RawConfig = {}): MarvisConfig {
   const raw: Record<string, unknown> = input && typeof input === 'object' ? input : {}
@@ -210,8 +178,6 @@ export function normalizeConfig(input: RawConfig = {}): MarvisConfig {
     quotaMinAvail: toInt(quota.minAvail ?? raw.quotaMinAvail, DEFAULTS.quotaMinAvail),
     quotaTtlMs: toInt(quota.ttlMs ?? raw.quotaTtlMs, DEFAULTS.quotaTtlMs),
     maxRetries: Number.isFinite(Number(raw.maxRetries)) ? Math.max(0, Math.min(5, Number(raw.maxRetries))) : DEFAULTS.maxRetries,
-    contextWarnRatio: normalizeRatio(raw.contextWarnRatio, DEFAULTS.contextWarnRatio),
-    contextRescue: raw.contextRescue !== false,
     customModels: Array.isArray(raw.customModels)
       ? raw.customModels
           .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object' && typeof (m as Record<string, unknown>).id === 'string' && String((m as Record<string, unknown>).id).trim()))
@@ -309,8 +275,6 @@ export const VOLATILE_FIELDS = Object.freeze([
   'maxSwitchesPerCall',
   'budgetEnabled',
   'budgetDailyTokens',
-  'contextWarnRatio',
-  'contextRescue',
 ] as const)
 
 /** Descriptions double as the settings card's help text, so they say what changes when. */
@@ -339,16 +303,6 @@ const FIELD_META: Record<string, { type: 'boolean' | 'number'; default: boolean 
     type: 'number',
     default: DEFAULTS.budgetDailyTokens,
     description: 'Optional local daily token budget (all accounts together). 0 = no local ceiling: the accounts\' own credits are the limit.',
-  },
-  contextWarnRatio: {
-    type: 'number',
-    default: DEFAULTS.contextWarnRatio,
-    description: 'When a request is estimated to use this fraction of the model window, inject one reminder asking the user to compress the conversation (0 = off; default 0.85). Once the window is exceeded the model cannot run, so the reminder must arrive before that.',
-  },
-  contextRescue: {
-    type: 'boolean',
-    default: DEFAULTS.contextRescue,
-    description: 'On a confirmed context overflow, fold the oldest history through the host compaction service (chunks of at most 35% of the window, down to 60%, at most 8 folds) and resend. Needs the host tokenMeter/compaction/agents services; inert without them. Never trims history on an estimate.',
   },
 }
 
@@ -386,8 +340,6 @@ const DICT_TYPES: Record<string, string> = {
   failoverOnRateLimit: 'boolean',
   autoSwitch: 'boolean',
   maxSwitchesPerCall: 'integer 0..5',
-  contextWarnRatio: 'number',
-  contextRescue: 'boolean',
   usageRefreshMs: 'number',
   quotaLowPct: 'number',
 }

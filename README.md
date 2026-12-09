@@ -404,6 +404,17 @@ kind 列必须是定宽且无背景；外加一条通用规则：**任何设置�
 
 存储格式、写动作（18 个）、其余路由都没变。
 
+## v1.28.0：移除近窗提醒与超窗自动折叠，压缩交给 billion-context（基于 v1.27.7）
+
+本 profile 的 `billion-context` 已经正常在做历史折叠（实测当前会话有 2 个压缩块，约 51K token 压到 2.4K 摘要），
+插件这一侧的 `contextWarnRatio`（近窗提醒）、`contextRescue`/`local-fold`（超窗自动折叠）和设置页「上下文提醒」tab
+反而给出误导性文案——超窗报错把“本会话连压缩指令都发不出去”当结论，而实际上宿主的 `compress` 仍然可用。
+
+- 删除 `contextWarnRatio` / `contextRescue` 配置、相关 HTTP 路由与设置页 tab；超窗只做诚实拒绝，不静默裁剪。
+- 超窗报错改成可行动指引：先用宿主的 `/acp`（或 `acp_status`）看用量和可压缩区间，再用 `compress` 从最旧区间开始逐段折叠、每压一段复测，直到低于窗口 60%（1M 约 60 万）；保留最近 10 轮和当前任务。只有当前会话连压缩指令都发不出去时才新开会话。
+- 保留 `CONTEXT_WINDOW_EXCEEDED` 与 `3000101` 的非重试映射；图片转发、`imageRequestPricing`/`imageRequestTarget` 等能力不受影响。
+
+
 ## v1.26.0：超窗自救真正生效了（v1.25.0 的从未跑过）
 
 - **实测**：解压 8 个真实会话日志，每个 `marvis-cloud` `CONTEXT_WINDOW_EXCEEDED` 的会话，

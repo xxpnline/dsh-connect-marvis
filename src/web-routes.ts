@@ -62,12 +62,6 @@ export interface RouteDeps {
   limiterSnapshot?: () => Promise<unknown>
   detectAccount?: (input: { home?: string; env?: NodeJS.ProcessEnv; store?: AccountStore }) => Promise<unknown>
   poolPolicy?: () => unknown
-  /** v1.24.36: writes `contextWarnRatio` through DSH's settings service. */
-  saveContextWarnRatio?: (value: number) => Promise<void>
-  /** v1.25.0: writes `contextRescue` through DSH's settings service. */
-  saveContextRescue?: (value: boolean) => Promise<void>
-  /** v1.27.3: which host services the automatic fold can reach (see the Auto-fold check). */
-  rescueServices?: () => { meter: boolean; compaction: boolean; agents: boolean } | null
   now?: () => number
   /** Injected in tests so the login exchange never touches the network. */
   fetchImpl?: typeof fetch
@@ -121,9 +115,6 @@ function context({ config, home, env = process.env, locale = 'en', deps = {} }: 
       limiterSnapshot: deps.limiterSnapshot,
       detectAccount: deps.detectAccount,
       poolPolicy: deps.poolPolicy,
-      saveContextWarnRatio: deps.saveContextWarnRatio,
-      saveContextRescue: deps.saveContextRescue,
-      rescueServices: deps.rescueServices,
       fetchImpl: deps.fetchImpl,
     },
   }
@@ -376,8 +367,8 @@ export function createWebRoutes(options: RouteOptions = {}) {
     kind: spec.kind,
     path: spec.path,
     // Build the per-request context inside the handler: `context()` used to run once at
-    // registration, so a DSH settings write (contextWarnRatio) or any config reload stayed
-    // invisible until the plugin restarted. T59 pins this.
+    // registration, so a DSH settings write or any config reload stayed
+    // invisible until the plugin restarted.
     handler: (req: IncomingMessage, res: ServerResponse) => {
       const o = context(options)
       const endpoint = ACTION_IDS.has(spec.id) ? actionEndpoint(o, spec) : readEndpoint(o, spec)
