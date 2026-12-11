@@ -1244,6 +1244,15 @@ export class CloudAdapter {
     const instruction = summarizeInstruction(locale)
     const request = [...messages, { role: 'user', content: [{ type: 'text', text: instruction }] }]
     let text = ''
+    // v1.29.1: reasoning counts too.
+    //
+    // Measured on a real 1.38M-token session: the routed model put 555,264 characters in
+    // `reasoning_content` and only 52,888 in `text` — a 10:1 ratio. Collecting only
+    // `text-delta` therefore produced an EMPTY summary, and the whole rescue reported
+    // "摘要生成失败（模型没有返回可用摘要）" while the fold had actually worked. A summary that
+    // is "the model's own recap of what it was thinking" is still a summary; falling back to it
+    // beats refusing the turn.
+    let reasoning = ''
     for await (const chunk of this.stream({
       model: CLOUD_DEFAULT_MODEL_ID,
       purpose: 'fold-summary',
@@ -1251,11 +1260,12 @@ export class CloudAdapter {
       signal,
     })) {
       if (chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text
+      if (chunk.type === 'reasoning-delta' && typeof chunk.text === 'string') reasoning += chunk.text
       if (chunk.type === 'finish' && chunk.reason.kind === 'error') {
         throw new MarvisError(CODES.GATEWAY_ERROR, { detail: chunk.reason.failure?.message ?? 'summary failed' })
       }
     }
-    const trimmed = text.trim()
+    const trimmed = text.trim() !== '' ? text.trim() : reasoning.trim()
     if (trimmed === '') throw new MarvisError(CODES.EMPTY_RESPONSE, { detail: 'the summary came back empty' })
     return trimmed
   }
@@ -1377,7 +1387,9 @@ export class CloudAdapter {
     // RESCUE_MAX_ROUNDS folds, then the normal path either fits or refuses honestly.
     let rescueAttempted = false
     let foldSkipReason: string | null = null
-    for (let foldRound = 0; foldRound < RESCUE_MAX_ROUNDS; foldRound += 1) {
+    // v1.29.1: a fold-summary turn must NOT run the rescue loop — see the comment above #summarize.
+    const isFoldTurn = options.purpose === 'compaction' || options.purpose === 'fold-summary'
+    if (!isFoldTurn) for (let foldRound = 0; foldRound < RESCUE_MAX_ROUNDS; foldRound += 1) {
       const preImages = await this.#resolveImages(options, options.signal, imageCache)
       const preBuilt = this.#buildMessages(options, preImages)
       const preTokens = estimateCloudTokens(preBuilt.messages, this.toCloudTools(options.tools))
@@ -1609,7 +1621,11 @@ export class CloudAdapter {
       // the switch off changed nothing on the cloud route — reasoning was 48.6% of all output
       // in the audited session, i.e. the user paid for text they asked not to see. The content
       // still counts as "the model said something", so EMPTY_RESPONSE keeps its meaning.
-      if (reasoning && this.#showReasoning) {
+      // v1.29.1: a fold-summary turn must see the reasoning channel even when the user has the
+// "show reasoning" switch off. On a reasoning route the endpoint may answer almost entirely in
+// `reasoning_content` (measured: 555k chars reasoning vs 53k text in one session), so hiding it
+// left #summarize with an empty string and the whole rescue died on EMPTY_RESPONSE.
+      if (reasoning && (this.#showReasoning || options.purpose === 'fold-summary')) {
         const at = index++
         yield { type: 'block-start', index: at, blockType: 'reasoning' }
         yield { type: 'reasoning-delta', index: at, text: reasoning }
@@ -1696,8 +1712,14 @@ export class CloudAdapter {
           // Always accumulate: an open reasoning block must be closable, and the EMPTY_RESPONSE
           // check below must still see that the model produced something. Only the chunks the
           // user sees depend on the setting (v1.20).
+          //
+          // v1.29.1: a fold-summary turn is the exception — it MUST see the reasoning channel
+          // even with the switch off. Measured on a real 1.38M-token session: reasoning 555,264
+          // chars vs text 52,888 on the routed reasoning model, so a summary that only collected
+          // text came back empty and the rescue died on EMPTY_RESPONSE while the fold itself had
+          // worked. There are two emitters (streaming and non-streaming); both carry the clause.
           reasoningParts.push(frame.reasoning)
-          if (this.#showReasoning) {
+          if (this.#showReasoning || options.purpose === 'fold-summary') {
             if (openReasoningAt < 0) {
               openReasoningAt = nextIndex++
               yield { type: 'block-start', index: openReasoningAt, blockType: 'reasoning' }

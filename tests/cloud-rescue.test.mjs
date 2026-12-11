@@ -329,3 +329,43 @@ test('C-RES08 the rescue is off when the caller disables it, and says so', async
   assert.equal(last.reason.failure.code, 'CONTEXT_WINDOW_EXCEEDED')
   assert.match(last.reason.failure.message, /关闭/)
 })
+
+test('C-RES10 a reasoning-only summary still counts as a summary', async () => {
+  // Measured defect (v1.29.1): on a real 1.38M-token session the routed model put 555,264
+  // characters in `reasoning_content` and only 52,888 in `text`. `#summarize` collected ONLY
+  // text-delta, so the fold produced an empty string, threw EMPTY_RESPONSE, and the user saw
+  // "摘要生成失败（模型没有返回可用摘要）" — while the fold itself had worked fine.
+  const big = (l) => ({ role: 'user', content: [{ type: 'text', text: l + 'x'.repeat(60_000) }] })
+  const asst = (l) => ({ role: 'assistant', content: [{ type: 'text', text: l }] })
+  const history = []
+  for (let i = 0; i < 120; i += 1) history.push(big('q' + i), asst('a' + i))
+
+  let summaryCalls = 0
+  const stateHome = mkdtempSync(join(tmpdir(), 'rescue-r10-'))
+  const adapter = new targets.CloudAdapter({
+    locale: 'zh-CN', home: stateHome, config: { stateDir: stateHome, cloudEnabled: true },
+    credentials: () => ({ accessToken: 't', openid: 'o', expiresAt: Date.now() + 3600_000, guid: 'g', qimei36: 'q' }),
+    fetchImpl: async (url, init) => {
+      const isSummary = /摘要/.test(String(init?.body ?? ''))
+      if (isSummary) summaryCalls += 1
+      // The summary request answers ONLY in reasoning_content, exactly like the real endpoint
+      // on a reasoning route.
+      const body = isSummary
+        ? [frame({ choices: [{ delta: { reasoning_content: '较早对话的要点：用户要修插件。' }, finish_reason: null }] }),
+           frame({ choices: [{ delta: {}, finish_reason: 'stop' }] })]
+        : [frame({ choices: [{ delta: { content: 'ok' }, finish_reason: null }] }),
+           frame({ choices: [{ delta: {}, finish_reason: 'stop' }] })]
+      return new Response(body.join(''), { status: 200, headers: { 'content-type': 'text/event-stream' } })
+    },
+  })
+
+  const chunks = await drain(adapter.stream({ model: 'main-auto', sessionId: 's1', messages: history }))
+  const last = chunks.at(-1)
+
+  assert.ok(summaryCalls >= 1, 'the fold must have issued at least one summary request')
+  assert.equal(last.reason.kind, 'stop', 'a reasoning-only summary must not abort the rescue')
+  assert.ok(
+    !/摘要生成失败/.test(String(last.reason.failure?.message ?? '')),
+    'the refusal must never claim the summary failed when the model answered in reasoning',
+  )
+})

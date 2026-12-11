@@ -415,11 +415,16 @@ export function summarizeInstruction(locale: 'zh-CN' | 'en' = 'zh-CN'): string {
       + '注意上面大部分内容可能是工具返回的源码、日志或文件正文：这些只保留“哪个文件/命令、结论是什么”，不要复述源码或日志原文，不要贴代码块。'
       + '删掉：寒暄、重复的推理过程、大段原文引用、已被推翻的方案。'
       + '不要评价，不要补充新内容，只写摘要本身，控制在 1500 字以内。'
+      // v1.29.1: reasoning models may spend the whole budget in their thinking channel and
+      // emit an empty final answer. Measured on this profile: reasoning 555k chars vs text 53k
+      // in one session. Asking for the answer "directly" is what keeps the text channel non-empty.
+      + '直接输出摘要正文，不要先解释你要怎么做。'
     : 'Condense the earlier conversation above into one structured summary for later work. '
       + 'Keep: the user\'s goals and constraints, confirmed decisions, changes already made (file/function names), open errors and TODOs, key values and paths. '
       + 'Note that most of the material above is probably TOOL OUTPUT — source code, logs or file bodies. Keep only which file or command it was and what it established; never reproduce source, logs or code blocks. '
       + 'Drop: pleasantries, repeated reasoning, long verbatim quotes, superseded plans. '
-      + 'Do not evaluate or add anything new; output only the summary, under 1200 words.'
+      + 'Do not evaluate or add anything new; output only the summary, under 1200 words. '
+      + 'Answer directly: do not explain what you are about to do.'
 }
 
 /**
