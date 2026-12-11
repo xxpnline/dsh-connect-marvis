@@ -1211,7 +1211,7 @@ export class CloudAdapter {
 
       let summary: string
       try {
-        summary = await this.#summarize(toSummarize, locale, options.signal)
+        summary = await this.#summarize(toSummarize, locale, options.signal, options.system)
       } catch (error) {
         if (error instanceof MarvisError && error.code === CODES.ABORTED) throw error
         return { kind: 'skipped', reason: 'summary-failed' }
@@ -1240,7 +1240,12 @@ export class CloudAdapter {
    * Ask the routed model for one summary, with the same credential/pacing discipline as a
    * normal turn. Kept separate so the fold loop reads as a loop.
    */
-  async #summarize(messages: readonly FoldableMessage[], locale: 'zh-CN' | 'en', signal?: AbortSignal): Promise<string> {
+  async #summarize(
+    messages: readonly FoldableMessage[],
+    locale: 'zh-CN' | 'en',
+    signal?: AbortSignal,
+    system?: string,
+  ): Promise<string> {
     const instruction = summarizeInstruction(locale)
     const request = [...messages, { role: 'user', content: [{ type: 'text', text: instruction }] }]
     let text = ''
@@ -1257,6 +1262,14 @@ export class CloudAdapter {
       model: CLOUD_DEFAULT_MODEL_ID,
       purpose: 'fold-summary',
       messages: request as unknown as MessageLike[],
+      // v1.29.3: carry the conversation's system prompt.
+      //
+      // The summary request is a model call like any other, and without `system` it ran with no
+      // role instructions at all: the endpoint answered as a bare assistant asked to "condense
+      // the above", which is exactly the shape that comes back empty or off-topic. It also means
+      // the pressure estimate below can no longer be fooled by a large system prompt the summary
+      // request would have to pay for.
+      ...(typeof system === 'string' && system.length > 0 ? { system } : {}),
       signal,
     })) {
       if (chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text

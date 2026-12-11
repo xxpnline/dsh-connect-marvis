@@ -104,3 +104,46 @@ test('C-RES13b folding makes real progress: the history strictly shrinks', async
   assert.ok(summaries.length < 24, `folding should stop well before FOLD_MAX_ROUNDS (ran ${summaries.length})`)
   assert.equal(chunks.at(-1).reason.kind, 'stop')
 })
+test('C-RES14 every summary request carries the conversation system prompt', async () => {
+  // The summary is a model call like any other. Without `system` it ran with no role
+  // instructions: the endpoint answered a bare "condense the above", which is the shape that
+  // comes back empty or off-topic — the same class of failure as the reasoning-channel bug.
+  const home = mkdtempSync(join(tmpdir(), 'sys-'))
+  const calls = []
+  const MARK = 'SYSTEMMARK-你是一个严谨的工程助手'
+  const adapter = new targets.CloudAdapter({
+    locale: 'zh-CN',
+    home,
+    config: { stateDir: home, cloudEnabled: true, showReasoning: false },
+    credentials: () => ({ accessToken: 't', openid: 'o', expiresAt: Date.now() + 3600_000, guid: 'g', qimei36: 'q' }),
+    fetchImpl: async (url, init) => {
+      const body = String(init?.body ?? '')
+      const isSummary = body.includes('结构化摘要')
+      calls.push({ summary: isSummary, hasSystem: body.includes('SYSTEMMARK') })
+      const payload = isSummary
+        ? [frame({ choices: [{ delta: { content: '较早对话的要点。' }, finish_reason: null }] }),
+           frame({ choices: [{ delta: {}, finish_reason: 'stop' }] })]
+        : [frame({ choices: [{ delta: { content: 'ANSWER' }, finish_reason: null }] }),
+           frame({ choices: [{ delta: {}, finish_reason: 'stop' }] })]
+      return new Response(payload.join(''), { status: 200, headers: { 'content-type': 'text/event-stream' } })
+    },
+  })
+
+  const ask = (l) => ({ role: 'user', content: [{ type: 'text', text: l + '中'.repeat(2400) }] })
+  const reply = (l) => ({ role: 'assistant', content: [{ type: 'text', text: l }] })
+  const history = []
+  for (let i = 0; i < 700; i += 1) history.push(ask('q' + i), reply('a' + i))
+
+  const chunks = []
+  for await (const c of adapter.stream({ model: 'main-auto', sessionId: 'sys', system: MARK, messages: history })) {
+    chunks.push(c)
+  }
+
+  const summaries = calls.filter((c) => c.summary)
+  assert.ok(summaries.length > 0, 'the fold must have run')
+  for (const s of summaries) {
+    assert.equal(s.hasSystem, true, 'every summary request must carry the conversation system prompt')
+  }
+  const text = chunks.filter((c) => c.type === 'text-delta').map((c) => c.text).join('')
+  assert.equal(text, 'ANSWER')
+})
