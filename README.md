@@ -174,6 +174,7 @@ node lib/bin.js version
 
 ## 文档
 
+- **[在 billion-context profile 上让第三方 provider 活过上下文窗口（给其他插件作者的适配指南）](docs/BILLION-CONTEXT-ADAPTER.md)**
 - [能力对照清单 v0.7（含「Marvis 不开也能用」）](docs/CAPABILITIES-v0.7.md)
 - [安装与升级](docs/INSTALL.md)
 - [分享给别人（一页说明）](docs/SHARE.md)
@@ -404,7 +405,62 @@ kind 列必须是定宽且无背景；外加一条通用规则：**任何设置�
 
 存储格式、写动作（18 个）、其余路由都没变。
 
+## v1.29.0：恢复超窗自救——billion-context 不会替本插件折叠（修正 v1.28.0 的判断）
+
+**v1.28.0 的判断是错的，这一版修它。** 当时删除救援逻辑的依据是「本 profile 的
+billion-context 已经正常在做历史折叠（实测当前会话有 2 个压缩块）」——但**那次实测的会话跑的是
+DSH 原生 provider**，不是 Marvis。两者在 bili 眼里完全不同。
+
+### 真实原因（已用代码与数据证实）
+
+billion-context 只接管它**能代理**的 provider：
+
+```js
+const proxyBase = proxyBaseForCtx(ctx, branchEntries)
+if (proxyBase === void 0) return false        // ← 不接管压缩
+```
+
+`proxyBase` 要求模型描述里有 HTTP `baseUrl` 且路径以 `/bili/` 开头。**本插件的模型没有 `baseUrl`**
+（它直接用 Marvis 的私有协议），所以 bili 一律返回 `false`。而 bili 的 bundle patch 同时又设了
+`compaction-basic.auto: false`——宿主的自动压缩也被关掉。
+
+**结果：两边都不折叠。** 会话跑到窗口边界后，每一轮都是 `CONTEXT_WINDOW_EXCEEDED`，永久卡死。
+
+### 修复
+
+宿主 `compaction` **服务**在只关掉 `auto` 触发器后仍然挂载，`compactRegion` 仍可调用。据此恢复两级救援：
+
+1. **第一级**：通过 `ctx.get('compaction')` 拿宿主服务，`compactRegion` 折叠后**重新推导消息**；
+2. **第二级**：宿主没有可用服务时，插件自己调模型做分块摘要折叠（`src/local-fold.ts`）。
+
+两级都是"确认超窗才触发"，不在估算阶段裁剪，从不静默改历史。
+
+### 同时修掉的两个真实缺陷
+
+- **单条消息超大被判成可折叠**：旧逻辑会把它折成"一条摘要"，既丢内容又仍然超窗，然后报
+  "没有可折叠区间"——误导用户以为自己能压缩解决。现在明确说「有一条消息本身超过单次摘要上限，
+  折叠无法让它变小，只能删改该消息或换大窗口模型」。
+- **超窗文案不区分"折叠过没有"**：现在会分别说明「已尝试折叠但仍放不下，重复发送不会有不同结果」
+  与「无法自动折叠：<具体原因>」。
+
+### 证据
+
+| 验证 | 结果 |
+|---|---|
+| 新增 `tests/cloud-rescue.test.mjs` | 9 条全过 |
+| **模拟退回 v1.28.0（关掉救援）** | **5 条立刻变红** |
+| 真实量级（120 条 / 约 68 万 token） | 6 轮摘要后 `finish: stop`，被救回 |
+| 全量测试 | 2024 条，0 失败 |
+
+### 给其他插件作者
+
+完整的适配指南（含根因、判定链、可抄的代码骨架、7 类必测场景、变异测试方法、以及本项目
+真实踩过的 5 个坑）见 **[docs/BILLION-CONTEXT-ADAPTER.md](docs/BILLION-CONTEXT-ADAPTER.md)**。
+
 ## v1.28.0：移除近窗提醒与超窗自动折叠，压缩交给 billion-context（基于 v1.27.7）
+
+> **⚠️ 本版本的判断已被 v1.29.0 推翻，见上一节。** 下面的删除是基于「bili 会替本插件折叠」这一
+> 未经验证的假设；实测证明 bili 不接管没有 HTTP `baseUrl` 的 provider。保留原文作为记录。
 
 本 profile 的 `billion-context` 已经正常在做历史折叠（实测当前会话有 2 个压缩块，约 51K token 压到 2.4K 摘要），
 插件这一侧的 `contextWarnRatio`（近窗提醒）、`contextRescue`/`local-fold`（超窗自动折叠）和设置页「上下文提醒」tab

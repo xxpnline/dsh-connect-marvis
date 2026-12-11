@@ -114,7 +114,11 @@ export function apply(ctx: ClientCtx): void {
   registerSlot(DOCK_SLOT, { name: DOCK_SLOT, id: PACKAGE_ID + '-dock', order: DOCK_ORDER }, ComposerDock)
   // The account choice inside the model picker: the host lists models, not who pays.
   registerSlot(OPTIONS_SLOT, { name: OPTIONS_SLOT, id: PACKAGE_ID + '-options', order: OPTIONS_ORDER }, ModelMenuAccounts)
-  // priority -1 shadows the host's priority-0 cell on this single slot (lowest renders).
+  // `single` slot: the LOWEST priority paints, and the connector plugins register far below the
+  // host (-105 workbuddy, -102 trae, -101 qoder). Lowering ours under theirs would fix our row by
+  // erasing *their* rows' rate/promo badges — a zero-sum trade, so -1 stays. What the composer
+  // shows for a Marvis model is that occupant's `model.name`, which comes from our own catalogue
+  // (src/cloud-models.ts); naming is fixed THERE, where one change helps every occupant.
   if (!MODEL_LABEL_OFF) registerSlot(LABEL_SLOT, { name: LABEL_SLOT, id: PACKAGE_ID + '-model-label', priority: -1 }, ModelLabel)
 
   if (typeof ctx.effect === 'function') {

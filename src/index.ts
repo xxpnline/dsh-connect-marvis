@@ -41,6 +41,8 @@ import { planRotation } from './cloud-rotate.js'
 import { CloudPacer } from './cloud-pace.js'
 import { noteRiskInLog, noteRiskRecovered } from './risk-log.js'
 import { attachmentStoreOf, createImageResolver } from './cloud-images.js'
+import { createContextRescue } from './context-rescue.js'
+import type { RescueAgents, RescueCompaction, RescueTokenMeter } from './context-rescue.js'
 import { setConfiguredStateDir } from './state-store.js'
 
 export const name = 'dsh-connect-marvis'
@@ -53,6 +55,27 @@ export { CLOUD_PROVIDER_ID, CLOUD_SETTINGS_NAMESPACE }
 
 function dshHome(): string {
   return process.env.DSH_HOME || join(homedir(), '.dsh')
+}
+
+/**
+ * Read an optional host service by name, or undefined.
+ *
+ * `ctx.get` is the documented accessor that returns undefined for a service this composition
+ * does not provide. Wrapped in try/catch because an older host may not have `get` at all, and
+ * a missing compaction service must degrade to "no rescue", never to a thrown turn.
+ *
+ * @param context - the plugin context, passed in rather than closed over: this module has no
+ *   top-level `ctx`, and inventing one would hide the dependency.
+ * @param name - service key (`tokenMeter`, `compaction`, `agents`).
+ */
+function readService<T>(context: unknown, name: string): T | undefined {
+  try {
+    const getter = (context as { get?: (key: string) => unknown } | null)?.get
+    if (typeof getter !== 'function') return undefined
+    return (getter.call(context, name) as T | undefined) ?? undefined
+  } catch {
+    return undefined
+  }
 }
 
 type Handle = (() => void) | { dispose?: () => void; replace?: () => void }
@@ -184,6 +207,17 @@ export function apply(ctx: PluginContext, rawConfig: unknown): void {
           // base64. Without this hook the adapter could only see inline payloads, so a real
           // screenshot silently vanished from the request.
           resolveImage: createImageResolver(() => attachmentStoreOf(ctx)),
+          // v1.28.7: the host's compaction SERVICE stays mounted when billion-context disables
+          // only its AUTO trigger, so this is the seam that can still fold a Marvis session's
+          // history. All three lookups are duck-typed and read per attempt: none of these
+          // services is a dependency of this plugin, and on a host that has none of them the
+          // rescue must be inert rather than throw.
+          resolveContextRescue: () => createContextRescue(() => ({
+            meter: readService<RescueTokenMeter>(ctx, 'tokenMeter'),
+            compaction: readService<RescueCompaction>(ctx, 'compaction'),
+            agents: readService<RescueAgents>(ctx, 'agents'),
+          })),
+          resolveAgent: (sessionId) => readService<RescueAgents>(ctx, 'agents')?.get(sessionId),
           // v0.8: the vault is the source of truth once the user has logged in through the
           // console, so a signed-out client no longer blanks the provider. With an empty
           // vault this is byte-for-byte the old behaviour (read the live cookie jar).

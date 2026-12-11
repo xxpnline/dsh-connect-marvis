@@ -155,7 +155,15 @@ export function PillPanel(props: PillPanelProps): React.ReactElement {
       'data-dsh-ui': 'marvis-panel',
       style: props.anchor ? { top: props.anchor.top + 'px', right: props.anchor.right + 'px' } : undefined,
     },
-    React.createElement('div', { className: 'dcm-panel-head' }, props.text.title),
+    React.createElement(
+      'div',
+      { className: 'dcm-panel-head' },
+      // v1.28.1 (Marvis brand): the popover is the one surface a user opens mid-conversation, so
+      // it carries the product tile the settings header and the sidebar icon already use. The
+      // mark is decorative -- the heading text stays the accessible name.
+      React.createElement('span', { className: 'dcm-panel-mark', 'aria-hidden': 'true' }, 'M'),
+      React.createElement('span', { className: 'dcm-panel-head-text' }, props.text.title),
+    ),
     rows.map(function (row) {
       return React.createElement(
         'div',

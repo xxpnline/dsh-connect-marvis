@@ -592,16 +592,6 @@ export class CloudClient {
 
 // ---- response shapes -------------------------------------------------------
 
-export interface ChatCompletion {
-  choices?: Array<{
-    index?: number
-    message?: { content?: string | null; reasoning_content?: string | null; tool_calls?: CloudToolCall[] }
-    finish_reason?: string | null
-  }>
-  usage?: RawUsage
-  model?: string
-}
-
 export interface RawUsage {
   prompt_tokens?: number
   completion_tokens?: number

@@ -31,8 +31,8 @@ const DICT = {
   'zh-CN': {
     providerName: 'Marvis（本机管家）',
     providerDescription: '本机 Marvis gateway：省心组合 + 积分额度',
-    defaultModelName: '省心组合',
-    defaultModelDescription: 'Marvis 省心组合（由 Marvis 自动选择模型）',
+    defaultModelName: '省心组合（本机 gateway）',
+    defaultModelDescription: '由本机 Marvis gateway 自动选择模型；与云端「省心组合（自动路由）」是同一条自动路由。',
     quotaDescription: '余额 {avail}/{total} credits（已用 {used}）',
     doctorOk: 'Marvis provider 正常',
     doctorFailed: 'Marvis provider 检查失败',
@@ -65,8 +65,12 @@ const DICT = {
   en: {
     providerName: 'Marvis (local assistant)',
     providerDescription: 'Local Marvis gateway: smart mix + credit balance',
-    defaultModelName: 'Smart mix',
-    defaultModelDescription: 'Marvis smart mix (model chosen by Marvis)',
+    defaultModelName: 'Smart mix (local gateway)',
+    // Round 2 (reviewer F4): the cloud catalogue names are hard-coded Chinese and do not follow
+    // the locale, so quoting an English slot name here sent English users looking for a row that
+    // does not exist. The sentence now names the row by what it DOES, which is true in both
+    // languages, instead of quoting a string that only exists in one of them.
+    defaultModelDescription: 'The local Marvis gateway picks the model; the cloud provider has the same auto-route as its default slot.',
     quotaDescription: 'Balance {avail}/{total} credits (used {used})',
     doctorOk: 'Marvis provider is healthy',
     doctorFailed: 'Marvis provider check failed',

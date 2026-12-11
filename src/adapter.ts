@@ -418,6 +418,10 @@ export class MarvisAdapter {
             output: usage.outputTokens,
           },
           accountId: credential.account?.id,
+          // Same attribution the cloud path records, so one ledger reads the same way whichever
+          // provider spent the turn. Spelled literally rather than imported: `PROVIDER_ID` lives
+          // in index.ts, which imports THIS module, so importing it back would be a cycle.
+          attribution: 'marvis/' + 'default',
         })
       } catch {
         /* the turn already answered; accounting must not turn it into an error */

@@ -195,3 +195,78 @@ test('C-MOD22 every rejected id can be mapped back to a slot that reaches it', (
   assert.equal(reachable.has('deepseek-v4-flash-ga-260731'), true)
   assert.equal(reachable.has('deepseek-v4-flash-202605'), false)
 })
+
+test('C-MOD23 display names may not claim capabilities or tiers the route does not have', () => {
+  // Round 2 (independent review F3): the naming fix was previously pinned only by a metric
+  // script outside the test suite, so a name like `Venus 视觉（其实不读图）` — still advertising
+  // vision, merely with a disclaimer — passed everything. These assertions live in the suite so
+  // the regression is caught by `pnpm test`, not only by the review tooling.
+  const VISION_WORDS = ['视觉', '看图', '读图', 'vision', 'image', '多模态']
+  const TIERS = ['pro', 'flash', 'ultra', 'max', 'lite', 'turbo', 'mini']
+
+  for (const model of CLOUD_MODELS) {
+    const name = model.name.toLowerCase()
+    // A vision claim is only allowed where the route actually reads images.
+    if (model.vision !== true) {
+      for (const word of VISION_WORDS) {
+        assert.equal(
+          name.includes(word.toLowerCase()), false,
+          `${model.id} name "${model.name}" claims vision but vision=${model.vision}`,
+        )
+      }
+    }
+    // A tier word in the name must be backed by the measured route.
+    for (const tier of TIERS) {
+      if (!name.includes(tier)) continue
+      assert.ok(
+        String(model.routedTo).toLowerCase().includes(tier),
+        `${model.id} name "${model.name}" says "${tier}" but routes to "${model.routedTo}"`,
+      )
+    }
+  }
+
+  // The auto-route must be labelled as such, or it reads as a fixed model.
+  assert.match(findCloudModel('main-auto').name, /自动路由/)
+})
+
+test('C-MOD24 display names are unique and the slot ids are unchanged', () => {
+  const names = CLOUD_MODELS.map((model) => model.name)
+  assert.equal(new Set(names).size, names.length, 'two rows that read the same are one ambiguity')
+  // Renaming is a display concern only: the value sent as `model` must stay byte-identical,
+  // because the endpoint rejects upstream ids with 400 code 4130001.
+  assert.deepEqual(CLOUD_MODELS.map((model) => model.id), ACCEPTED)
+})
+
+test('C-MOD25 a name may not borrow a model family its route does not belong to', () => {
+  // Round 3: `hy3-preview-agent` was named "混元 3 预览" while measuring to
+  // `deepseek-v4-flash-ga-260731` — a user picked Hunyuan and DeepSeek answered. `venus-vision-llm`
+  // keeps the endpoint's own label, which is only acceptable because its description says it is
+  // the shared auto-route rather than a Venus model.
+  const FAMILY = [
+    { word: '混元', route: ['hunyuan', 'hy3', 'hy-'], disclosure: null },
+    { word: 'deepseek', route: ['deepseek'], disclosure: null },
+    { word: 'venus', route: ['venus'], disclosure: /(不是独立的\s*Venus|同一条自动路由|路由到\s*default)/i },
+  ]
+  for (const model of CLOUD_MODELS) {
+    const name = String(model.name).toLowerCase()
+    const route = String(model.routedTo).toLowerCase()
+    const description = String(model.description ?? '')
+    for (const family of FAMILY) {
+      if (!name.includes(family.word)) continue
+      if (family.route.some((r) => route.includes(r))) continue
+      if (family.disclosure && family.disclosure.test(description)) continue
+      assert.fail(`${model.id} is named after "${family.word}" but routes to "${model.routedTo}"`)
+    }
+  }
+})
+
+test('C-MOD26 a display name must be VISIBLE, not just non-empty after trim', () => {
+  // `trim()` does not remove U+200B, so a name of zero-width spaces rendered as an empty row
+  // while every "non-empty" check passed. Visibility is what the user can actually read.
+  for (const model of CLOUD_MODELS) {
+    const visible = String(model.name)
+      .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u00AD]/g, '')
+      .replace(/[\s\p{P}\p{S}]/gu, '')
+    assert.ok(visible.length > 0, `${model.id} has a name that renders blank`)
+  }
+})

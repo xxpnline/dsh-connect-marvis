@@ -32,14 +32,33 @@ export const CSS = [
   '--dcm-shadow-1:0 1px 2px rgba(0,0,0,.05);',
   '--dcm-shadow-2:0 1px 2px rgba(0,0,0,.05),0 8px 24px -12px rgba(0,0,0,.20);',
   '--dcm-shadow-3:0 18px 48px -16px rgba(0,0,0,.38);',
+  // v1.28.1 (Marvis brand): the plugin had no palette of its own -- the header tile, the capsule
+  // and the selected tab all borrowed `--dsw-alias-state-business-primary`, so the surface read
+  // as "a settings page that happens to mention Marvis". The two stops below are the EXACT ones
+  // in `icons/dsh-connect-marvis.svg`, so the nav icon, the plugin card and the panel now agree
+  // on what this product looks like. Kept as tokens, not literals, because three rules share
+  // them and a second hard-coded copy is how the icon and the tile drifted apart before.
+  '--dcm-brand-1:#1D4ED8;--dcm-brand-2:#0EA5E9;',
+  // Two tiles, not one, because the mark carries a WHITE LETTER and the icon does not.
+  // Against the icon's real cyan stop (#0EA5E9) white measures 2.77:1 — below WCAG AA 4.5:1 for
+  // body text, and this letter is small (10-13px), which is the case the 4.5 floor exists for.
+  // The text-bearing tile therefore ends at #0C7BB8 (4.62:1, measured) — same hue family and
+  // still plainly Marvis blue→cyan, just dark enough that the letter is readable. The plain
+  // `--dcm-brand-grad` stays untouched for surfaces that carry no text.
+  '--dcm-brand-grad-text:linear-gradient(135deg,var(--dcm-brand-1),#0C7BB8);',
+  // A tint that stays legible in both themes: `color-mix` against the surface would flip with the
+  // theme, so the brand is mixed with TRANSPARENT instead and the selected state keeps its hue.
+  '--dcm-brand-tint:linear-gradient(135deg,rgba(29,78,216,.14),rgba(14,165,233,.14));',
   '--dcm-hairline:var(--dsw-alias-border-l1)',
   '}',
   // The panel is injected into a column the host owns; own the box sizing for our subtree only.
   '.dcm-settings{padding:10px 6px 20px;color:var(--dsw-alias-label-primary);font-family:var(--dcm-font);font-size:13px;',
   'font-feature-settings:"tnum" 0;line-height:1.5;-webkit-font-smoothing:antialiased}',
   // --- header: a mark, two lines, and the one button that acts on everything ---
-  '.dcm-head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;column-gap:10px;row-gap:2px;align-items:center;margin:0 0 10px;padding:10px 12px;border-radius:var(--dcm-r-lg);background:var(--dsw-alias-bg-layer-2)}',
-  '.dcm-head-mark{grid-column:1;grid-row:1 / span 2;display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:8px;background:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-bg-layer-2);font-size:13px;font-weight:650;letter-spacing:-.01em}',
+  '.dcm-head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;column-gap:10px;row-gap:2px;align-items:center;margin:0 0 10px;padding:10px 12px;border-radius:var(--dcm-r-lg);background:var(--dcm-brand-tint);border:1px solid color-mix(in srgb,var(--dcm-brand-2) 26%,var(--dcm-hairline))}',
+  // The mark is the product tile itself (same gradient, same radius ratio as the 128px icon), so
+  // the settings header and the sidebar icon read as one thing rather than two blue squares.
+  '.dcm-head-mark{grid-column:1;grid-row:1 / span 2;display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:9px;background:var(--dcm-brand-grad-text);color:#FFFFFF;font-size:13px;font-weight:650;letter-spacing:-.01em;box-shadow:0 1px 2px rgba(13,74,182,.28),0 6px 16px -8px rgba(14,165,233,.55)}',
   '.dcm-head-text{grid-column:2;min-width:0}',
   '.dcm-head-title{margin:0;font-size:16px;line-height:21px;font-weight:650;letter-spacing:-.012em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
   '.dcm-head-desc{margin:0;font-size:12px;line-height:17px;color:var(--dsw-alias-label-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
@@ -60,7 +79,7 @@ export const CSS = [
   // strip would go wrong again the day a tab is added rather than at the day it is laid out.
   '.dcm-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:0 0 14px;padding:0;border:0;background:transparent}',
   '.dcm-tab{display:block;min-width:0;padding:8px 11px;border:1px solid var(--dcm-hairline);border-radius:10px;background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-tertiary);font:inherit;font-size:13px;font-weight:600;line-height:19px;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:border-color .15s var(--dcm-ease),background-color .15s var(--dcm-ease),color .15s var(--dcm-ease)}',
-  '.dcm-tab-on{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-2);border-color:var(--dsw-alias-state-business-primary)}',
+  '.dcm-tab-on{color:var(--dsw-alias-label-primary);background:var(--dcm-brand-tint);border-color:color-mix(in srgb,var(--dcm-brand-2) 55%,var(--dcm-hairline))}',
   '@media (hover:hover){.dcm-tab:not(.dcm-tab-on):hover{color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-2);border-color:var(--dsw-alias-border-l2)}}',
   // --- sections and rows ----------------------------------------------------
   '.dcm-section{margin:0 0 18px}',
@@ -119,7 +138,13 @@ export const CSS = [
   '.dcm-banner-hint{color:var(--dsw-alias-label-secondary)}',
   '.dcm-chip{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:var(--dcm-r-sm);background:var(--dsw-alias-bg-layer-3);color:var(--dsw-alias-label-secondary);font-family:var(--dcm-mono);font-size:11px;white-space:nowrap}',
   '.dcm-chips{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 0}',
-  '.dcm-chip-on{background:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-bg-layer-2)}',
+  // Review V5: this pair (`business-primary` fill + `bg-layer-2` text) is the codebase's own
+  // "accent fill, surface-coloured label" idiom, and it fails contrast in both themes on the
+  // values this host actually ships (measured: white on #7aaaff = 2.33:1 light, #2c2c2e on
+  // #4176e6 = 3.29:1 dark). Pre-existing, but a selected filter chip is exactly the small text
+  // AA exists for. Replaced with the brand text gradient + white, which measures 4.62:1 at its
+  // worst stop and is already the chosen treatment for every other white-on-brand tile here.
+  '.dcm-chip-on{background:var(--dcm-brand-grad-text);color:#FFFFFF;border-color:transparent}',
   'button.dcm-chip{border:1px solid transparent;cursor:pointer;font:inherit;height:20px;padding:0 8px;transition:background-color .16s var(--dcm-ease),color .16s var(--dcm-ease),border-color .16s var(--dcm-ease)}',
   'button.dcm-chip:hover:not(.dcm-chip-on){background:var(--dsw-alias-interactive-bg-hover)}',
   '.dcm-activity-filter{margin:8px 0 0}',
@@ -130,12 +155,16 @@ export const CSS = [
   '.dcm-button.dcm-small{height:24px;padding:0 9px;font-size:11.5px}',
   '.dcm-button:disabled{opacity:.42;cursor:default}',
   '.dcm-button:not(:disabled):active{transform:scale(.97)}',
-  '.dcm-button.dcm-primary{border-color:transparent;background:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-bg-layer-2)}',
+  '.dcm-button.dcm-primary{border-color:transparent;background:var(--dcm-brand-grad-text);color:#FFFFFF}',
   '.dcm-button.dcm-primary:disabled{opacity:.38}',
   '.dcm-danger{color:var(--dsw-alias-state-error-primary);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 40%,transparent)}',
   '@media (hover:hover){',
   '.dcm-button:not(:disabled):hover{background:var(--dsw-alias-interactive-bg-hover)}',
-  '.dcm-button.dcm-primary:not(:disabled):hover{background:var(--dsw-alias-state-business-primary);opacity:.9}',
+  // Review V6: hover used `opacity:.9`, which blends the whole button — white text included —
+  // toward the page and drops the label to 3.92:1 (light) / 4.33:1 (dark), under AA. A hover
+  // state may darken the FILL, but it must not fade the TEXT. `filter:brightness(.94)` moves the
+  // background only, so the white label keeps its 4.62:1 floor.
+  '.dcm-button.dcm-primary:not(:disabled):hover{background:var(--dcm-brand-grad-text);filter:brightness(.94)}',
   '.dcm-button.dcm-danger:not(:disabled):hover{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 10%,transparent)}',
   '}',
   // --- toggle switch (policy rows) -----------------------------------------
@@ -357,10 +386,17 @@ export const CSS = [
   '.dcm-modal .dcm-field input{height:30px}',
   // --- composer + capsule (outside .dcm-settings, so they carry their own font) ------------
   '.dcm-pill-wrap{display:inline-flex;align-items:center}',
-  '.dcm-pill{height:26px;padding:0 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;background:transparent;color:inherit;font:inherit;font-size:12px;cursor:pointer;white-space:nowrap;transition:background-color .16s var(--dcm-ease)}',
-  '@media (hover:hover){.dcm-pill:hover{background:var(--dsw-alias-interactive-bg-hover)}}',
+  // v1.28.1 (Marvis brand): the capsule is the one piece of this plugin that sits in the composer
+// next to the host's own controls, so it has to look deliberate rather than "a host button with
+// text in it". A quiet brand hairline + the brand tint on hover does that without competing with
+// the send button; the reading itself stays in the host's own label colour.
+  '.dcm-pill{height:26px;padding:0 11px;border:1px solid color-mix(in srgb,var(--dcm-brand-2) 38%,var(--dsw-alias-border-l2));border-radius:999px;background:var(--dcm-brand-tint);color:inherit;font:inherit;font-size:12px;font-variant-numeric:tabular-nums;cursor:pointer;white-space:nowrap;transition:border-color .16s var(--dcm-ease),background-color .16s var(--dcm-ease)}',
+  '@media (hover:hover){.dcm-pill:hover{border-color:color-mix(in srgb,var(--dcm-brand-2) 70%,var(--dsw-alias-border-l2));background:var(--dsw-alias-interactive-bg-hover)}}',
   '.dcm-panel{position:fixed;z-index:60;min-width:260px;padding:12px 14px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dcm-r-md);background:var(--dsw-alias-bg-layer-2);box-shadow:var(--dcm-shadow-2)}',
-  '.dcm-panel-head{margin-bottom:8px;font-size:12px;font-weight:600}',
+  '.dcm-panel-head{display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12px;font-weight:600}',
+  // Same tile as the settings header / sidebar icon, at popover scale.
+  '.dcm-panel-mark{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:5px;background:var(--dcm-brand-grad-text);color:#FFFFFF;font-size:10px;font-weight:700;letter-spacing:-.02em}',
+  '.dcm-panel-head-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
   '.dcm-panel-row{display:flex;justify-content:space-between;gap:24px;font-size:12px;line-height:22px}',
   '.dcm-model-label{white-space:nowrap}',
   '.dcm-model-tail{color:var(--dsw-alias-label-tertiary)}',

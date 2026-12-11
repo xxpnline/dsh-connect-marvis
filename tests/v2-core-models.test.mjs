@@ -28,8 +28,8 @@ test('Y101 defaultModel localizes name and description', () => {
   const en = defaultModel('en')
   const zh = defaultModel('zh-CN')
   assert.equal(en.id, 'default')
-  assert.equal(en.name, 'Smart mix')
-  assert.equal(zh.name, '省心组合')
+  assert.equal(en.name, 'Smart mix (local gateway)')
+  assert.equal(zh.name, '省心组合（本机 gateway）')
   assert.match(zh.description, /自动选择模型/)
 })
 test('Y102 listModels always includes the default model', () => {
@@ -56,8 +56,8 @@ test('Y106 listModels trims ids', () => {
 test('Y107 resolveModel returns the default context and token limits', () => {
   const r = resolveModel('marvis', '')
   assert.deepEqual(r, {
-    provider: 'marvis', id: 'default', name: 'Smart mix',
-    description: 'Marvis smart mix (model chosen by Marvis)',
+    provider: 'marvis', id: 'default', name: 'Smart mix (local gateway)',
+    description: 'The local Marvis gateway picks the model; the cloud provider has the same auto-route as its default slot.',
     context: { contextWindow: 49152 }, defaultMaxTokens: 8192,
   })
 })

@@ -1,6 +1,6 @@
 {
   "name": "dsh-connect-marvis",
-  "version": "1.28.0",
+  "version": "1.29.0",
   "icon": "icons/dsh-connect-marvis.svg",
   "description": "Marvis (local gateway at 127.0.0.1:10123) as a DeepSeek Harness LLM provider.",
   "type": "module",
@@ -57,7 +57,7 @@
   },
   "scripts": {
     "prepack": "node scripts/verify-product-freshness.mjs --quiet",
-    "build": "tsdown && node scripts/verify-entry-artifacts.mjs",
+    "build": "tsdown && node scripts/strip-client-comments.mjs && node scripts/verify-entry-artifacts.mjs",
     "build:wave": "node scripts/assert-wave-out.mjs && tsdown && node scripts/stage-legacy.mjs && node scripts/verify-entry-artifacts.mjs --wave",
     "verify:entries": "node scripts/verify-entry-artifacts.mjs",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.client.json --noEmit",
@@ -74,7 +74,8 @@
     "check:release": "node scripts/release-check.mjs",
     "verify:fresh": "node scripts/verify-product-freshness.mjs",
     "verify:struct": "node scripts/verify-structure.mjs",
-    "replay:real": "node scripts/replay-real-sessions.mjs"
+    "replay:real": "node scripts/replay-real-sessions.mjs",
+    "verify:strip": "node scripts/strip-client-comments.mjs --check"
   },
   "dependencies": {},
   "devDependencies": {

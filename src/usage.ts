@@ -372,6 +372,17 @@ interface RecordTurnUsageOptions {
   accountId?: string
   now?: number
   /**
+   * Who spent the tokens, as `provider/model` (e.g. `marvis-cloud/main-auto`).
+   *
+   * `byAgentTag` used to be filled ONLY by `mergeUsageLogs`, which reads the LOCAL gateway's
+   * `token.usage_logs`. On the cloud path that gateway does not exist, so the field the CLI
+   * prints and the daily snapshot stores was permanently `{}` — an attribution feature that
+   * could never attribute anything (measured: `daily --json` reported `byAgentTag:{}` and
+   * `source:"none"`). Recording the real provider and model here gives the field its meaning
+   * for the path users actually run.
+   */
+  attribution?: string
+  /**
    * Lock deadline. Omitted means the production default (5s), which is the right answer for one
    * finished turn. A caller that batches many concurrent writes into one file — a test proving
    * serialization, for instance — must say so explicitly: otherwise it is asserting either the
@@ -392,6 +403,7 @@ export async function recordTurnUsage({
   tokens = {},
   accountId,
   now = Date.now(),
+  attribution,
   timeoutMs,
 }: RecordTurnUsageOptions) {
   const input = num(tokens.input ?? tokens.inputTokens)
@@ -430,6 +442,11 @@ export async function recordTurnUsage({
         target.output += output
         target.total += total
         if (accountId) target.accountId = accountId
+        // Attribute the turn to `provider/model` when the caller knows it. `byAgentTag` already
+        // existed on every day entry and was always empty on this path; filling it here is what
+        // makes the CLI's `usage.byAgentTag` and the daily snapshot mean something. Absent
+        // attribution leaves the field untouched (a caller that truly cannot say who ran).
+        if (attribution) target.byAgentTag[attribution] = (target.byAgentTag[attribution] ?? 0) + total
       }
       // A day rollover also re-stamps the rule; a counter carried over from the old rule (or
       // from the UTC calendar) must not be incremented on top of — see `migrateBudget`.

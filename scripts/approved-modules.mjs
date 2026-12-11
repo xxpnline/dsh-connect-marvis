@@ -90,6 +90,14 @@ export const APPROVED_RUNTIME_MODULES = Object.freeze([
   'qr-login',
   // --- v1.5.0 shared guards (1) ---
   'util',
+  // --- v1.28.7 context-overflow rescue restored (2) ---
+  // v1.28.0 deleted these believing billion-context folded every provider. Measured: bili's
+  // `ownsCompaction` returns false when the model has no proxy-able HTTP baseUrl — which is
+  // every Marvis model — while its bundle patch disables the host's auto trigger. On a Marvis
+  // conversation neither side folded, so a session died at the window edge. Both modules are
+  // back; the friction of editing this list is the point.
+  'context-rescue',
+  'local-fold',
   // --- v1.6.0 route-module split (2) ---
   'account-detect',
   'check-hints',

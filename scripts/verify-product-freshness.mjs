@@ -24,14 +24,29 @@
  */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, existsSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, existsSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { stripComments } from './strip-client-comments.mjs'
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url))
 const quiet = process.argv.includes('--quiet')
 const LIB = join(ROOT, 'lib')
+
+/**
+ * Apply the same post-processing the real build applies, so this gate compares the product to
+ * a product instead of to a half-built artefact.
+ *
+ * `npm run build` strips comments from `client.js` after tsdown (they are 14.6% of the bytes
+ * served to the browser). The freshness gate compiles to a scratch dir and compares bytes, so
+ * without this step it reported `client.js` as stale on every correct build — a false RED that
+ * would train people to ignore the gate.
+ */
+function postProcess(file, text) {
+  if (file === 'client.js') return stripComments(text).code
+  return text
+}
 
 /** The one emitted text that is not stable across identical builds; compared order-insensitively. */
 function normalise(file, text) {
@@ -48,7 +63,7 @@ function productOf(dir) {
   if (!existsSync(dir)) return out
   for (const name of readdirSync(dir)) {
     if (!name.endsWith('.js') && !name.endsWith('.d.ts')) continue
-    const raw = readFileSync(join(dir, name), 'utf8')
+    const raw = postProcess(name, readFileSync(join(dir, name), 'utf8'))
     out.set(name, createHash('sha256').update(normalise(name, raw)).digest('hex'))
   }
   return out

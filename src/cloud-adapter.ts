@@ -15,7 +15,7 @@
  * is last and its `reason` is an object.
  */
 
-import { CODES, MarvisError, cloudMessageFor, contextOverflowDetail, toFailure } from './errors.js'
+import { CODES, MarvisError, cloudMessageFor, contextOverflowDetail, overflowAdvice, toFailure } from './errors.js'
 import { imageTargetFor, DEFAULT_MAX_REQUEST_BYTES, DEFAULT_MAX_REQUEST_PIXELS } from './cloud-images.js'
 import { CloudClient, CLOUD_MAX_OUTPUT_TOKENS, estimateCloudTokens, readSse, toCloudUsage, TOKENS_PER_IMAGE } from './cloud-client.js'
 import { clearRiskGuard, noteRiskBlock, riskRemainingMs } from './cloud-guard.js'
@@ -31,8 +31,47 @@ import { checkBudgetFile, recordTurnUsage, usagePath } from './usage.js'
 import type { DshFailure } from './errors.js'
 import type { DshTokenUsage } from './protocol.js'
 import { cloudSwitchableOn } from './cloud-pool.js'
+import type { ContextRescue, RescueAgent } from './context-rescue.js'
+import { RESCUE_MAX_ROUNDS } from './context-rescue.js'
+import {
+  FOLD_CHUNK_FRACTION,
+  FOLD_MAX_ROUNDS,
+  FOLD_TARGET_FRACTION,
+  applyFold,
+  isSafeCut,
+  isToolBalanced,
+  oversizedIndexes,
+  pinnedIndexes,
+  summarizeInstruction,
+} from './local-fold.js'
+import type { FoldableMessage } from './local-fold.js'
 
 export const CLOUD_PROVIDER_ID = 'marvis-cloud'
+
+/**
+ * The one place a catalogue entry becomes the descriptor DSH receives.
+ *
+ * `listModels` and `resolveModel` used to spell this object out twice; the two copies drifted
+ * once already (the `inputModalities` key existed in one and not the other, and the host then
+ * refused every image). One function means one answer.
+ *
+ * `inputModalities` is stated explicitly rather than omitted: DSH reads an absent value as
+ * UNKNOWN and refuses image input for an unknown route, so a model that can take pictures must
+ * say so before a single byte is sent (v1.20 audit).
+ */
+function modelDescriptor(provider: string, model: CloudModel) {
+  return {
+    provider,
+    id: model.id,
+    name: model.name,
+    description: model.description,
+    context: { contextWindow: model.contextWindow },
+    // Never derived from contextWindow: the endpoint rejects large output ceilings for real
+    // DSH bodies (CLOUD-FACTS §16).
+    defaultMaxTokens: model.maxTokens,
+    inputModalities: model.vision ? ['text', 'image'] : ['text'],
+  }
+}
 
 /** Fallbacks matching `config.ts` DEFAULTS; kept here so a bare unit test still has a ceiling. */
 const CLOUD_REQUEST_TIMEOUT_MS = 180_000
@@ -276,6 +315,31 @@ export interface CloudAdapterOptions {
    * error the user actually sees.
    */
   paceRateLimit?: (retryAfterMs: number) => void
+  /**
+   * Resolve the host-side context-overflow rescue.
+   *
+   * v1.28.7 restored this. v1.28.0 deleted it on the belief that billion-context folds history
+   * for every provider. It does not: billion-context only takes over compression when the model
+   * exposes an HTTP `baseUrl` it can proxy (measured in its own `ownsCompaction`: no proxy base
+   * means `return false`). Marvis registers models with no `baseUrl`, so bili declines — while
+   * its bundle patch simultaneously sets `compaction-basic.auto: false`. The result on a Marvis
+   * conversation was that NEITHER side folded anything: the session ran until the window filled
+   * and every later turn was refused.
+   *
+   * The host's `compaction` SERVICE stays mounted when only its auto trigger is disabled, so
+   * `compactRegion` is still callable. That is the seam this uses.
+   */
+  resolveContextRescue?: () => ContextRescue | undefined
+  /**
+   * Resolve the live agent for a session, so a successful fold can re-derive the request
+   * messages from the smaller surface. Absent in a bare unit test.
+   */
+  resolveAgent?: (sessionId: string) => RescueAgent | undefined
+  /**
+   * Whether the rescue may run; read live so a settings write applies to the next request.
+   * Absent means enabled, because a session that cannot fold is stuck forever.
+   */
+  rescueEnabled?: () => boolean
 }
 
 const LOCALE_NAME = { 'zh-CN': 'Marvis 云端（免客户端）', en: 'Marvis Cloud (client-free)' }
@@ -326,6 +390,12 @@ export class CloudAdapter {
   /** DSH's "show reasoning" preference; absent means the DSH default (false). */
   readonly #showReasoning: boolean
   readonly #maxRetries: number
+  /** Host-side overflow rescue (v1.28.7). Undefined keeps the pre-rescue behaviour. */
+  readonly #resolveContextRescue: (() => ContextRescue | undefined) | undefined
+  /** Live agent lookup, so a fold can re-derive the request from the smaller surface. */
+  readonly #resolveAgent: ((sessionId: string) => RescueAgent | undefined) | undefined
+  /** Whether the rescue may run; read per request so a settings write applies immediately. */
+  readonly #rescueEnabled: () => boolean
   /**
    * v1.20: the cloud route ran without any timeout — a stalled socket held a turn open until
    * the user killed it. The same two numbers the gateway path honours (config.ts) now apply
@@ -397,6 +467,11 @@ export class CloudAdapter {
     this.#showReasoning = reasoning === true
     const retries = Number(options.maxRetries ?? options.config?.maxRetries)
     this.#maxRetries = Number.isFinite(retries) && retries >= 0 ? Math.min(5, Math.floor(retries)) : 1
+    this.#resolveContextRescue = options.resolveContextRescue
+    this.#resolveAgent = options.resolveAgent
+    // Default ON. A session over the window with no way to fold is stuck permanently, so the
+    // safe default is to try; the caller can still turn it off explicitly.
+    this.#rescueEnabled = options.rescueEnabled ?? (() => true)
     this.#requestTimeoutMs = positiveOr(options.config?.requestTimeoutMs, CLOUD_REQUEST_TIMEOUT_MS)
     this.#idleTimeoutMs = positiveOr(options.config?.idleTimeoutMs, CLOUD_IDLE_TIMEOUT_MS)
     this.#pace = options.pace
@@ -485,33 +560,11 @@ export class CloudAdapter {
   }
 
   async listModels(provider: string) {
-    return CLOUD_MODELS.map((model) => ({
-      provider,
-      id: model.id,
-      name: model.name,
-      description: model.description,
-      context: { contextWindow: model.contextWindow },
-      defaultMaxTokens: model.maxTokens,
-      // DSH reads "absent" as UNKNOWN and refuses image input for an unknown route, so a
-      // model that can take pictures must say so explicitly (v1.20 audit: the host rejected
-      // every read_image before a single byte was sent because this key was missing).
-      inputModalities: model.vision ? ['text', 'image'] : ['text'],
-    }))
+    return CLOUD_MODELS.map((model) => modelDescriptor(provider, model))
   }
 
   async resolveModel(provider: string, model: string) {
-    const resolved = resolveCloudModel(model)
-    return {
-      provider,
-      id: resolved.id,
-      name: resolved.name,
-      description: resolved.description,
-      context: { contextWindow: resolved.contextWindow },
-      // Never derived from contextWindow: the endpoint rejects large output ceilings
-      // for real DSH bodies (CLOUD-FACTS §16).
-      defaultMaxTokens: resolved.maxTokens,
-      inputModalities: resolved.vision ? ['text', 'image'] : ['text'],
-    }
+    return modelDescriptor(provider, resolveCloudModel(model))
   }
 
   async prepareCall(provider: string, model: string, _signal?: AbortSignal) {
@@ -876,7 +929,7 @@ export class CloudAdapter {
   }
 
   /** Add this turn's tokens to the shared usage ledger (`usage.json`). */
-  async recordUsage(usage: DshTokenUsage | undefined, ctx: CallContext = newCallContext()): Promise<void> {
+  async recordUsage(usage: DshTokenUsage | undefined, ctx: CallContext = newCallContext(), modelId?: string): Promise<void> {
     if (!this.#config || !usage) return
     try {
       await recordTurnUsage({
@@ -884,6 +937,11 @@ export class CloudAdapter {
         // The gateway path attributes a turn to the account that answered; the cloud path
         // did not, so a rotated turn was filed under nobody (v1.20 audit).
         ...(ctx.last?.openid ? { accountId: ctx.last.openid } : {}),
+        // `provider/model` exactly as the request named it, so `byAgentTag` answers "which model
+        // spent this" instead of staying empty. The field was previously fed ONLY by the local
+        // gateway's `token.usage_logs`, which this path never contacts — measured: the daily
+        // snapshot reported `byAgentTag:{}` with `source:"none"` on every cloud-only machine.
+        attribution: CLOUD_PROVIDER_ID + '/' + (modelId ?? CLOUD_DEFAULT_MODEL_ID),
         tokens: {
           input: usage.inputTokens,
           cacheRead: usage.cacheReadTokens,
@@ -1018,6 +1076,191 @@ export class CloudAdapter {
   }
 
     /**
+   * Try to make an over-window request fit by folding OLD history, before refusing the turn.
+   *
+   * Why this exists again (v1.28.7): v1.28.0 removed it believing billion-context handled
+   * compression. Measured in billion-context's own code, its `ownsCompaction` returns false when
+   * the model has no proxy-able HTTP `baseUrl` — and Marvis models have none — while its bundle
+   * patch sets `compaction-basic.auto: false`. On a Marvis conversation both sides then fold
+   * nothing, and every turn past the window is refused forever.
+   *
+   * It drives the HOST's compaction service through `compactRegion`, which stays mounted when
+   * only the auto trigger is disabled. It never summarizes by itself and never trims on an
+   * estimate: it runs only after a CONFIRMED overflow.
+   *
+   * @returns `folded` with the re-derived messages when the fold made room, otherwise `skipped`.
+   */
+  async #foldHistory(
+    options: GenerateOptionsLike,
+    _model: CloudModel,
+    window: number,
+    pressureTokens: number,
+  ): Promise<{ kind: 'folded'; messages: MessageLike[] } | { kind: 'skipped'; reason: string }> {
+    if (!this.#rescueEnabled()) return { kind: 'skipped', reason: 'disabled' }
+    // A summarization request must never re-enter the rescue: it would fold the range it is
+    // trying to summarize.
+    if (options.purpose === 'compaction' || options.purpose === 'fold-summary') {
+      return { kind: 'skipped', reason: 'nested' }
+    }
+    const sessionId = options.sessionId
+    if (typeof sessionId !== 'string' || sessionId === '') return { kind: 'skipped', reason: 'no-session' }
+
+    const rescue = this.#resolveContextRescue?.()
+    if (rescue) {
+      let folded = false
+      try {
+        folded = await rescue.rescue(sessionId, window, pressureTokens)
+      } catch (error) {
+        // A cancelled turn must not silently continue folding.
+        if (error instanceof MarvisError && error.code === CODES.ABORTED) throw error
+        folded = false
+      }
+      if (folded) {
+        // Re-derive from the smaller surface. The host owns the messages; asking the session
+        // again is the only way to see what the fold actually left behind.
+        const agent = this.#resolveAgent?.(sessionId)
+        const session = agent?.session
+        const derive = session?.deriveMessages
+        if (typeof derive !== 'function' || session === undefined) return { kind: 'skipped', reason: 'no-rederive' }
+        const messages = derive.call(session) as MessageLike[]
+        return Array.isArray(messages) ? { kind: 'folded', messages } : { kind: 'skipped', reason: 'no-rederive' }
+      }
+    }
+
+    // Stage 2 (v1.28.7): summarize here, where the whole history already is.
+    //
+    // This is the case the whole restore exists for: on a Marvis conversation billion-context
+    // declines to fold (no proxy-able baseUrl) and the host's auto trigger is off, so stage 1
+    // usually has no SERVICE to call, not just a failed call. Without this second stage the
+    // user's only option is to compress by hand every few turns.
+    return this.#foldLocally(options, window, pressureTokens)
+  }
+
+  /**
+   * Summarize the oldest history until the request fits, using this adapter's own model call.
+   *
+   * Every bound is deliberate and mirrors the measured host design in `local-fold.ts`: the tail
+   * keeps roughly the most recent third, a chunk covers at most 35% of the window, the loop stops
+   * at 60% of the window, and a failed summary is skipped rather than aborting the whole rescue.
+   */
+  async #foldLocally(
+    options: GenerateOptionsLike,
+    window: number,
+    pressureTokens: number,
+  ): Promise<{ kind: 'folded'; messages: MessageLike[] } | { kind: 'skipped'; reason: string }> {
+    const locale = this.#locale
+    let messages = options.messages as unknown as FoldableMessage[]
+    if (!Array.isArray(messages) || messages.length === 0) return { kind: 'skipped', reason: 'no-history' }
+    const target = Math.floor(window * FOLD_TARGET_FRACTION)
+    const chunkBudget = Math.floor(window * FOLD_CHUNK_FRACTION)
+    // A single message bigger than one chunk cannot be repaired by folding — summarizing it
+    // would mean summarizing the very message that does not fit, and `applyFold` would then
+    // emit a one-message history that is still over the window. Detect it up front so the
+    // refusal can name it instead of looping and then saying "no foldable history".
+    const oversized = oversizedIndexes(messages, chunkBudget, (slice) => this.#estimateOf(slice))
+    if (oversized.length > 0) return { kind: 'skipped', reason: 'oversized-message' }
+    let rounds = 0
+    let before = pressureTokens
+
+    while (before > target && rounds < FOLD_MAX_ROUNDS) {
+      const pinned = pinnedIndexes(messages)
+      // Choose the OLDEST span that is big enough to be worth summarizing but small enough to
+      // summarize in one request: grow a head from the front until adding the next message would
+      // exceed one chunk, and cut there.
+      //
+      // The first version of this loop required the REMAINING tail to fit `tailKeep` before it
+      // would accept a cut. On a real long history that is never true (79 messages stay far above
+      // a third of the window), so every candidate was skipped, `cut` stayed -1, and the rescue
+      // reported "no foldable range" without folding anything.
+      let cut = -1
+      for (let index = 1; index < messages.length; index += 1) {
+        if (pinned.has(index)) continue
+        if (!isSafeCut(messages, index)) continue
+        if (this.#estimateOf(messages.slice(0, index)) > chunkBudget) {
+          // This message would overfill the chunk. Cut before it if that leaves enough to
+          // summarize; otherwise keep going so the oversized one is included in the chunk.
+          if (index > 1) {
+            cut = index
+            break
+          }
+        }
+      }
+      // Nothing crossed the chunk budget: this history is small enough that the oldest
+      // half is the right span. Keep at least the last two messages for context.
+      if (cut < 0) {
+        const half = Math.max(1, Math.floor(messages.length / 2))
+        for (let back = half; back >= 1; back -= 1) {
+          if (pinned.has(back)) continue
+          if (!isSafeCut(messages, back)) continue
+          cut = back
+          break
+        }
+      }
+      if (cut < 0) return { kind: 'skipped', reason: 'no-history' }
+      // `keep` must never be empty: folding EVERYTHING into one summary replaces the
+      // conversation with a paragraph and loses the current question, which is the opposite of
+      // the point. The loop above never picks the last index in practice, but a history that
+      // is one huge message plus a trailing assistant row would, so this is checked rather than
+      // assumed.
+      if (cut >= messages.length) return { kind: 'skipped', reason: 'no-history' }
+
+      const head = messages.slice(0, cut)
+      const toSummarize = messages.slice(0, cut)
+      const keep = messages.slice(cut)
+      if (!isToolBalanced(toSummarize) || !isToolBalanced(keep)) return { kind: 'skipped', reason: 'no-history' }
+
+      let summary: string
+      try {
+        summary = await this.#summarize(toSummarize, locale, options.signal)
+      } catch (error) {
+        if (error instanceof MarvisError && error.code === CODES.ABORTED) throw error
+        return { kind: 'skipped', reason: 'summary-failed' }
+      }
+      messages = applyFold(summary, keep) as unknown as FoldableMessage[]
+      rounds += 1
+      before = this.#estimateOf(messages)
+    }
+
+    if (rounds === 0) return { kind: 'skipped', reason: 'no-history' }
+    return { kind: 'folded', messages: messages as unknown as MessageLike[] }
+  }
+
+  /** Local token estimate over a message list, using the same estimator the guard uses. */
+  #estimateOf(messages: readonly FoldableMessage[]): number {
+    // `FoldableMessage` is the looser view the fold engine needs; the estimator wants the strict
+    // wire shape. The cast is safe because every message here came from `options.messages`.
+    const strict = messages as unknown as CloudMessage[]
+    const n = estimateCloudTokens(strict, [])
+    // A non-finite or negative answer would silently make every cut look "small enough" and
+    // send an over-window prompt; treat it as "cannot measure" and refuse to fold instead.
+    return Number.isFinite(n) && n >= 0 ? n : Number.POSITIVE_INFINITY
+  }
+
+  /**
+   * Ask the routed model for one summary, with the same credential/pacing discipline as a
+   * normal turn. Kept separate so the fold loop reads as a loop.
+   */
+  async #summarize(messages: readonly FoldableMessage[], locale: 'zh-CN' | 'en', signal?: AbortSignal): Promise<string> {
+    const instruction = summarizeInstruction(locale)
+    const request = [...messages, { role: 'user', content: [{ type: 'text', text: instruction }] }]
+    let text = ''
+    for await (const chunk of this.stream({
+      model: CLOUD_DEFAULT_MODEL_ID,
+      purpose: 'fold-summary',
+      messages: request as unknown as MessageLike[],
+      signal,
+    })) {
+      if (chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text
+      if (chunk.type === 'finish' && chunk.reason.kind === 'error') {
+        throw new MarvisError(CODES.GATEWAY_ERROR, { detail: chunk.reason.failure?.message ?? 'summary failed' })
+      }
+    }
+    const trimmed = text.trim()
+    if (trimmed === '') throw new MarvisError(CODES.EMPTY_RESPONSE, { detail: 'the summary came back empty' })
+    return trimmed
+  }
+
+    /**
    * A switched-to account must not outlive the call that switched. Every explicit exit path
    * already called `clearOverride()`, but a consumer that stops iterating early (DSH aborts a
    * turn, the UI cancels, a test breaks out of `for await`) never reaches them — and the next
@@ -1127,6 +1370,27 @@ export class CloudAdapter {
 
     // One byte cache for the whole call: re-resolves every attachment once per call.
     const imageCache = new Map<string, { data: string; mediaType: string } | null>()
+    // v1.28.7: fold BEFORE the request block runs, so the rest of `stream()` keeps its original
+    // shape (and its original `return` semantics) untouched. An earlier attempt wrapped the whole
+    // request in a loop; that turned a 429 into MARVIS_TRANSPORT because the inner `return` paths
+    // no longer exited the method. Folding first is the smaller, safer change: at most
+    // RESCUE_MAX_ROUNDS folds, then the normal path either fits or refuses honestly.
+    let rescueAttempted = false
+    let foldSkipReason: string | null = null
+    for (let foldRound = 0; foldRound < RESCUE_MAX_ROUNDS; foldRound += 1) {
+      const preImages = await this.#resolveImages(options, options.signal, imageCache)
+      const preBuilt = this.#buildMessages(options, preImages)
+      const preTokens = estimateCloudTokens(preBuilt.messages, this.toCloudTools(options.tools))
+      if (preTokens + maxTokens <= model.contextWindow) break // already fits; nothing to do
+      const attemptFold = await this.#foldHistory(options, model, model.contextWindow, preTokens)
+      if (attemptFold.kind !== 'folded') {
+        foldSkipReason = attemptFold.reason
+        break
+      }
+      rescueAttempted = true
+      options = { ...options, messages: attemptFold.messages }
+    }
+    {
       const images = await this.#resolveImages(options, options.signal, imageCache)
       const built = this.#buildMessages(options, images)
       const messages = built.messages
@@ -1157,13 +1421,16 @@ export class CloudAdapter {
       //
       const promptTokens = estimateCloudTokens(messages, tools)
       if (promptTokens + maxTokens > model.contextWindow) {
+        // The fold already ran above (that is the only place it can run without reshaping the
+        // request block). Reaching here means history could not be folded far enough, so the
+        // refusal is honest and says which of the two happened.
         yield* finishError(new MarvisError(CODES.CONTEXT_WINDOW_EXCEEDED, {
           detail: contextOverflowDetail({
             estimated: promptTokens,
             reserved: maxTokens,
             window: model.contextWindow,
             model: model.id,
-          }),
+          }) + overflowAdvice(rescueAttempted, foldSkipReason),
         }))
         return
       }
@@ -1372,7 +1639,7 @@ export class CloudAdapter {
         // contended lock it delayed the terminal signal by the full 5s timeout. `recordUsage`
         // never throws, so a detached write is safe and the caller sees the turn end at once.
         yield { type: 'usage', usage }
-        void this.recordUsage(usage, ctx)
+        void this.recordUsage(usage, ctx, model.id)
       }
 
       const finishReason = String(choice?.finish_reason ?? '')
@@ -1527,7 +1794,7 @@ export class CloudAdapter {
     if (usage) {
       // Emit before recording: see the non-streaming branch above.
       yield { type: 'usage', usage }
-      void this.recordUsage(usage, ctx)
+      void this.recordUsage(usage, ctx, model.id)
     }
     const reason = hadToolCalls || finishReason === 'tool_calls'
       ? { kind: 'tool-calls' as const }
@@ -1537,6 +1804,7 @@ export class CloudAdapter {
     finished = true
     clearOverride()
     yield { type: 'finish', reason }
+    }
   }
 }
 

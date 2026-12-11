@@ -136,3 +136,43 @@ test('U07 budget is fail-closed by default and only warns when opened', () => {
   const disabled = checkBudget({ state: usedUp, config: normalizeConfig({ budgetEnabled: false }), now: NOW })
   assert.equal(disabled.skipped, true)
 })
+
+test('U28 recordTurnUsage attributes the turn to provider/model in byAgentTag', async () => {
+  // Measured defect this pins: `byAgentTag` was populated ONLY by mergeUsageLogs, which reads the
+  // LOCAL gateway's `token.usage_logs`. On a cloud-only machine that gateway does not exist, so
+  // every day entry carried `byAgentTag: {}` forever — verified against the real ledger on this
+  // machine: 15 recorded days, 15 of them empty. The field the CLI prints and the daily snapshot
+  // stores could never attribute anything. `attribution` gives it a real source.
+  const dir = tmpDir()
+  const config = normalizeConfig({ stateDir: dir })
+  const file = usagePath({ home: dir, config })
+
+  await recordTurnUsage({
+    file,
+    tokens: { inputTokens: 100, outputTokens: 50 },
+    attribution: 'marvis-cloud/main-auto',
+    now: NOW,
+  })
+  await recordTurnUsage({
+    file,
+    tokens: { inputTokens: 10, outputTokens: 5 },
+    attribution: 'marvis-cloud/hy3',
+    now: NOW,
+  })
+  const state = readUsage({ home: dir, config })
+  const day = state.days[dayKey(NOW)]
+  assert.equal(day.byAgentTag['marvis-cloud/main-auto'], 150)
+  assert.equal(day.byAgentTag['marvis-cloud/hy3'], 15)
+  // Totals are unaffected: attribution is a label, not a second counter.
+  assert.equal(day.total, 165)
+})
+
+test('U29 a turn with no attribution leaves byAgentTag alone rather than inventing a label', async () => {
+  const dir = tmpDir()
+  const config = normalizeConfig({ stateDir: dir })
+  const file = usagePath({ home: dir, config })
+  await recordTurnUsage({ file, tokens: { inputTokens: 7, outputTokens: 3 }, now: NOW })
+  const state = readUsage({ home: dir, config })
+  assert.deepEqual(state.days[dayKey(NOW)].byAgentTag, {})
+  assert.equal(state.days[dayKey(NOW)].total, 10)
+})

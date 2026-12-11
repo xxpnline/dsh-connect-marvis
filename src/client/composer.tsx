@@ -174,14 +174,6 @@ export function activeAccountTail(): string {
   return ''
 }
 
-export function subscribeVault(listener: () => void): () => void {
-  vaultListeners.push(listener)
-  return function () {
-    const at = vaultListeners.indexOf(listener)
-    if (at >= 0) vaultListeners.splice(at, 1)
-  }
-}
-
 /**
  * One reader for both surfaces. `check` is the only call that asks the server about each
  * account, so the dock never turns a plain vault read into a network probe.

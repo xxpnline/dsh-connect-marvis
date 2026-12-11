@@ -16,11 +16,6 @@
 /** Settings namespace for the cloud provider's model picker (must differ from `marvis`). */
 export const CLOUD_SETTINGS_NAMESPACE = 'marvis-cloud'
 
-export interface CloudConfigInput {
-  /** Explicit off-switch. Accepts `false`, `'0'`, `'off'`, `'false'`, `'no'` in the env var. */
-  cloudEnabled?: boolean | string
-}
-
 const FALSY = new Set(['0', 'false', 'off', 'no', 'disabled'])
 
 function isFalsy(value: unknown): boolean {

@@ -23,7 +23,6 @@ export const ACTION_EXPORT = '/marvis/accounts-export'
 export const ACTION_IMPORT = '/marvis/accounts-import'
 export const ACTION_REDETECT = '/marvis/accounts-redetect'
 export const ACTIVITY_PATH = '/marvis/activity'
-export const POOL_PATH = '/marvis/pool'
 // v1.15: the cloud vault is the only account surface the console shows, so its two reads
 // belong in the same table as the rest instead of being hard-coded in the panel.
 export const CLOUD_ACCOUNTS_PATH = '/marvis/cloud-accounts'
@@ -50,8 +49,6 @@ export const OPTIONS_ORDER = 20
 export const MODEL_LABEL_OFF = typeof globalThis !== 'undefined' && (globalThis as { __DCM_MODEL_LABEL_OFF__?: boolean }).__DCM_MODEL_LABEL_OFF__ === true
 
 export const inject = ['slots']
-
-export type LocaleId = 'zh' | 'en'
 
 /** Copy surface: every key is a string; common keys are explicit for callers. */
 export interface Copy {
@@ -89,26 +86,6 @@ export interface Copy {
   pillTooltip: string
 }
 
-export type SlotDispose = (() => void) | { dispose(): void } | null | undefined
-
-export interface SlotSpec {
-  name: string
-  id: string
-  order?: number
-  priority?: number
-  label?: () => string
-  inject?: () => Record<string, unknown>
-}
-
-export interface ClientContext {
-  slots: {
-    inject(name: string, factory: () => SlotDispose): unknown
-    register(spec: SlotSpec, component: unknown): unknown
-  }
-  effect?: (fn: () => () => void) => void
-  get?: (name: string) => unknown
-}
-
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -133,10 +110,4 @@ export interface WalletInfo {
   avail?: unknown
   total?: unknown
   remainingPct?: unknown
-}
-
-export interface PollerLike<T> {
-  tick(): Promise<void>
-  latest(): T | null
-  stop(): void
 }
