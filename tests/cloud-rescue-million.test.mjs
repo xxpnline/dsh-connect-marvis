@@ -147,3 +147,77 @@ test('C-RES14 every summary request carries the conversation system prompt', asy
   const text = chunks.filter((c) => c.type === 'text-delta').map((c) => c.text).join('')
   assert.equal(text, 'ANSWER')
 })
+
+test('C-RES15 folding a tool-call history never orphans a tool reply', async () => {
+  // Real DSH history is mostly tool traffic: assistant `tool-call` blocks paired with `tool`
+  // replies. OpenAI-protocol endpoints reject the whole request with 400 when a reply names a
+  // call that is not in the request, so the fold must cut only on pair boundaries.
+  //
+  // Shape matters: DSH puts calls in `content` as `{type:'tool-call'}` blocks, NOT in a
+  // `tool_calls` array (that is the wire form). A fixture using the wire form sends zero calls
+  // and every reply looks orphaned — an earlier version of this check failed for that reason.
+  const home = mkdtempSync(join(tmpdir(), 'tools-'))
+  const TOOLS = [
+    { type: 'function', function: { name: 'bash', description: 'Run', parameters: { type: 'object', properties: {}, required: [] } } },
+  ]
+  const observed = []
+  const adapter = new targets.CloudAdapter({
+    locale: 'zh-CN',
+    home,
+    config: { stateDir: home, cloudEnabled: true, showReasoning: false },
+    credentials: () => ({ accessToken: 't', openid: 'o', expiresAt: Date.now() + 3600_000, guid: 'g', qimei36: 'q' }),
+    fetchImpl: async (url, init) => {
+      const body = String(init?.body ?? '')
+      const isSummary = body.includes('结构化摘要')
+      let msgs = []
+      try {
+        msgs = JSON.parse(body).messages ?? []
+      } catch {}
+      const callIds = new Set()
+      for (const m of msgs) for (const tc of m.tool_calls ?? []) if (tc.id) callIds.add(tc.id)
+      const tools = msgs.filter((m) => m.role === 'tool')
+      const orphans = tools.filter((m) => m.tool_call_id && !callIds.has(m.tool_call_id)).length
+      observed.push({ summary: isSummary, orphans })
+      const payload = isSummary
+        ? [frame({ choices: [{ delta: { reasoning_content: '要点。' }, finish_reason: null }] }),
+           frame({ choices: [{ delta: {}, finish_reason: 'stop' }] })]
+        : [frame({ choices: [{ delta: { content: '完成' }, finish_reason: null }] }),
+           frame({ choices: [{ delta: {}, finish_reason: 'stop' }] })]
+      return new Response(payload.join(''), { status: 200, headers: { 'content-type': 'text/event-stream' } })
+    },
+  })
+
+  const bigOut = 'x'.repeat(9000)
+  const history = []
+  let seq = 0
+  for (let i = 0; i < 900; i += 1) {
+    history.push({ role: 'user', content: [{ type: 'text', text: '第' + i + '步。' + '中'.repeat(600) }] })
+    const callId = 'call_' + seq
+    seq += 1
+    history.push({
+      role: 'assistant',
+      content: [
+        { type: 'text', text: '执行第' + i + '步。' },
+        { type: 'tool-call', id: callId, name: 'bash', arguments: '{"command":"ls"}' },
+      ],
+    })
+    history.push({ role: 'tool', toolCallId: callId, content: [{ type: 'text', text: bigOut }] })
+  }
+
+  const chunks = []
+  for await (const c of adapter.stream({ model: 'main-auto', sessionId: 'tools', system: '你是助手。', tools: TOOLS, messages: history })) {
+    chunks.push(c)
+  }
+
+  // Note (measured): removing EITHER isSafeCut or the isToolBalanced check alone does NOT
+  // break this test — the two guards overlap, and each covers for the other. The test therefore
+  // pins the OUTCOME (no orphan ever goes out), not either implementation detail. Removing both
+  // is what this catches.
+  assert.ok(observed.some((o) => o.summary), 'the fold must have run')
+  for (const o of observed) {
+    assert.equal(o.orphans, 0, 'no request may carry a tool reply whose call is missing')
+  }
+  const text = chunks.filter((c) => c.type === 'text-delta').map((c) => c.text).join('')
+  assert.equal(text, '完成')
+  assert.equal(chunks.at(-1).reason.kind, 'stop')
+})
