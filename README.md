@@ -175,6 +175,7 @@ node lib/bin.js version
 ## 文档
 
 - **[在 billion-context profile 上让第三方 provider 活过上下文窗口（给其他插件作者的适配指南）](docs/BILLION-CONTEXT-ADAPTER.md)**
+- **[同上的技术清单：判定 / 实现规格 / 验收打勾表 / 7 个已知陷阱](docs/BILLION-CONTEXT-CHECKLIST.md)**
 - [能力对照清单 v0.7（含「Marvis 不开也能用」）](docs/CAPABILITIES-v0.7.md)
 - [安装与升级](docs/INSTALL.md)
 - [分享给别人（一页说明）](docs/SHARE.md)
