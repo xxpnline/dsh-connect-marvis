@@ -1,0 +1,3 @@
+6e0b705682a725009590707eb9454f433c5f8ab5d35dcdeb5e148c6e749d34e4  <DSH_HOME>/profiles/desktop/package.json
+c300dcf2ebc5f02062d6591268d29d3db6fe45e0cb138f5467276fe2ba06076e  <DSH_HOME>/profiles/desktop/cordis.yml
+b0e4c54ce2913d5992d02273e519b9f3356c5e4ea55f725e06426159b50c9ab1  <DSH_HOME>/profiles/desktop/cordis.patch.yml
